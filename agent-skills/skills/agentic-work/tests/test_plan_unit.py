@@ -161,7 +161,9 @@ class PlanUnitTests(unittest.TestCase):
         self.assertIn("resume", second_args)
         self.assertNotIn("-C", second_args)
         self.assertEqual(second_args[-2], "thread-1")
-        self.assertIn("fix the thing", self.reviews()[1].read_text())
+        # The resumed reviewer is pointed to its last review, which its conversation already holds, not sent it again.
+        self.assertIn("rounds/1/problems.md", self.reviews()[1].read_text())
+        self.assertNotIn("fix the thing", self.reviews()[1].read_text())
         self.assertNotIn("Change seed.", self.reviews()[1].read_text())
         self.assertNotIn("fix the thing", self.reviews()[0].read_text())
 

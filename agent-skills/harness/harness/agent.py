@@ -235,9 +235,18 @@ class CodexBackend(Backend):
         return None
 
 
-_CLAUDE_SANDBOX = json.dumps(
-    {"sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False}}
-)
+_CLAUDE_SANDBOX = {"sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False}}
+
+
+def _user_plugins():
+    """The plugins the user's Claude settings enable; an unreadable settings file enables none."""
+    directory = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    try:
+        with open(os.path.join(directory, "settings.json"), "r", encoding="utf-8") as source:
+            enabled = json.load(source).get("enabledPlugins")
+    except (OSError, ValueError, UnicodeError, AttributeError):
+        return []
+    return sorted(name for name, on in enabled.items() if on) if isinstance(enabled, dict) else []
 
 
 class ClaudeBackend(Backend):
@@ -248,6 +257,8 @@ class ClaudeBackend(Backend):
     working directory and the temporary folders (checked with a Haiku model outside /tmp: a redirect
     to ../ was refused); any other sandbox, `read-only` included, allows only Read, Glob and Grep.
     A tool outside the list is denied, never asked (`dontAsk`), so a run never waits for an answer.
+    Because no plugin or MCP tool can be on that list, the agent starts without the user's plugins and MCP servers:
+    their tools, skills and session-start context only cost tokens (about 15K per new agent with Vercel on).
     """
 
     executable = "claude"
@@ -259,14 +270,20 @@ class ClaudeBackend(Backend):
             command.extend(["--resume", resume_id])
         elif not track:
             command.append("--no-session-persistence")
-        command.extend(["--model", model, "--effort", effort, "--permission-mode", "dontAsk"])
+        command.extend(["--model", model, "--effort", effort, "--permission-mode", "dontAsk", "--strict-mcp-config"])
+        settings = {}
+        plugins = _user_plugins()
+        if plugins:
+            settings["enabledPlugins"] = {name: False for name in plugins}
         if sandbox == "workspace-write":
-            command.extend(["--settings", _CLAUDE_SANDBOX])
+            settings.update(_CLAUDE_SANDBOX)
             tools = "Read,Glob,Grep,Write(./**),Edit(./**),Bash"
         else:
             tools = "Read,Glob,Grep"
         if web:
             tools += ",WebFetch,WebSearch"
+        if settings:
+            command.extend(["--settings", json.dumps(settings)])
         command.extend(["--allowedTools", tools])
         return command
 

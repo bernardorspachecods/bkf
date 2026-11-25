@@ -430,10 +430,12 @@ def review_continuation(brief, brief_changed, patch, previous_problems, attempt,
     if brief_changed:
         text += "\nThe brief was corrected. Judge against this one from now on:\n\n{0}\n".format(_read_text(brief))
     if last_review_problems and os.path.isfile(last_review_problems):
+        # The resumed conversation already holds that review as the reviewer's own last message; repeating it here
+        # only adds tokens.
         text += (
-            "\nThe problems you listed in your last review stay binding until you prove they are gone "
-            "(`{0}`):\n\n{1}\n"
-        ).format(last_review_problems, _read_text(last_review_problems))
+            "\nThe problems you listed in your last review, earlier in this conversation (saved at `{0}`), stay "
+            "binding until you prove they are gone.\n"
+        ).format(last_review_problems)
     text += (
         "\nCheck whether those problems are gone and whether the corrections brought new ones. The repository is your "
         "current directory: open it read-only, change nothing, and do not open any handoff.\n"

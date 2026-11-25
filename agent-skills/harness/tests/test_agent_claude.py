@@ -39,9 +39,35 @@ class ClaudeBackendTests(unittest.TestCase):
         self.prompt.write_text("do the thing\n", encoding="utf-8")
         self.arg_log = self.root / "args.json"
         self.input_log = self.root / "input.bin"
+        # The tests never read the real user's Claude settings.
+        self.config = self.root / "claude-config"
+        self.config.mkdir()
+        self.saved_config = os.environ.get("CLAUDE_CONFIG_DIR")
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.config)
 
     def tearDown(self):
+        if self.saved_config is None:
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        else:
+            os.environ["CLAUDE_CONFIG_DIR"] = self.saved_config
         self.temp.cleanup()
+
+    def test_the_users_plugins_and_mcp_servers_are_left_out(self):
+        (self.config / "settings.json").write_text(json.dumps({"enabledPlugins": {
+            "vercel@official": True, "off@official": False,
+        }}), encoding="utf-8")
+        for sandbox in ("workspace-write", "read-only"):
+            arguments = agent.ClaudeBackend().arguments("/d", "haiku", "high", sandbox, None, "/m")
+            self.assertIn("--strict-mcp-config", arguments)
+            settings = json.loads(arguments[arguments.index("--settings") + 1])
+            self.assertEqual(settings["enabledPlugins"], {"vercel@official": False})
+            self.assertEqual("sandbox" in settings, sandbox == "workspace-write")
+
+    def test_unreadable_user_settings_disable_no_plugin(self):
+        (self.config / "settings.json").write_text("{not json", encoding="utf-8")
+        arguments = agent.ClaudeBackend().arguments("/d", "haiku", "high", "read-only", None, "/m")
+        self.assertNotIn("--settings", arguments)
+        self.assertIn("--strict-mcp-config", arguments)
 
     def run_agent(self, sandbox, events, exit_status=0, extra=()):
         env = dict(
