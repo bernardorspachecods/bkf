@@ -1,4 +1,4 @@
-"""Give each interactive Claude session in tmux a task in the task store: created on start, done when it ends."""
+"""Give each interactive Claude session in tmux a task in the task store: created on start, ended when it ends."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+import task_reap
 import task_store
 import task_tmux
 from task_store import TaskError
@@ -16,6 +17,7 @@ INTERACTIVE_ENTRYPOINT = "cli"  # `claude -p` runs as sdk-cli and gets no task
 PANE_ENV = "TMUX_PANE"
 SESSION_SOURCE = "session"
 AGENT = "claude"
+SESSION_ENDED = "ended: its session ended"
 
 
 def eligible(environ: Mapping[str, str]) -> bool:
@@ -58,9 +60,11 @@ def session_start(store: Path, session_id: Any, cwd: Any, environ: Mapping[str, 
 
 
 def session_end(store: Path, session_id: Any) -> None:
-    """Delete the session's task when the session ends, unless it waits in the merge queue or failed to merge.
+    """End the session's working task when the session ends, unless it failed to merge.
 
-    The link stays either way: a resume that finds no task makes a new one.
+    The task keeps its record (status `ended`, last update as its last sign of life); a task in the merge queue,
+    a failed one, or one that failed to merge is left as it is, because the owner still needs it. The link stays:
+    a resume finds the ended task and takes it back to working.
     """
     if not task_store.is_valid_session_id(session_id):
         return
@@ -69,9 +73,10 @@ def session_end(store: Path, session_id: Any) -> None:
         if link is None or not _task_exists(store, link["task"]):
             return
         card = task_store.read(store, link["task"])
-        if _keeps_task(card):
+        if card.status != "working" or _keeps_task(card):
             return
-        task_store.delete(store, card.id)
+        task_store.update(store, card.id, lambda active: task_store.end(active, note=SESSION_ENDED),
+                          now=task_reap.parse(card.updated))
 
 
 def bind_explicit_task(store: Path, session_id: Any, task_id: Any, environ: Mapping[str, str]) -> None:
@@ -100,9 +105,7 @@ def _set_claude_session(card: task_store.Task, session_id: str) -> None:
 
 
 def _keeps_task(card: task_store.Task) -> bool:
-    """A task in the merge queue, or one that failed to merge, outlives its session: the owner still needs it."""
-    if card.status == "to-merge":
-        return True
+    """A task that failed to merge keeps working past its session: the owner still needs it."""
     return bool(card.attention) and card.attention.get("reason") == "merge-failed"
 
 
@@ -139,6 +142,8 @@ def _task_exists(store: Path, task_id: str) -> bool:
 def _refresh(store: Path, task_id: str, session: dict[str, Any]) -> None:
     """Point a task at the session's window again."""
     def change(card: task_store.Task) -> None:
+        if card.status == "ended":
+            task_store.start(card)  # a resumed session takes its ended task back
         card.session = {**(card.session or {}), **session}
 
     task_store.update(store, task_id, change)

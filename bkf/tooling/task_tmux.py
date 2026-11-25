@@ -396,6 +396,41 @@ def window_alive(
     return window_id in result.stdout.split()
 
 
+class WindowList(NamedTuple):
+    windows: frozenset[tuple[str, str]]  # (session name, window id) of every window tmux lists
+    server_start: int | None             # epoch seconds the tmux server started; None when no server runs
+
+
+NO_SERVER = re.compile(r"no server running|error connecting to .*(no such file or directory|connection refused)", re.I)
+
+
+def list_windows(
+    *,
+    environ: Mapping[str, str] = os.environ,
+    runner: Runner | None = None,
+) -> WindowList | None:
+    """Return every window tmux lists, or None when that cannot be told.
+
+    No server running is an answer: no window exists, so the list is empty. A missing tmux, or any other failure
+    (a refused socket, an unreadable answer), is not: it returns None, so nobody treats a window as gone.
+    """
+    result = _tmux_status(runner or default_runner, environ, "list-windows", "-a", "-F",
+                          "#{session_name}\t#{window_id}\t#{start_time}")
+    if result.returncode == TMUX_MISSING:
+        return None
+    if result.returncode != 0:
+        return WindowList(frozenset(), None) if NO_SERVER.search(result.stderr) else None
+    windows: set[tuple[str, str]] = set()
+    starts: set[int] = set()
+    for line in result.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) != 3 or not parts[1].startswith("@") or not parts[2].isdigit():
+            return None
+        windows.add((parts[0], parts[1]))
+        starts.add(int(parts[2]))
+    return WindowList(frozenset(windows), min(starts) if starts else None)
+
+
 SEND_TEXT_LIMIT = 10000
 CONTROL_CHARACTER = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")  # every control character but tab and line feed
 

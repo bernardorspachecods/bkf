@@ -112,6 +112,21 @@ class TaskSessionTest(unittest.TestCase):
         self.assertEqual((again.id, again.status), (card.id, "working"))
         self.assertEqual(again.session["tmux_window"], "@9")
 
+    def test_resume_takes_an_ended_task_back(self) -> None:
+        card = self.start()
+        task_store.update(self.store, card.id, lambda current: task_store.end(current, note="ended: test"))
+        self.fire("SessionStart", source="resume")
+        self.assertEqual((self.card().id, self.card().status), (card.id, "working"))
+
+    def test_session_start_and_end_reap_and_a_failing_reap_changes_nothing_else(self) -> None:
+        with patch("task_reap.reap") as reap:
+            self.fire("SessionStart", source="startup")
+            self.fire("SessionEnd")
+        self.assertEqual(reap.call_count, 2)
+        with patch("task_reap.reap", side_effect=RuntimeError("boom")):
+            self.fire("SessionStart", source="startup")
+        self.assertEqual(self.card().status, "working")
+
     def test_legacy_session_link_fills_a_missing_current_uuid_in_task_list(self) -> None:
         card = self.start()
         task_store.update(self.store, card.id, lambda current: current.session.pop("claude_session_id"))
@@ -157,23 +172,23 @@ class TaskSessionTest(unittest.TestCase):
         self.fire("UserPromptSubmit", prompt="Something else")
         self.assertEqual(self.card().title, "My own name")
 
-    def test_session_end_deletes_a_working_task_and_keeps_the_link(self) -> None:
+    def test_session_end_ends_a_working_task_and_keeps_the_link(self) -> None:
         card = self.start()
         self.fire("SessionEnd", reason="other")
-        self.assertEqual(self.cards(), [])
+        ended = self.card()
+        self.assertEqual((ended.id, ended.status, ended.note), (card.id, "ended", "ended: its session ended"))
+        self.assertEqual(ended.updated, card.updated)
         self.assertEqual(task_store.session_link(self.store, SESSION)["task"], card.id)
 
-    def test_resume_after_session_end_makes_a_new_task(self) -> None:
+    def test_resume_after_session_end_takes_the_ended_task_back(self) -> None:
         card = self.start()
         self.fire("SessionEnd", reason="other")
         self.tmux.result = Result(0, "main\t@9\tAgentic work\n", "")
         self.fire("SessionStart", source="resume")
         again = self.card()
-        self.assertNotEqual(again.id, card.id)
-        self.assertEqual((again.status, again.session["tmux_window"]), ("working", "@9"))
-        self.assertEqual(task_store.session_link(self.store, SESSION)["task"], again.id)
+        self.assertEqual((again.id, again.status, again.session["tmux_window"]), (card.id, "working", "@9"))
         self.fire("SessionEnd", reason="other")
-        self.assertEqual(self.cards(), [])
+        self.assertEqual(self.card().status, "ended")
 
     def test_session_end_keeps_a_task_in_the_merge_queue(self) -> None:
         card = self.start()
@@ -187,11 +202,11 @@ class TaskSessionTest(unittest.TestCase):
         self.fire("SessionEnd", reason="other")
         self.assertEqual((self.card().id, self.card().attention["reason"]), (card.id, "merge-failed"))
 
-    def test_session_end_deletes_a_failed_task(self) -> None:
+    def test_session_end_leaves_a_failed_task_failed(self) -> None:
         card = self.start()
         task_store.update(self.store, card.id, task_store.mark_failed)
         self.fire("SessionEnd", reason="other")
-        self.assertEqual(self.cards(), [])
+        self.assertEqual((self.card().id, self.card().status), (card.id, "failed"))
         self.assertIsNotNone(task_store.session_link(self.store, SESSION))
 
     def test_a_stale_link_does_nothing_on_turn_events(self) -> None:

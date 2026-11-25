@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import merge_store
+import task_reap
 import task_store
 import task_tmux
 import task_worktree
@@ -51,6 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     list_ = commands.add_parser("list", help="list tasks, filtered")
     list_.add_argument("--repo", metavar="DIR", help="only tasks of the repository holding DIR")
     list_.add_argument("--status", action="append", choices=STATUSES, help="only this status (repeatable)")
+    list_.add_argument("--all", action="store_true", help="also list ended tasks (they are left out unless --status ended)")
     list_.add_argument("--kind", choices=KINDS)
     list_.add_argument("--parent", metavar="ID")
     list_.add_argument("--json", action="store_true", help="print one JSON object with the store and its tasks")
@@ -104,6 +106,10 @@ def build_parser() -> argparse.ArgumentParser:
                          help="read the message from F, or from standard input with -")
     send.add_argument("--no-enter", dest="no_enter", action="store_true",
                       help="type the message without the Enter that submits its last line")
+
+    reap = commands.add_parser("reap", help="end the working tasks whose tmux window or repository is gone")
+    reap.add_argument("--dry-run", dest="dry_run", action="store_true", help="only list what would end")
+    reap.add_argument("--json", action="store_true", help="print the result as one JSON object")
 
     delete = commands.add_parser("delete", help="delete a task folder")
     delete.add_argument("id", metavar="ID")
@@ -196,7 +202,7 @@ def _list(args: argparse.Namespace, store: Path) -> int:
     tasks = [
         task for task in listing.tasks
         if (repo is None or task.repo == repo)
-        and (not args.status or task.status in args.status)
+        and (task.status in args.status if args.status else args.all or task.status != "ended")
         and (args.kind is None or task.kind == args.kind)
         and (args.parent is None or task.parent == args.parent)
     ]
@@ -214,6 +220,22 @@ def _list(args: argparse.Namespace, store: Path) -> int:
         print(f"{task.id}  {task.status}  {task.kind}  {task.title}")
     for name in listing.unreadable:
         print(f"bkf task: unreadable task folder {name}", file=sys.stderr)
+    return 0
+
+
+def _reap(args: argparse.Namespace, store: Path) -> int:
+    result = task_reap.reap(store, dry_run=args.dry_run)
+    if args.json:
+        print(json.dumps({
+            "schema": JSON_SCHEMA, "dry_run": args.dry_run, "tmux_unknown": result.unknown, "kept": result.kept,
+            "ended": [{"id": item.id, "note": item.reason} for item in result.ended],
+        }, ensure_ascii=False))
+        return 0
+    verb = "would end" if args.dry_run else "ended"
+    for item in result.ended:
+        print(f"{item.id}  {verb}  {item.reason}")
+    if result.unknown:
+        print("bkf task: tmux could not be asked: tasks with a window were left as they are", file=sys.stderr)
     return 0
 
 
@@ -327,6 +349,8 @@ def main(argv: list[str] | None = None) -> int:
                     store, task_id,
                     lambda task: task_store.set_attention(task, args.reason, note=args.note, now=None),
                 )
+        elif args.command == "reap":
+            return _reap(args, store)
         elif args.command == "output":
             return _output(args, store)
         elif args.command == "send":

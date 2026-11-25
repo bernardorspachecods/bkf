@@ -27,6 +27,7 @@ tags: [bkf, tooling, installation, validation, map-inventory]
 | Register, reopen, close, or check researched sources | [bkf sources](#bkf-sources) |
 | Record, read, or change agent tasks | [bkf task](#bkf-task) |
 | Edit a task's title or prompt | [bkf task edit](#bkf-task-edit) |
+| End the tasks whose session is over | [bkf task reap](#bkf-task-reap) |
 | Read the text of a task's tmux window | [bkf task output](#bkf-task) |
 | Send text to a task's tmux window | [bkf task send](#bkf-task) |
 | Open an agent session in tmux with its task | [bkf launch](#bkf-launch) |
@@ -431,7 +432,7 @@ group targets Claude Code only. A tool whose folder is missing is skipped.
   the task. A `SessionStart` can backfill an older explicit task only when it
   has no recorded UUID, is working for Claude, and the hook's tmux pane matches
   the task's recorded window. An old session therefore cannot replace a newer
-  association. `SessionEnd` never deletes an explicit task. The session task's
+  association. `SessionEnd` never ends an explicit task. The session task's
   `session_id` link is kept in the store as described under
   [bkf task](#bkf-task):
 
@@ -442,17 +443,21 @@ group targets Claude Code only. A tool whose folder is missing is skipped.
     (the window id) of `TMUX_PANE`. Outside a git repository nothing is read or
     written. A link whose task is missing is replaced by a new task.
   - `SessionStart` with a task (`resume`, `compact`): reuses it and points its
-    session at the pane's window again. A repeated start for the same UUID does
+    session at the pane's window again; an `ended` task becomes `working`. A repeated start for the same UUID does
     not update the task.
   - `UserPromptSubmit`: while the task's title is still the one it was created
     with, the first prompt with text names it: its first line that has words,
     without leading `#` marks, with runs of spaces collapsed, and cut to 80
     characters ending in `…`. The window name gives the title the same way.
     Later prompts never rename it, and a title someone else set is kept.
-  - `SessionEnd`: a session task is deleted, unless it is `to-merge` or has the
-    `merge-failed` attention: those wait for the owner (the merge queue, or the
-    failed merge), so they stay. The link stays either way; a resume whose task
-    is gone gets a new task, and a link is replaced only when its task is gone.
+  - On every `SessionStart` and `SessionEnd` (of a session in a git repository,
+    or one bound by `BKF_TASK`), after its own work, the hook runs
+    [`bkf task reap`](#bkf-task-reap) and swallows any failure.
+  - `SessionEnd`: a `working` session task becomes `ended` with the note `ended:
+    its session ended`; its `updated` stays as the last sign of life. A task in
+    the merge queue, a `failed` one, and one with the `merge-failed` attention are
+    left as they are: they wait for the owner. The link stays, and a resume finds
+    the ended task and takes it back to `working`.
   - The mark events act on a session task as on a launched one. A link whose
     task is missing does nothing on these events.
 - **check** registers a `SessionStart` hook that records a git snapshot,
@@ -1013,7 +1018,7 @@ agent in a task's window runs `bkf task close` itself once its branch has landed
 ```sh
 bkf task new --repo DIR --title T [--body-file F|-] [--source S] [--kind K] [--parent ID | --no-parent] [--json]
 bkf task edit [ID] [--title TEXT] [--body-file F|-] [--json]
-bkf task list [--repo DIR] [--status S]... [--kind K] [--parent ID] [--json]
+bkf task list [--repo DIR] [--status S]... [--all] [--kind K] [--parent ID] [--json]
 bkf task show [ID] [--json]
 bkf task output [ID] [--lines N]
 bkf task send [ID] (--text T | --message-file F|-) [--no-enter]
@@ -1021,6 +1026,7 @@ bkf task start ID [--agent A] [--model M] [--effort E] [--reviewer R] [--tmux-se
 bkf task worktree ID [--base REV] [--json]
 bkf task fail [ID] [--exit N] [--note T]
 bkf task close [ID]
+bkf task reap [--dry-run] [--json]
 bkf task attention [ID] (--set REASON [--note T] | --clear)
 bkf task delete ID
 ```
@@ -1034,9 +1040,8 @@ name starts with a dot, so `bkf task list` does not read it as a task. An id is 
 local time, a dash, and four hex digits, such as `t20261120-143005-a1b2`.
 Writes replace files atomically.
 
-**Legacy statuses.** The first read or write of a store that predates the four
-statuses below migrates it once, under the lock: `done` tasks are deleted,
-`review` tasks become `working`, and the file `.migrated-statuses` records that
+**Legacy statuses.** The first read or write of a store that predates the statuses below migrates it once, under the
+lock: `done` tasks are deleted, `review` tasks become `working`, and the file `.migrated-statuses` records that
 it ran. The merge queue's files live under `<store>/.merge/` (see
 [bkf merge](#bkf-merge)).
 
@@ -1061,15 +1066,17 @@ it ran. The merge queue's files live under `<store>/.merge/` (see
 | `created`, `updated` | UTC timestamps, `YYYY-MM-DDTHH:MM:SSZ` |
 
 **Statuses and transitions.** `todo` starts at `new`. The statuses are `todo`,
-`working`, `to-merge` (in the merge queue; see [bkf merge](#bkf-merge)), and
-`failed`. `start` moves `todo`, `working`, `failed` or `to-merge` to `working` and
+`working`, `to-merge` (in the merge queue; see [bkf merge](#bkf-merge)),
+`failed`, and `ended` (the session is over and nothing landed; see
+[Reap](#bkf-task-reap)). `start` moves `todo`, `working`, `failed`, `to-merge` or `ended` to `working` and
 clears `attention` and `exit`; a `working` task that starts again is a rerun, and
 the start clears its attention. `bkf merge enter` moves `todo`, `working`, `failed`
 or `to-merge` to `to-merge` and clears `attention`. The merge queue moves a task
 to `working` with the `merge-failed` attention when it leaves the queue with a
 reason (`bkf merge fail`, or recovery), and to `working` without attention when
 the session or the owner takes it out, or when an interim land (`bkf merge land
---continue`) finishes. `fail` moves `working` or `to-merge` to `failed`.
+--continue`) finishes. `fail` moves `working` or `to-merge` to `failed`. Only `reap` moves a task to
+`ended`, from `working`; it clears the attention and sets the note.
 `attention` is allowed in `todo`, `working`, `to-merge`, and `failed` (a failed
 task is one that needs its owner); `--clear` is always allowed. `close` and
 `delete` remove the folder whatever its status. A transition that is not
@@ -1109,7 +1116,10 @@ The transition table allows the move; the queue check is in `bkf task start`.
 branch has landed, and a plan run's passed unit is closed the same way. It
 prints nothing, and an unknown id is refused like the other commands.
 
-**List.** Filters combine with AND, and `--status` may repeat. `--repo DIR`
+**List.** Filters combine with AND, and `--status` may repeat. `ended` tasks are
+left out unless `--status ended` or `--all` asks for them: they are history, and
+a reader that knows only the other four statuses (the Agentic app decodes the
+status strictly) keeps working because its plain `list --json` never holds one. `--repo DIR`
 keeps tasks whose repository identity is that of `DIR`. Without `--json`, one
 line per task: id, status, kind, and title, separated by two spaces; one line
 per unreadable folder goes to standard error. With `--json`, standard output
@@ -1121,6 +1131,39 @@ holds one object:
 
 Tasks are in creation order, then id. The app reads `list --json` each time
 `generation` changes, so the command imports only the standard library.
+
+### bkf task reap
+
+Ends the `working` tasks whose session is over, so the store matches the
+sessions that run. A task moves to `ended`, not away: its worktree may hold work
+that has not landed, and the record is what metrics read. `close` (delete after
+landing) is unchanged. The verdict for each `working` task, in order:
+
+- Attention `merge-failed`: kept. The owner has to act, as `SessionEnd` keeps it.
+- A recorded window (`tmux_session` and `tmux_window`): ended with the note
+  `ended: its tmux window is gone` when `tmux list-windows -a` does not list that
+  session and window id, or when the tmux server started after the task last
+  changed (tmux numbers windows from `@0` again after a restart, so an old id may
+  belong to another window; a live session always writes its task after the
+  server it runs on started). No server running counts as no window. If tmux is
+  missing or fails any other way, every task with a window is kept and the
+  command says so on standard error.
+- No window: ended with `ended: its repository is gone` when the repository
+  folder no longer exists, and with `ended: no window recorded and no activity
+  for a day` when the task has not changed for 24 hours. There is nothing else to
+  read for these tasks (a plan run's unit never had a window).
+
+`updated` keeps its old value on an ended task: it is the last sign of life, and
+the closest the store has to when the session ended. Tasks are read before the
+windows are listed, and each is read again under the lock before it changes, so a
+task made or touched meanwhile stays. `--dry-run` lists what would end and writes
+nothing; `--json` prints `{"schema", "dry_run", "tmux_unknown", "kept", "ended": [{"id", "note"}]}`.
+Without `--json`, one line per task: id, `ended` (or `would end`), and the note.
+
+It runs by itself at every `SessionStart` and `SessionEnd` of the task hook, in
+any Claude session in tmux and a git repository: no daemon, and a crash, a killed window or a
+restarted tmux is caught by the next session that starts. A resumed session
+whose task ended takes it back to `working` (`SessionStart` runs `start`).
 
 **Worktree.** Creates the git worktree of a task, or reuses it, and records it on
 the task as `worktree: {path, branch, head: null}`. The status does not change;
@@ -1242,8 +1285,8 @@ has moved and is not an ancestor of the branch's new commits, so `land` refuses
 with exit 3 until the branch merges the target again and is verified again. The
 last land of a branch is the plain `land`, which keeps the task in `to-merge`
 and points to cleanup. Between two lands the task is `working`, so a session
-that ends in that gap loses its task at `SessionEnd` like any working task; the
-branch stays, and a resumed session gets a new task.
+that ends in that gap has its task ended at `SessionEnd` like any working task;
+the branch stays, and a resumed session takes the task back.
 
 **Fail and leave.** `fail --reason TEXT` removes the entry, moves the task to
 `working` with the attention `merge-failed` and the reason as its note, and

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 import merge_store
+import task_reap
 import task_session
 import task_store
 from task_store import TaskError
@@ -36,6 +37,8 @@ MARK_EVENTS = ("Stop", "StopFailure", "UserPromptSubmit", "PermissionRequest", "
 LEASE_EVENTS = ("PostToolUse", "Stop")
 # Claude Code's end of a session: the task of an interactive session is done then. Prints nothing.
 SESSION_END = "SessionEnd"
+# Events at which the hook ends the tasks whose session is over (see task_reap).
+REAP_EVENTS = ("SessionStart", SESSION_END)
 # Stop with background work or scheduled wake-ups in flight is not a wait for the owner.
 IN_FLIGHT_KEYS = ("background_tasks", "session_crons")
 
@@ -116,6 +119,19 @@ def _renew_lease(store: Path, task_id: str, environ: Mapping[str, str]) -> None:
         return
 
 
+def _reap(store: Path, env: Mapping[str, str], cwd: Any = None) -> None:
+    """End the tasks whose session is over. A session start or end in a git repository is a moment to look.
+
+    A session outside git reads and writes nothing, as for its own task. Failures are swallowed.
+    """
+    try:
+        if cwd is not None and (not isinstance(cwd, str) or task_store.git_repo(cwd) is None):
+            return
+        task_reap.reap(store, env)
+    except Exception:
+        return
+
+
 def hook_input(stream: TextIO | None, debug_file: str | None = None) -> dict[str, Any]:
     """Return the hook's JSON input as a dict, or an empty dict when the input is empty or invalid.
 
@@ -170,6 +186,8 @@ def _run_bound(env: Mapping[str, str], stream: TextIO | None) -> None:
         task_session.bind_explicit_task(store, data.get("session_id"), env[TASK_ENV], env)
     if event in MARK_EVENTS:
         _mark(store, env[TASK_ENV], event, data)
+    if event in REAP_EVENTS:
+        _reap(store, env)
     if event in LEASE_EVENTS:
         _renew_lease(store, env[TASK_ENV], env)
 
@@ -181,8 +199,10 @@ def _run_session(env: Mapping[str, str], stream: TextIO | None) -> None:
     session_id = data.get("session_id")
     if event == "SessionStart":
         task_session.session_start(store, session_id, data.get("cwd"), env)
+        _reap(store, env, data.get("cwd"))
     elif event == SESSION_END:
         task_session.session_end(store, session_id)
+        _reap(store, env, data.get("cwd"))
     elif event in MARK_EVENTS:
         task_id = task_session.task_of(store, session_id)
         if task_id is None:

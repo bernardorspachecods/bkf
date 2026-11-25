@@ -21,7 +21,7 @@ from typing import Any, Callable, Iterator
 
 SCHEMA = 1
 KINDS = ("task", "handoff", "unit")
-STATUSES = ("todo", "working", "to-merge", "failed")
+STATUSES = ("todo", "working", "to-merge", "failed", "ended")
 REASONS = ("prompt", "quota", "launch-failed", "escalated", "paused", "merge-failed")
 SESSION_KEYS = ("agent", "model", "effort", "reviewer", "tmux_session", "tmux_window", "claude_session_id")
 WORKTREE_KEYS = ("path", "branch", "head")
@@ -324,10 +324,10 @@ def start(
 ) -> None:
     """Begin a run on the task. A working task may begin again (a rerun): that clears its attention.
 
-    A to-merge task may begin too, as a safety net for a task that a session left in to-merge after landing.
+    An ended task begins again when its session is resumed. A to-merge task may begin too, as a safety net for a task that a session left in to-merge after landing.
     The command refuses it while the task still holds an entry in the merge queue (bkf_task does that check).
     """
-    _require(task, ("todo", "working", "failed", "to-merge"), "working")
+    _require(task, ("todo", "working", "failed", "to-merge", "ended"), "working")
     task.status = "working"
     task.attention = None
     task.exit = None
@@ -339,6 +339,14 @@ def start(
         task.worktree = _object(worktree, WORKTREE_KEYS)
     if run_dir is not None:
         task.run_dir = run_dir
+
+
+def end(task: Task, *, note: str) -> None:
+    """The task's session is over without landing: ended, with the reason as its note. Only a working task ends."""
+    _require(task, ("working",), "ended")
+    task.status = "ended"
+    task.attention = None
+    task.note = note
 
 
 def enter_merge(task: Task) -> None:
