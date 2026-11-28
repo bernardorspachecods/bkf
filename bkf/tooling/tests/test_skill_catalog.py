@@ -128,6 +128,26 @@ class SkillCatalogTests(unittest.TestCase):
                 self.assertEqual(len(paths), 2)
                 self.assertIn("local-skill", catalog)
 
+    @unittest.skipUnless(shutil.which("git"), "git is required")
+    def test_git_ignored_skill_that_is_a_symlink_is_left_out(self):
+        temp_dir, root, skills = self.make_repo()
+        self.add_skill(skills, "alpha-skill", "---\nname: alpha-skill\ndescription: A skill\n---\n")
+        outside = root / "elsewhere"
+        outside.mkdir()
+        self.add_skill(outside, "local-skill", "---\nname: local-skill\ndescription: A skill\n---\n")
+        (skills / "local-skill").symlink_to(outside / "local-skill")
+        (root / ".gitignore").write_text("/agent-skills/skills/local-skill\n", encoding="utf-8")
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+
+        try:
+            paths = [package["path"] for package in validate_repository(root)["packages"]]
+            catalog = generate_catalog(root)
+        finally:
+            temp_dir.cleanup()
+
+        self.assertEqual(paths, ["agent-skills/skills/alpha-skill"])
+        self.assertNotIn("local-skill", catalog)
+
     def test_validator_reports_broken_links_and_mismatched_name(self):
         temp_dir, root, skills = self.make_repo()
         self.add_skill(

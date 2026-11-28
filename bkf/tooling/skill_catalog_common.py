@@ -250,7 +250,8 @@ def _git_ignored(root: Path, paths: list[Path]) -> set[Path]:
         return set()
     if result.returncode != 0:
         return set()
-    return {(root / name).resolve() for name in result.stdout.split("\0") if name}
+    # Not resolved: a symlinked package must match its link path, not its target.
+    return {root / name for name in result.stdout.split("\0") if name}
 
 
 def has_files(path: Path) -> bool:
