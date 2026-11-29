@@ -96,7 +96,7 @@ COMMANDS = {
     "task": (
         "bkf_task",
         "Record and read the state of agent tasks",
-        "not by hand, except 'bkf task close' inside a task's window once its branch has landed",
+        "not by hand",
         "called by skills and sessions",
     ),
     "merge": (

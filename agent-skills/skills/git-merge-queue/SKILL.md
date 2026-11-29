@@ -9,7 +9,7 @@ Sessions land one at a time, and you run every step yourself. Run from your work
 2. `bkf merge wait` until your turn (exit 75: run it again).
 3. `git merge <target>` into the branch: a merge commit, never a rebase. Resolve conflicts you can; otherwise go to 6.
 4. Run the repository's checks. If it names none, go to 6: nothing lands untested.
-5. `bkf merge verify`, then `bkf merge land`. Exit 3 means the target moved: back to 3. After a plain land, remove the worktree and branch ([git-worktree-cleanup](../git-worktree-cleanup/SKILL.md)) and run `bkf task close`.
+5. `bkf merge verify`, then `bkf merge land`. Exit 3 means the target moved: back to 3. After a plain land, remove the worktree and branch ([git-worktree-cleanup](../git-worktree-cleanup/SKILL.md)).
 6. To give up: `bkf merge fail --reason "<one line>"`, fix, and re-enter at 1.
 
 To land a batch and keep working, use `bkf merge land --continue`, then `bkf merge enter` again before the next land.

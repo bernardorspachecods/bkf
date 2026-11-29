@@ -1012,8 +1012,9 @@ writing either closed status. If the record has `snapshot: none`, save the text 
 The task store is machine-wide and holds the state of agent tasks: one folder
 per task under the state directory. `BKF_TASKS_DIR` overrides the folder;
 otherwise `$XDG_STATE_HOME/bkf/tasks`, else `~/.local/state/bkf/tasks`.
-Skills, `bkf launch`, and `bkf merge` call these subcommands. An
-agent in a task's window runs `bkf task close` itself once its branch has landed.
+Skills, `bkf launch`, and `bkf merge` call these subcommands. A plain
+`bkf merge land` closes the session's task itself once its branch has landed, so
+an agent never runs `bkf task close`.
 
 ```sh
 bkf task new --repo DIR --title T [--body-file F|-] [--source S] [--kind K] [--parent ID | --no-parent] [--json]
@@ -1107,14 +1108,14 @@ and body change, along with the store's `updated` timestamp.
 
 **Start.** An option object is recorded only when at least one of its options
 is given, and its other keys stay null. A `working` task may start again (a
-rerun). A `to-merge` task may start too, but only as a safety net for a task a
-session left in `to-merge` after a plain land: `bkf task start` refuses it while
-it still holds an entry in the merge queue, and the task then stays `to-merge`.
+rerun). A `to-merge` task may start too, unless it still holds an entry in the merge
+queue: `bkf task start` refuses that, and the task then stays `to-merge`.
 The transition table allows the move; the queue check is in `bkf task start`.
 
-**Close.** Deletes the task, whatever its status: a session runs it after its
-branch has landed, and a plan run's passed unit is closed the same way. It
-prints nothing, and an unknown id is refused like the other commands.
+**Close.** Deletes the task, whatever its status. A plain `bkf merge land` runs
+it for the session's task, and a plan run's passed unit is closed by its script
+the same way. It prints nothing, and an unknown id is refused like the other
+commands.
 
 **List.** Filters combine with AND, and `--status` may repeat. `ended` tasks are
 left out unless `--status ended` or `--all` asks for them: they are history, and
@@ -1267,8 +1268,15 @@ since verify, and the target is an ancestor of the branch head. It refuses when
 the target's checkout has uncommitted changes. Before it moves the target it
 writes phase `landing` to disk, then fast-forwards the target only: `git merge
 --ff-only <branch>` in the target's checkout, or a compare-and-swap of the ref
-when no worktree has the target checked out. On success the entry is removed,
-and the task stays `to-merge` until the session runs `bkf task close`.
+when no worktree has the target checked out. On success the entry is removed
+and the task is deleted, as `bkf task close` would do. A task already gone does
+not fail the land. If the deletion fails for any other reason, the land still
+exits `0`, and standard error names the task and the reason.
+
+Known gap: if a land stops between moving the target and deleting the task,
+recovery records the branch as landed but does not delete the task. The queue
+entry does not say whether the land was interim, so recovery cannot tell which
+rule applies. The task stays `to-merge` until the owner deletes it.
 
 **Interim land.** `land --continue` lands the same way, with the same checks and
 the same fast-forward, for a session that keeps working on its branch after the
@@ -1283,8 +1291,8 @@ the branch, so while the target has not moved, a land after new commits is a
 fast-forward of what was verified. Once another session has landed, the target
 has moved and is not an ancestor of the branch's new commits, so `land` refuses
 with exit 3 until the branch merges the target again and is verified again. The
-last land of a branch is the plain `land`, which keeps the task in `to-merge`
-and points to cleanup. Between two lands the task is `working`, so a session
+last land of a branch is the plain `land`, which deletes the task and points
+to worktree cleanup. Between two lands the task is `working`, so a session
 that ends in that gap has its task ended at `SessionEnd` like any working task;
 the branch stays, and a resumed session takes the task back.
 

@@ -340,8 +340,7 @@ case_merge_queue() {
     "b is no longer in the queue"
   eq "$(bkf merge status --repo "$repo" --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["queues"][0]["entries"]))')" 0 \
     "the queue is empty"
-  bkf task close "$task_a" >/dev/null && bkf task close "$task_b" >/dev/null
-  check "closing the tasks deletes them" bash -c '[ -z "$(bkf task list --repo "$1")" ]' _ "$repo"
+  check "the plain lands deleted both tasks" bash -c '! bkf task show "$1" >/dev/null 2>&1 && ! bkf task show "$2" >/dev/null 2>&1' _ "$task_a" "$task_b"
   end
 }
 

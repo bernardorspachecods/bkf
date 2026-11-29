@@ -193,6 +193,21 @@ def _leave_queue_task(store: Path, task: str) -> None:
         pass
 
 
+def _close_task(store: Path, task: str) -> str | None:
+    """Delete the task after a plain land, the land being its end. Return None when it is gone or deleted.
+
+    A task that is already gone is not an error. Any other failure is returned as its reason, because the branch
+    has landed already and the caller reports it rather than failing the land.
+    """
+    try:
+        task_store.delete(store, task)
+    except task_store.UnknownTask:
+        return None
+    except (TaskError, OSError) as exc:
+        return str(exc) or type(exc).__name__
+    return None
+
+
 def _apply_recovery(store: Path, found: merge_store.Recovery) -> None:
     if found.note is None:
         return
@@ -401,8 +416,12 @@ def cmd_land(args: argparse.Namespace, store: Path, environ: Mapping[str, str]) 
                   f"bkf merge enter again, then bkf merge wait. On its turn, merge {ctx.target} into the branch, run "
                   "the checks, then bkf merge verify and bkf merge land (without --continue for the last land).")
         else:
+            failure = _close_task(ctx.store, ctx.task)
             print(f"Landed {entry['branch']} on {ctx.target}. Next: remove your worktree and branch "
-                  f"(git-worktree-cleanup), then bkf task close.")
+                  "(git-worktree-cleanup).")
+            if failure is not None:
+                print(f"bkf merge: {entry['branch']} landed on {ctx.target}, but the task {ctx.task} could not be "
+                      f"removed: {failure}", file=sys.stderr)
         return EXIT_OK
 
     return _mutate(ctx, action) or EXIT_OK

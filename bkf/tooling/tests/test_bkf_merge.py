@@ -85,6 +85,13 @@ class MergeFixture(unittest.TestCase):
     def card(self, task: str) -> task_store.Task:
         return task_store.read(self.store, task)
 
+    def exists(self, task: str) -> bool:
+        try:
+            task_store.read(self.store, task)
+        except task_store.TaskError:
+            return False
+        return True
+
     def states(self) -> list[tuple[str, str]]:
         return [(entry["task"], entry["state"]) for entry in self.queue()["entries"]]
 
@@ -124,7 +131,7 @@ class TwoSessionQueueTests(MergeFixture):
         self.assertEqual(self.queue()["entries"], [])
         landed = [event["task"] for event in self.queue()["events"] if event["event"] == "landed"]
         self.assertEqual(landed, [a, b])
-        self.assertEqual(self.card(a).status, "to-merge", "the task waits for bkf task close")
+        self.assertFalse(self.exists(a), "the plain land closed the task")
 
     def test_enter_is_idempotent_and_wait_joins_a_task_that_is_not_queued(self) -> None:
         a, _ = self.session("alpha", "task/alpha")
@@ -340,6 +347,52 @@ class RecoveryTests(MergeFixture):
         self.assertEqual((card.status, card.attention["reason"]), ("working", "merge-failed"))
         self.assertIn("the land did not finish", card.attention["note"])
 
+    def test_a_plain_land_succeeds_when_the_task_is_deleted_during_the_land(self) -> None:
+        a, wa = self.session("alpha", "task/alpha")
+        self.commit(wa, "first.txt", "first")
+        for step in ("enter", "wait", "verify"):
+            self.assertEqual(self.merge(step, *(["--timeout", "0"] if step == "wait" else []), task=a)[0], 0)
+        real_delete = task_store.delete
+
+        def deleted_by_someone_else(store: Path, task: str) -> None:
+            real_delete(store, task)  # another process removes the task just before this land closes it
+            raise task_store.UnknownTask(f"no task {task}")
+
+        with patch.object(task_store, "delete", side_effect=deleted_by_someone_else):
+            code, out, err = self.merge("land", task=a)
+
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("Landed task/alpha on main.", out)
+        self.assertEqual(err, "")
+        self.assertEqual(self.git(self.repo, "show", "main:first.txt"), "first")
+        self.assertFalse(self.exists(a))
+
+    def land_with_failing_delete(self, failure: Exception) -> tuple[int, str, str, str]:
+        a, wa = self.session("alpha", "task/alpha")
+        self.commit(wa, "first.txt", "first")
+        for step in ("enter", "wait", "verify"):
+            self.assertEqual(self.merge(step, *(["--timeout", "0"] if step == "wait" else []), task=a)[0], 0)
+        with patch.object(task_store, "delete", side_effect=failure):
+            code, out, err = self.merge("land", task=a)
+        self.assertEqual(self.git(self.repo, "show", "main:first.txt"), "first", "the target moved")
+        self.assertEqual(self.queue()["entries"], [])
+        self.assertTrue(self.exists(a), "the task is still there")
+        return code, out, err, a
+
+    def test_a_plain_land_whose_task_delete_is_refused_still_lands_and_reports_it_on_stderr(self) -> None:
+        code, out, err, a = self.land_with_failing_delete(task_store.TaskError("store is read-only"))
+        self.assertEqual(code, 0, err)
+        self.assertIn("Landed task/alpha on main. Next: remove your worktree", out)
+        self.assertIn(f"task/alpha landed on main, but the task {a} could not be removed", err)
+        self.assertIn("store is read-only", err)
+
+    def test_a_plain_land_whose_task_delete_fails_with_an_os_error_still_lands_and_reports_it_on_stderr(self) -> None:
+        code, out, err, a = self.land_with_failing_delete(OSError("disk is full"))
+        self.assertEqual(code, 0, err)
+        self.assertIn("Landed task/alpha on main. Next: remove your worktree", out)
+        self.assertIn(f"task/alpha landed on main, but the task {a} could not be removed", err)
+        self.assertIn("disk is full", err)
+
     def test_a_holder_whose_task_is_gone_loses_the_turn(self) -> None:
         a, _ = self.session("alpha", "task/alpha")
         b, _ = self.session("beta", "task/beta")
@@ -403,6 +456,22 @@ class StatusTests(MergeFixture):
 
 
 class HookLeaseTests(MergeFixture):
+    def test_the_task_hooks_run_quietly_for_a_task_that_a_plain_land_closed(self) -> None:
+        a, wa = self.session("alpha", "task/alpha")
+        self.commit(wa, "first.txt", "first")
+        for step in ("enter", "wait", "verify"):
+            self.assertEqual(self.merge(step, *(["--timeout", "0"] if step == "wait" else []), task=a)[0], 0)
+        self.assertEqual(self.merge("land", task=a)[0], 0)
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            for event in ("UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "StopFailure"):
+                # _run_bound has no catch-all, so an error in a hook would surface here
+                task_hook._run_bound({**self.env, "BKF_TASK": a}, io.StringIO(json.dumps(
+                    {"hook_event_name": event, "tool_name": "Bash"},
+                )))
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertFalse(self.exists(a))
+
     def test_the_task_hook_renews_the_holders_lease_on_tool_calls(self) -> None:
         a, _ = self.session("alpha", "task/alpha")
         b, _ = self.session("beta", "task/beta")
@@ -492,7 +561,7 @@ class InterimLandTests(MergeFixture):
         self.assertEqual(self.merge("verify", task=b)[0], 0)
         self.assertEqual(self.merge("land", task=b)[0], 0)
         self.assertEqual(self.git(self.repo, "show", "main:beta.txt"), "beta")
-        self.assertEqual(self.card(b).status, "to-merge", "b's final land keeps the plain task rule")
+        self.assertFalse(self.exists(b), "b's final plain land closed the task")
 
     def test_the_interim_message_has_no_cleanup_instruction_and_says_how_to_go_on(self) -> None:
         a, wa = self.session("alpha", "task/alpha")
@@ -505,14 +574,17 @@ class InterimLandTests(MergeFixture):
         self.assertIn("run bkf merge enter again", out)
         self.assertIn("without --continue", out)
 
-    def test_plain_land_is_unchanged_and_leaves_the_task_in_to_merge_with_the_cleanup_message(self) -> None:
+    def test_plain_land_closes_the_task_and_the_message_points_only_to_worktree_cleanup(self) -> None:
         a, wa = self.session("alpha", "task/alpha")
         self.land_first(a, wa)
         code, out, err = self.merge("land", task=a)
         self.assertEqual((code, err), (0, ""), out)
-        self.assertIn("Landed task/alpha on main. Next: remove your worktree and branch "
-                      "(git-worktree-cleanup), then bkf task close.", out)
-        self.assertEqual((self.card(a).status, self.card(a).attention), ("to-merge", None))
+        self.assertEqual(out, "Landed task/alpha on main. Next: remove your worktree and branch "
+                              "(git-worktree-cleanup).\n")
+        self.assertEqual(err, "")
+        self.assertNotIn("bkf task close", out)
+        self.assertFalse(self.exists(a))
+        self.assertEqual(self.states(), [])
         landed = [event for event in self.queue()["events"] if event["event"] == "landed"]
         self.assertEqual(landed[-1]["reason"], f"task/alpha at {self.git(wa, 'rev-parse', 'HEAD')[:12]}")
 
