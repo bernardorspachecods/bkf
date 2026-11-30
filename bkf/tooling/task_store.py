@@ -300,6 +300,8 @@ def start(
     The command refuses it while the task still holds an entry in the merge queue (bkf_task does that check).
     """
     _require(task, ("todo", "working", "failed", "to-merge", "ended"), "working")
+    if task.status == "ended":
+        task.note = None  # the note says why it ended, which is no longer so
     task.status = "working"
     task.attention = None
     task.exit = None
