@@ -4,11 +4,14 @@ import contextlib
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from typing import Callable
 from unittest.mock import patch
 
 import bkf_cli
@@ -40,6 +43,16 @@ def declaration(prepare: list[str], *, launch: bool = True, copy: list[str] | No
     return json.dumps({"worktree": section}) + "\n"
 
 
+def group_alive(group: int) -> bool:
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass  # macOS answers this for a group whose processes have ended and are not reaped yet
+    return True
+
+
 class PrepareTests(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
@@ -56,6 +69,11 @@ class PrepareTests(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
         os.environ.pop(task_prepare.TIMEOUT_VARIABLE, None)
+        # The waits between attempts are recorded, not waited for.
+        self.waits: list[float] = []
+        pause = patch.object(task_prepare, "_pause", self.waits.append)
+        pause.start()
+        self.addCleanup(pause.stop)
 
     def declare(self, text: str) -> None:
         (self.repo / ".plan-run.json").write_text(text, encoding="utf-8")
@@ -95,33 +113,50 @@ class PrepareTests(unittest.TestCase):
         self.assertFalse(self.notice_of(task).exists())
         self.assertTrue((self.store / task.id / "prepare" / "attempt-1" / "prepare" / "gate.json").exists())
 
+    def test_failure_then_success_on_the_second_attempt_leaves_no_notice(self) -> None:
+        self.declare(declaration(["test -f second.txt || { touch second.txt; exit 3; }"]))
+        task = self.task_with_worktree()
+        self.notice_of(task).write_text("an old notice\n", encoding="utf-8")
+        status, output, error = self.run_task("prepare", task.id)
+        self.assertEqual((status, output, error), (0, "attempt 2 of 3 in 5 seconds\n", ""))
+        self.assertEqual(self.waits, [5])
+        self.assertFalse(self.notice_of(task).exists())
+        attempt = self.store / task.id / "prepare" / "attempt-2" / "prepare" / "gate.json"
+        self.assertTrue(attempt.exists())
+
     def test_failed_command_writes_the_notice_and_exits_one(self) -> None:
         self.declare(declaration(["echo fine", "echo broken; exit 3"]))
         task = self.task_with_worktree()
-        status, _, error = self.run_task("prepare", task.id)
+        status, output, error = self.run_task("prepare", task.id)
         self.assertEqual(status, 1)
+        self.assertEqual(self.waits, [5, 15])
+        self.assertEqual(output, "attempt 2 of 3 in 5 seconds\nattempt 3 of 3 in 15 seconds\n")
         self.assertIn("preparation failed", error)
         text = self.notice_of(task).read_text(encoding="utf-8")
         lines = text.splitlines()
         self.assertEqual(lines[0], "[bkf launch] Automatic notice, not written by the user.")
         self.assertEqual(lines[2], 'What happened: "echo broken; exit 3" exited with 3.')
-        log = self.store / task.id / "prepare" / "attempt-1" / "prepare" / "gate.md"
+        self.assertEqual(lines[3], "Attempts: 3 of 3.")
+        log = self.store / task.id / "prepare" / "attempt-3" / "prepare" / "gate.md"
         self.assertTrue(log.is_file())
-        self.assertEqual(lines[3], f"Log: {log}")
+        self.assertEqual(lines[4], f"Log: {log}")
         self.assertIn(f'run "bkf task prepare {task.id}" again until it passes.', text)
         self.assertIn("Do not change versioned files (for example a lockfile)", text)
         self.assertIn("An MCP server that failed when this session started does not reconnect by itself", text)
         before = next(i for i, line in enumerate(lines) if line.startswith("Before"))
         self.assertLess(lines.index(f"Log: {log}"), before)
 
-    def test_timeout_is_reported_with_its_seconds(self) -> None:
+    def test_timeout_is_reported_with_its_seconds_and_not_retried(self) -> None:
         self.declare(declaration(["sleep 5"]))
         task = self.task_with_worktree()
         os.environ[task_prepare.TIMEOUT_VARIABLE] = "0.5"
         status, _, _ = self.run_task("prepare", task.id)
         self.assertEqual(status, 1)
+        self.assertEqual(self.waits, [])
+        self.assertFalse((self.store / task.id / "prepare" / "attempt-2").exists())
         text = self.notice_of(task).read_text(encoding="utf-8")
         self.assertIn('What happened: "sleep 5" timed out after 0.5 seconds.', text)
+        self.assertIn("Attempts: 1 of 3.", text)
 
     def test_refused_timeout_leaves_the_notice_as_it_is(self) -> None:
         self.declare(declaration(["test -f file.txt"]))
@@ -141,8 +176,29 @@ class PrepareTests(unittest.TestCase):
         task = self.task_with_worktree()
         status, _, _ = self.run_task("prepare", task.id)
         self.assertEqual(status, 1)
+        self.assertEqual(self.waits, [])
+        self.assertFalse((self.store / task.id / "prepare" / "attempt-2").exists())
         text = self.notice_of(task).read_text(encoding="utf-8")
         self.assertIn("What happened: .plan-run.json is not valid JSON with a `worktree` object.", text)
+        self.assertIn("Attempts: 1 of 3.", text)
+        self.assertNotIn("Log:", text)
+
+    def test_failed_attempt_that_left_no_gate_json_is_not_retried(self) -> None:
+        fake = self.root / "gateless-harness"
+        (fake / "harness").mkdir(parents=True)
+        (fake / "harness" / "__init__.py").write_text("", encoding="utf-8")
+        (fake / "harness" / "__main__.py").write_text(
+            'import sys\nsys.stderr.write("the preparation stopped before its commands\\n")\n'
+            'sys.exit(0 if sys.argv[1] == "launch-declared" else 1)\n', encoding="utf-8",
+        )
+        self.declare(declaration(["true"]))
+        task = self.task_with_worktree()
+        with patch.object(task_prepare, "HARNESS_DIR", fake):
+            status, output, _ = self.run_task("prepare", task.id)
+        self.assertEqual((status, output, self.waits), (1, "", []))
+        text = self.notice_of(task).read_text(encoding="utf-8")
+        self.assertIn("What happened: the preparation stopped before its commands.", text)
+        self.assertIn("Attempts: 1 of 3.", text)
         self.assertNotIn("Log:", text)
 
     def test_declaration_with_a_launch_that_is_not_a_boolean_is_the_notice(self) -> None:
@@ -312,6 +368,82 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual(lines[2], 'What happened: "echo one exit 3" exited with 3.')
         gate = self.store / task.id / "prepare" / "attempt-1" / "prepare" / "gate.json"
         self.assertEqual(json.loads(gate.read_text(encoding="utf-8"))["commands"][0]["command"], "echo one\nexit 3")
+
+    def start_command(self, task: task_store.Task) -> subprocess.Popen[str]:
+        """Start bkf task prepare in a process group of its own: a signal to that group is a terminal's Ctrl-C."""
+        environment = {**os.environ, "BKF_TASKS_DIR": str(self.store), "PYTHONPATH": str(TOOLING)}
+        self.stdout_path = self.root / "stdout.txt"
+        stdout = self.stdout_path.open("w", encoding="utf-8")
+        self.addCleanup(stdout.close)
+        return subprocess.Popen(
+            [sys.executable, "-m", "bkf_task", "prepare", task.id], cwd=str(self.root), env=environment,
+            stdout=stdout, stderr=subprocess.PIPE, text=True, start_new_session=True,
+        )
+
+    def wait_for(self, condition: Callable[[], bool], what: str) -> None:
+        deadline = time.monotonic() + 60
+        while not condition():
+            if time.monotonic() > deadline:
+                self.fail(f"{what} did not happen")
+            time.sleep(0.02)
+
+    def wait_for_file(self, path: Path) -> None:
+        self.wait_for(path.exists, f"{path} written")
+
+    def wait_for_line(self, line: str) -> None:
+        self.wait_for(lambda: line + "\n" in self.stdout_path.read_text(encoding="utf-8"), repr(line))
+
+    def assert_interrupted(self, process: subprocess.Popen[str], task: task_store.Task) -> str:
+        """Ctrl-C ends the preparation with 130, no traceback, a notice that says so, and no process left."""
+        stdout, stderr = process.communicate(timeout=60)
+        self.assertEqual(process.returncode, 130, stderr)
+        self.assertNotIn("Traceback", stderr)
+        text = self.notice_of(task).read_text(encoding="utf-8")
+        self.assertIn("What happened: interrupted with Ctrl-C.", text)
+        self.assertNotIn("Before the user's request", text)
+        skipped = f'The user skipped the preparation. Run "bkf task prepare {task.id}" only if the work needs it.'
+        self.assertIn(skipped, text)
+        self.wait_for(lambda: not group_alive(process.pid), "the end of the command's process group")
+        return text
+
+    def test_ctrl_c_in_a_command_ends_it_and_writes_the_notice(self) -> None:
+        started = self.root / "started.txt"
+        pid = self.root / "pid.txt"
+        self.declare(declaration([f"echo $$ > '{pid}'; echo started > '{started}'; sleep 30"]))
+        task = self.task_with_worktree()
+        process = self.start_command(task)
+        self.wait_for_file(started)
+        os.killpg(process.pid, signal.SIGINT)
+        text = self.assert_interrupted(process, task)
+        self.assertIn("Attempts: 1 of 3.", text)
+        self.assertNotIn("Log:", text)
+        group = int(pid.read_text(encoding="utf-8"))
+        self.wait_for(lambda: not group_alive(group), "the end of the prepared command")
+        self.assertEqual(self.waits, [])
+
+    def test_ctrl_c_twice_in_a_row_still_ends_with_the_notice(self) -> None:
+        started = self.root / "started.txt"
+        # The command ignores TERM, so the harness takes its grace period to end it: the second Ctrl-C lands while
+        # the first one is being handled, not before it.
+        self.declare(declaration([f"trap '' TERM; echo started > '{started}'; sleep 30"]))
+        task = self.task_with_worktree()
+        process = self.start_command(task)
+        self.wait_for_file(started)
+        os.killpg(process.pid, signal.SIGINT)
+        time.sleep(0.5)
+        os.killpg(process.pid, signal.SIGINT)
+        self.assert_interrupted(process, task)
+
+    def test_ctrl_c_in_a_wait_ends_the_wait_and_writes_the_notice(self) -> None:
+        self.declare(declaration(["echo broken; exit 3"]))
+        task = self.task_with_worktree()
+        process = self.start_command(task)
+        self.wait_for_line("attempt 2 of 3 in 5 seconds")
+        started = time.monotonic()
+        os.killpg(process.pid, signal.SIGINT)
+        text = self.assert_interrupted(process, task)
+        self.assertLess(time.monotonic() - started, 4, "Ctrl-C did not end the 5 second wait")
+        self.assertIn("Attempts: 1 of 3.", text)
 
     def test_notice_path_is_absolute_for_a_relative_store(self) -> None:
         self.assertTrue(task_prepare.notice_path(Path("relative-store"), "t1").is_absolute())

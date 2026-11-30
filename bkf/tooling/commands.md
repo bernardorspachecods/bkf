@@ -1228,16 +1228,24 @@ harness (`launch-declared`, then `prepare --launch`) in the task's recorded
 worktree, and never `worktree.copy`. The task must have a worktree whose folder
 exists, and its status is not checked or changed. Nothing declared exits `0` with
 `nothing to prepare`. Each run starts from an empty `<store>/<id>/prepare` folder;
-the harness output goes to `prepare/attempt-1`, and its gate log is
-`prepare/attempt-1/prepare/gate.md`. A run that passes deletes the task's
-`prepare-notice.md` and exits `0`. A run that fails writes that notice and exits
-`1`: a short English note for the agent, with what failed (each failed command
-with its exit code, or `timed out after N seconds`, or the error text when no
-command ran), the gate log when it exists, and what to do next. The timeout per
-command is `BKF_PREPARE_TIMEOUT` seconds, else 300; a value that is not a finite
-number above zero is refused and the notice is left as it is. A refusal prints one
-`bkf task: ` line and exits `1`. The declared commands must be safe to run again,
-since every run runs them in the worktree.
+attempt N's harness output goes to `prepare/attempt-N`, and its gate log is
+`prepare/attempt-N/prepare/gate.md`. A run that passes deletes the task's
+`prepare-notice.md` and exits `0`. A failed attempt is run again, up to three
+attempts in all: the command waits 5 seconds before attempt 2 and 15 before
+attempt 3, and says `attempt N of 3 in S seconds` on standard output before each
+wait. An attempt is not run again when a command of it timed out, when it left no
+`gate.json` (for example when `launch-declared` failed), or after Ctrl-C. A run that
+fails writes that notice and exits `1`: a short English note for the agent, with
+what failed (each failed command with its exit code, or `timed out after N seconds`,
+or the error text when no command ran), the number of attempts, the gate log of the
+last attempt that has a `gate.md` when there is one, and what to do next. Ctrl-C,
+in a command or in a wait, ends the preparation: the command waits for the harness
+to end, writes a notice whose cause is `interrupted with Ctrl-C` and which says the
+user skipped the preparation, and exits `130` with no traceback; a second Ctrl-C
+changes nothing. The timeout per command is `BKF_PREPARE_TIMEOUT` seconds, else 300;
+a value that is not a finite number above zero is refused and the notice is left as
+it is. A refusal prints one `bkf task: ` line and exits `1`. The declared commands
+must be safe to run again, since every run runs them in the worktree.
 
 **Show.** Without `--json`, `key: value` lines: id, title, status, kind, repo,
 parent, worktree, branch, tmux window, attention, and note. A missing value is

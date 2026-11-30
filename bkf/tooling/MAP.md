@@ -79,7 +79,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [bkf_merge.py](/bkf/tooling/bkf_merge.py) — Implements `bkf merge`: the queue commands, their exit statuses, and the status JSON the app reads.
 - [task_tmux.py](/bkf/tooling/task_tmux.py) — Opens a window for a task's shell command in tmux, iTerm2 or Terminal.app, grouped by repository, and names each repository's tmux session.
 - [task_worktree.py](/bkf/tooling/task_worktree.py) — Creates or reuses the git worktree of a task under the main checkout's `.claude/worktrees` and records it on the task.
-- [task_prepare.py](/bkf/tooling/task_prepare.py) — Implements `bkf task prepare`: runs the repository's declared worktree setup through the harness once, and writes or clears the task's preparation notice.
+- [task_prepare.py](/bkf/tooling/task_prepare.py) — Implements `bkf task prepare`: runs the repository's declared worktree setup through the harness, retries a failed run up to three times, and writes or clears the task's preparation notice.
 - [audit.py](/bkf/tooling/audit.py) — Builds the whole-repository report of git changes and bundle health that the `bkf:` prompt prefix returns.
 - [read_guard.py](/bkf/tooling/read_guard.py) — Denies the first whole-file read of a large Markdown document with a navigation map and returns the map's section links.
 - [log_entry.py](/bkf/tooling/log_entry.py) — Appends user ideas and feedback to the selected bundle's ideas or feedback file.
