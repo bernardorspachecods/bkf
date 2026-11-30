@@ -15,6 +15,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+import task_prepare
 import task_store
 import task_tmux
 import task_window
@@ -173,9 +174,16 @@ def _launch(args: argparse.Namespace, store: Path) -> int:
         # Step 4: the prompt the window reads.
         prompt_path = _prompt_path(store, card, args, prompt_text)
 
-        # Step 5: the command. A task's window tags itself before the agent starts, so the agent sees the tag.
+        # Step 5: the command. A repository that declares a preparation runs it in the window before the agent, and
+        # the agent gets the notice that the preparation leaves when it did not pass.
+        prepare = card is not None and worktree is not None and task_prepare.declared(card.repo)
+        notice = str(task_prepare.notice_path(store, card.id)) if prepare else None
         claude_session_id = str(uuid.uuid4()) if card is not None and args.agent == "claude" else None
-        command = _command(args, prompt_path, session_id=claude_session_id)
+        command = _command(args, prompt_path, session_id=claude_session_id, notice=notice)
+        if prepare:
+            # Without the trap, zsh ends the whole list on Ctrl-C and the agent never opens.
+            command = f"trap : INT; {_prepare_command(card.id)}; {command}"
+        # A task's window tags itself before the agent starts, so the agent sees the tag.
         if card is not None:
             command = f"{task_window.tag_command(card.id, os.environ)}; {command}"
 
@@ -185,6 +193,11 @@ def _launch(args: argparse.Namespace, store: Path) -> int:
             environment[TASKS_DIR_ENV] = os.environ[TASKS_DIR_ENV]
         if args.delegated:
             environment[DELEGATED_ENV] = "1"
+        if prepare:
+            # Written before the window opens, so a window killed during the preparation leaves a notice.
+            task_prepare.write_pending_notice(store, card)
+            if task_prepare.TIMEOUT_VARIABLE in os.environ:
+                environment[task_prepare.TIMEOUT_VARIABLE] = os.environ[task_prepare.TIMEOUT_VARIABLE]
         window_name = args.window or (card.title if card is not None else None)
         window = task_tmux.open_window(
             directory=session_dir, command=command, window_name=window_name, environment=environment,
@@ -319,7 +332,16 @@ def _prompt_path(store: Path, card: Task | None, args: argparse.Namespace, text:
     return path
 
 
-def _command(args: argparse.Namespace, prompt_path: str | None, session_id: str | None = None) -> str:
+def _prepare_command(task_id: str) -> str:
+    """The window's preparation, run by this Python from this checkout, so that it imports the code that launched it."""
+    cli = str(Path(__file__).resolve().with_name("bkf_cli.py"))
+    return " ".join(shlex.quote(word) for word in (sys.executable, cli, "task", "prepare", task_id))
+
+
+def _command(args: argparse.Namespace, prompt_path: str | None, session_id: str | None = None,
+             notice: str | None = None) -> str:
+    """The agent's command. With a notice, the window's shell reads the notice when the agent starts: the notice is
+    never part of the command text, so nothing in it is evaluated."""
     quote = shlex.quote
     if args.agent == "claude":
         parts = ["claude"]
@@ -341,10 +363,19 @@ def _command(args: argparse.Namespace, prompt_path: str | None, session_id: str 
             parts += ["-m", quote(args.model)]
         if args.effort is not None:
             parts += ["-c", quote(f'model_reasoning_effort="{args.effort}"')]
-    if prompt_path is not None:
-        # The window's shell expands the file: a typed line of tens of KB overflows the terminal.
-        parts.append(f'"$(cat {quote(prompt_path)})"')
-    return " ".join(parts)
+    # The window's shell expands the file: a typed line of tens of KB overflows the terminal.
+    if notice is None:
+        if prompt_path is not None:
+            parts.append(f'"$(cat {quote(prompt_path)})"')
+        return " ".join(parts)
+    agent = " ".join(parts)
+    plain = agent if prompt_path is None else f'{agent} "$(cat {quote(prompt_path)})"'
+    if prompt_path is None:
+        message = f'"$(cat {quote(notice)})"'
+    else:
+        # The prompt, a blank line, then the notice: $(...) drops the trailing newlines of each part.
+        message = f'"$(cat {quote(prompt_path)})\n\n$(cat {quote(notice)})"'
+    return f"if [ -f {quote(notice)} ]; then {agent} {message}; else {plain}; fi"
 
 
 def _failed(store: Path, task_id: str, error: BaseException) -> int:

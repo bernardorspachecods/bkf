@@ -16,7 +16,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 import bkf_cli
+import bkf_launch
 import task_hook
+import task_prepare
 import task_store
 import task_tmux
 import task_window
@@ -39,6 +41,30 @@ def make_repo(path: Path) -> None:
     subprocess.run(["git", "-C", str(path), "init", "-q"], check=True, env=env)
     subprocess.run(["git", "-C", str(path), "commit", "-q", "--allow-empty", "-m", "init"],
                    check=True, env=env)
+
+
+def declaration(prepare: list[str], launch: bool = True) -> str:
+    return json.dumps({"worktree": {"prepare": prepare, "launch": launch}}) + "\n"
+
+
+def make_declared_repo(path: Path, text: str) -> None:
+    """A repository whose HEAD holds the given .plan-run.json."""
+    make_repo(path)
+    (path / ".plan-run.json").write_text(text, encoding="utf-8")
+    env = {**os.environ, **GIT_IDENTITY}
+    subprocess.run(["git", "-C", str(path), "add", ".plan-run.json"], check=True, env=env)
+    subprocess.run(["git", "-C", str(path), "commit", "-q", "-m", "declare"], check=True, env=env)
+
+
+def group_gone(group: int) -> bool:
+    """Whether no process is left in the process group; on macOS, PermissionError means a group not yet reaped."""
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    return False
 
 
 class FakeWindows:
@@ -571,6 +597,134 @@ class LaunchTests(unittest.TestCase):
                          ("launch-failed", "tmux new-window failed: boom"))
         self.assertIsNone(loaded.note)
 
+    # The preparation.
+
+    def test_a_declared_task_prepares_in_its_window_before_the_agent(self) -> None:
+        repo = self.root / "declared"
+        make_declared_repo(repo, declaration(["true"]))
+        prompt = self.write("p.md", "Hello\n")
+        status, _, error = self.launch("claude", "--dir", str(repo), "--title", "Declared", "--kind", "task",
+                                       "--prompt-file", prompt)
+        self.assertEqual((status, error), (0, ""))
+        card = self.only_task()
+        session = task_store.read(self.store, card.id).session["claude_session_id"]
+        notice = shlex.quote(str(task_prepare.notice_path(self.store, card.id)))
+        copy = shlex.quote(str((self.store / card.id / "prompt.md").absolute()))
+        cli = shlex.quote(str(Path(bkf_launch.__file__).resolve().with_name("bkf_cli.py")))
+        prepare = f"{shlex.quote(sys.executable)} {cli} task prepare {card.id}"
+        self.assertEqual(
+            self.windows.calls[-1]["command"],
+            f"{task_window.tag_command(card.id, os.environ)}; trap : INT; {prepare}; "
+            f'if [ -f {notice} ]; then claude --session-id {session} "$(cat {copy})\n\n$(cat {notice})"; '
+            f'else claude --session-id {session} "$(cat {copy})"; fi',
+        )
+
+    def test_the_pending_notice_is_written_before_the_window_opens(self) -> None:
+        repo = self.root / "declared"
+        make_declared_repo(repo, declaration(["true"]))
+        seen: list[list[str]] = []
+        opened = self.windows
+
+        def opener(**kwargs):
+            seen.append(sorted(str(path) for path in self.store.glob("*/prepare-notice.md")))
+            return opened(**kwargs)
+
+        with patch("task_tmux.open_window", opener):
+            status, _, error = self.launch("claude", "--dir", str(repo), "--title", "Pending", "--kind", "task")
+        self.assertEqual((status, error), (0, ""))
+        notice = task_prepare.notice_path(self.store, self.only_task().id)
+        self.assertEqual(seen, [[str(notice)]])
+        self.assertIn("What happened: the preparation did not finish.\n",
+                      notice.read_text(encoding="utf-8"))
+
+    def test_a_pending_notice_that_cannot_be_written_fails_the_launch(self) -> None:
+        repo = self.root / "declared"
+        make_declared_repo(repo, declaration(["true"]))
+        with patch.object(task_prepare, "write_pending_notice", side_effect=OSError("disk full")):
+            status, _, error = self.launch("claude", "--dir", str(repo), "--title", "Full", "--kind", "task")
+        self.assertEqual((status, error), (1, "bkf launch: disk full\n"))
+        card = self.only_task()
+        self.assertEqual((card.status, card.attention["reason"]), ("todo", "launch-failed"))
+        self.assertEqual(self.windows.calls, [])
+
+    def test_the_preparation_timeout_reaches_the_window_only_with_a_preparation(self) -> None:
+        declared = self.root / "declared"
+        make_declared_repo(declared, declaration(["true"]))
+        with patch.dict(os.environ, {task_prepare.TIMEOUT_VARIABLE: "7"}):
+            self.launch("claude", "--dir", str(declared), "--title", "Timed", "--kind", "task")
+            self.assertEqual(self.windows.calls[-1]["environment"][task_prepare.TIMEOUT_VARIABLE], "7")
+            self.launch("claude", "--dir", str(self.repo), "--title", "Untimed", "--kind", "task")
+            self.assertNotIn(task_prepare.TIMEOUT_VARIABLE, self.windows.calls[-1]["environment"])
+
+    def test_without_a_preparation_the_command_is_the_one_of_today(self) -> None:
+        declared = self.root / "declared"
+        make_declared_repo(declared, declaration(["true"]))
+        launch_off = self.root / "launch-off"
+        make_declared_repo(launch_off, declaration(["true"], launch=False))
+        no_launch = self.root / "no-launch"
+        make_declared_repo(no_launch, json.dumps({"worktree": {"prepare": ["true"], "copy": ["p.md"]}}) + "\n")
+        prompt = self.write("p.md", "Hello\n")
+        cases = [
+            ("handoff in a repository", self.repo, "h", []),
+            ("task with nothing declared", self.repo, "u", ["--kind", "task"]),
+            ("declared task with worktree none", declared, "n", ["--kind", "task", "--worktree", "none"]),
+            ("task whose launch is false", launch_off, "f", ["--kind", "task"]),
+            ("task with prepare and copy but no launch", no_launch, "c", ["--kind", "task"]),
+            ("task in a folder outside git", self.plain, "p", ["--kind", "task"]),
+            ("unit in a declared repository", declared, "k", ["--kind", "unit"]),
+            ("handoff in a declared repository", declared, "d", []),
+        ]
+        for name, directory, title, options in cases:
+            with self.subTest(name):
+                status, _, error = self.launch("claude", "--dir", str(directory), "--title", title,
+                                               "--prompt-file", prompt, *options)
+                self.assertEqual((status, error), (0, ""))
+                card = self.titled(title)
+                session = task_store.read(self.store, card.id).session["claude_session_id"]
+                copy = shlex.quote(str((self.store / card.id / "prompt.md").absolute()))
+                self.assertEqual(
+                    self.windows.calls[-1]["command"],
+                    f'{task_window.tag_command(card.id, os.environ)}; claude --session-id {session} "$(cat {copy})"',
+                )
+
+    def test_no_task_in_a_declared_repository_keeps_the_command_of_today(self) -> None:
+        declared = self.root / "declared"
+        make_declared_repo(declared, declaration(["true"]))
+        prompt = self.write("p.md", "Hello\n")
+        status, _, error = self.launch("claude", "--dir", str(declared), "--no-task", "--prompt-file", prompt)
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(self.cards(), [])
+        self.assertEqual(self.windows.calls[-1]["command"], f'claude "$(cat {shlex.quote(prompt)})"')
+
+    def test_a_handoff_with_worktree_auto_in_a_declared_repository_prepares(self) -> None:
+        declared = self.root / "declared"
+        make_declared_repo(declared, declaration(["true"]))
+        status, _, error = self.launch("claude", "--dir", str(declared), "--title", "Auto", "--worktree", "auto")
+        self.assertEqual((status, error), (0, ""))
+        card = self.only_task()
+        self.assertTrue(os.path.isdir(card.worktree["path"]))
+        self.assertTrue(self.windows.calls[-1]["command"].startswith(
+            f"{task_window.tag_command(card.id, os.environ)}; trap : INT; "
+            f"{shlex.quote(sys.executable)} "
+        ), self.windows.calls[-1]["command"])
+        self.assertIn(f"task prepare {card.id}; ", self.windows.calls[-1]["command"])
+
+    def test_a_notice_joins_the_first_message_in_the_window_shell(self) -> None:
+        def command(*arguments: str, prompt: str | None = None, session_id: str | None = None) -> str:
+            args = bkf_launch.build_parser().parse_args(list(arguments))
+            return bkf_launch._command(args, prompt, session_id=session_id, notice="/s/prepare-notice.md")
+
+        self.assertEqual(
+            command("codex", "--dir", "/d", prompt="/s/p.md"),
+            'if [ -f /s/prepare-notice.md ]; then codex "$(cat /s/p.md)\n\n$(cat /s/prepare-notice.md)"; '
+            'else codex "$(cat /s/p.md)"; fi',
+        )
+        self.assertEqual(
+            command("claude", "--dir", "/d", session_id="S"),
+            'if [ -f /s/prepare-notice.md ]; then claude --session-id S "$(cat /s/prepare-notice.md)"; '
+            "else claude --session-id S; fi",
+        )
+
 
 @unittest.skipUnless(shutil.which("tmux"), "tmux is not on PATH")
 class RealTmuxLaunchTests(unittest.TestCase):
@@ -727,6 +881,104 @@ class RealTmuxLaunchTests(unittest.TestCase):
         with contextlib.redirect_stdout(stdout):
             self.assertEqual(bkf_cli.main(["task", "show", task_id, "--json"]), 0)
         return json.loads(stdout.getvalue())
+
+    def declared_repo(self, text: str) -> Path:
+        path = self.root / f"declared-{uuid.uuid4().hex[:8]}"
+        make_declared_repo(path, text)
+        return path
+
+    def tmux(self, *arguments: str) -> None:
+        subprocess.run(["tmux", "-L", self.socket, *arguments], check=True, capture_output=True, text=True)
+
+    def remaining(self, pattern: str) -> bool:
+        return subprocess.run(["pgrep", "-f", pattern], capture_output=True).returncode == 0
+
+    def wait_until(self, condition, seconds: float = 20) -> None:
+        deadline = time.monotonic() + seconds
+        while not condition():
+            if time.monotonic() > deadline:
+                self.fail("the condition did not hold in time")
+            time.sleep(0.05)
+
+    def test_the_agent_opens_after_every_outcome_with_its_first_message(self) -> None:
+        prompt = "line one\n'quoted' $HOME `tick` \"double\"\nlast line\n"
+        for agent in ("claude", "codex"):
+            for text in (prompt, None):
+                for outcome in ("success", "failure", "timeout", "interrupt"):
+                    with self.subTest(agent=agent, prompt=text is not None, outcome=outcome):
+                        self.run_outcome(agent, text, outcome)
+
+    def run_outcome(self, agent: str, prompt: str | None, outcome: str) -> None:
+        """Launch on a declaration that ends in the outcome, then check the agent's argument and the notice.
+
+        A failure is an invalid declaration and a timeout is one second long: neither is retried, so no wait.
+        """
+        started = self.root / f"started-{uuid.uuid4().hex[:8]}"
+        repo = self.declared_repo({
+            "success": declaration(["true"]),
+            "failure": "{not json\n",
+            "timeout": declaration(['sleep 30 # `tick` $HOME "quoted"']),
+            "interrupt": declaration([f"touch {started}; sleep 30"]),
+        }[outcome])
+        arguments = [agent, "--dir", str(repo), "--kind", "task", "--title", f"{agent} {outcome}"]
+        if prompt is not None:
+            path = self.root / f"prompt-{uuid.uuid4().hex[:8]}.md"
+            path.write_text(prompt, encoding="utf-8")
+            arguments += ["--prompt-file", str(path)]
+        self.record.unlink(missing_ok=True)
+        with patch.dict(os.environ, {"BKF_PREPARE_TIMEOUT": "1"} if outcome == "timeout" else {}):
+            result = self.launch_json(*arguments)
+        if outcome == "interrupt":
+            self.wait_until(started.exists)
+            subprocess.run(["tmux", "-L", self.socket, "send-keys", "-t", self.pane_of(result["window"]), "C-c"],
+                           check=True, capture_output=True)
+        record = self.wait_for_record()
+        self.assertEqual(self.show(result["task"])["status"], "working")
+        notice = task_prepare.notice_path(self.store, result["task"])
+        if agent == "claude":
+            self.assertEqual(record["argv"][0], "--session-id")
+            self.assertEqual(str(uuid.UUID(record["argv"][1])), record["argv"][1])
+            argv = record["argv"][2:]
+        else:
+            argv = record["argv"]
+        # The shell's expansion drops the trailing newlines of the prompt and of the notice.
+        parts = [] if prompt is None else [prompt.rstrip("\n")]
+        if outcome == "success":
+            self.assertFalse(notice.exists())
+        else:
+            reason = {
+                "failure": "What happened: .plan-run.json is not valid JSON with a `worktree` object.",
+                "timeout": 'What happened: "sleep 30 # `tick` $HOME "quoted"" timed out after 1 seconds.',
+                "interrupt": "What happened: interrupted with Ctrl-C.",
+            }[outcome]
+            text = notice.read_text(encoding="utf-8")
+            self.assertIn(reason, text)
+            parts.append(text.rstrip("\n"))
+        self.assertEqual(argv, ["\n\n".join(parts)] if parts else [], f"{agent} {outcome}")
+
+    def test_a_slow_preparation_keeps_the_task_working_and_the_agent_unstarted(self) -> None:
+        started = self.root / "slow-started"
+        repo = self.declared_repo(declaration([f"touch {started}; sleep 30"]))
+        result = self.launch_json("claude", "--dir", str(repo), "--kind", "task", "--title", "Slow")
+        self.assertFalse(self.record.exists(), "the launch returned before the agent could start")
+        self.wait_until(started.exists)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(bkf_cli.main(["task", "reap"]), 0)
+        self.assertEqual(self.show(result["task"])["status"], "working")
+        self.assertFalse(self.record.exists(), "the agent does not start while the preparation runs")
+
+    def test_a_window_killed_during_the_preparation_leaves_the_notice_and_no_command(self) -> None:
+        # The harness runs each command in its own session, so the command's pid is its process group.
+        started = self.root / "killed-started"
+        repo = self.declared_repo(declaration([f"echo $$ > {started}; sleep 137"]))
+        result = self.launch_json("claude", "--dir", str(repo), "--kind", "task", "--title", "Killed")
+        self.wait_until(lambda: started.exists() and started.read_text(encoding="utf-8").strip() != "")
+        group = int(started.read_text(encoding="utf-8"))
+        self.tmux("kill-window", "-t", result["window"])
+        self.wait_until(lambda: group_gone(group) and not self.remaining(f"task prepare {result['task']}"))
+        notice = task_prepare.notice_path(self.store, result["task"])
+        self.assertIn("What happened: the preparation did not finish.", notice.read_text(encoding="utf-8"))
+        self.assertFalse(self.record.exists())
 
 
 if __name__ == "__main__":

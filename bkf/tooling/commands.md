@@ -1468,17 +1468,36 @@ to `none` otherwise and without a task. `auto` calls `bkf task worktree` through
 `task_worktree.prepare`. A repository that is not a git repository falls back to
 `none` silently. A failed task is prepared like any other task, and it is reused
 through `prepare`, which reuses it on its branch or creates it. The session works in the
-worktree, or in `--dir`.
+worktree, or in `--dir`. A repository that declares a preparation has it run in the
+worktree before the agent starts (see **Preparation**).
 
 **Prompt.** With a task, the prompt is saved as the task's `prompt.md`, and the
 window reads that copy. Without a task, a path is used as an absolute path, and
 standard input is saved to a new temporary file that is kept. Without
-`--prompt-file` the session starts with no first message.
+`--prompt-file` the session starts with no first message. A notice from a
+preparation that did not pass is added to the first message when it exists as the
+agent starts (see **Preparation**).
 
 **Command.** Claude: `claude [--name N] [--permission-mode P] [--remote-control] [--model M] [--effort E] "$(cat '<prompt>')"`.
 Codex: `codex [-m M] [-c 'model_reasoning_effort="E"'] "$(cat '<prompt>')"`. Each
 value is shell-quoted. The prompt is expanded by the window's shell, because a
 typed line of tens of KB overflows the terminal.
+
+**Preparation.** A task with a worktree whose repository declares a preparation
+(`task_prepare.declared`: the `.plan-run.json` at HEAD sets `worktree.launch` to true and
+lists `worktree.prepare` commands; a file that is invalid, or a git failure, counts as
+declared, so that the window shows the error) gets the window's command `trap : INT; bkf task prepare ID;`
+before the agent. The trap keeps the command list going on Ctrl-C; without it zsh ends
+the list and the agent never opens. The `bkf task prepare` run is this Python and this
+checkout's `bkf_cli.py`. Before the window opens, the launch writes the task's
+`prepare-notice.md` as pending, so a window killed during the preparation leaves one.
+The launch does not wait for the preparation, and it returns as it does without one.
+`BKF_PREPARE_TIMEOUT`, when the launch's environment has it, is passed to the window.
+When the agent starts, the window's shell adds the notice to the first message if the
+file exists: after the prompt and a blank line, or alone without a prompt. The shell
+reads the file, so the notice text is never evaluated. Without a notice the first
+message is the prompt alone, or there is none without a prompt. Text typed into the window while the preparation runs,
+for example by `bkf task send`, reaches the agent only when it opens, or is lost.
 
 **Window.** `task_tmux.open_window`, named by `--window` (else the task's title),
 with `BKF_TASKS_DIR` when the caller has it set and `BKF_DELEGATED=1` with
