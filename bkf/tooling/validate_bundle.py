@@ -542,7 +542,7 @@ class Validator:
         self._warn_artifact_references(
             path, "MAP_ARTIFACT_LONG", long,
             f"explained in more than {ARTIFACT_EXPLANATION_LIMIT} characters. Say only when to open the file; "
-            "what it does belongs in the file itself (its header, types or `--help`).",
+            "do not move the rest elsewhere, the file already shows what it does.",
         )
         self._warn_artifact_references(
             path, "MAP_ARTIFACT_TEST", tests,

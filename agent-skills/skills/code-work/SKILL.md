@@ -16,6 +16,7 @@ description: "Use whenever you write or fix code: the principles for building it
   - Speculative generality, abstraction or parameters nobody asked for: delete it until a real need shows.
   - Middle man, a function that only passes the call on: call the real target.
   - Shotgun surgery, one change forcing scattered edits: gather what changes together.
+- Comment only the why: a reason, a refused alternative or an accepted limit that the code cannot show and that someone changing it would break. Never what the code does, for the same reason documents do not: names, types and tests say it, and a copy goes stale. When a comment explains what, rename or simplify instead.
 
 ### Verifying
 
