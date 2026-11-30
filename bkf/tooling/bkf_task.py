@@ -13,13 +13,13 @@ import merge_store
 import task_reap
 import task_store
 import task_tmux
+import task_window
 import task_worktree
 from merge_store import MergeError
 from task_store import KINDS, REASONS, STATUSES, Task, TaskError
 
 
 JSON_SCHEMA = 1
-TASK_ENV = "BKF_TASK"
 OUTPUT_LINES_DEFAULT = 200
 TMUX_MISSING = task_tmux.TMUX_MISSING
 
@@ -39,12 +39,12 @@ def build_parser() -> argparse.ArgumentParser:
     new.add_argument("--source", help="where the task came from")
     new.add_argument("--kind", choices=KINDS, default="task")
     parent = new.add_mutually_exclusive_group()
-    parent.add_argument("--parent", metavar="ID", help="parent task (default: $BKF_TASK)")
+    parent.add_argument("--parent", metavar="ID", help="parent task (default: the task of this window)")
     parent.add_argument("--no-parent", action="store_true", help="create the task without a parent")
     new.add_argument("--json", action="store_true", help="print the task JSON instead of its id")
 
     edit = commands.add_parser("edit", help="edit the title or body of an untouched todo task")
-    edit.add_argument("id", metavar="ID", nargs="?", help="task id (default: $BKF_TASK)")
+    edit.add_argument("id", metavar="ID", nargs="?", help="task id (default: the task of this window)")
     edit.add_argument("--title")
     edit.add_argument("--body-file", metavar="F", help="read the new body from F (or - for standard input)")
     edit.add_argument("--json", action="store_true", help="print the task JSON instead of its id")
@@ -58,7 +58,7 @@ def build_parser() -> argparse.ArgumentParser:
     list_.add_argument("--json", action="store_true", help="print one JSON object with the store and its tasks")
 
     show = commands.add_parser("show", help="show one task")
-    show.add_argument("id", metavar="ID", nargs="?", help="task id (default: $BKF_TASK)")
+    show.add_argument("id", metavar="ID", nargs="?", help="task id (default: the task of this window)")
     show.add_argument("--json", action="store_true", help="print the task JSON")
 
     start = commands.add_parser("start", help="record that an agent session started on a task")
@@ -78,28 +78,25 @@ def build_parser() -> argparse.ArgumentParser:
     worktree.add_argument("--base", metavar="REV", help="start a new branch from REV (default: HEAD of the repository)")
     worktree.add_argument("--json", action="store_true", help="print path, branch and created as one JSON object")
 
-    close = commands.add_parser("close", help="delete a task once its work has landed")
-    close.add_argument("id", metavar="ID", nargs="?", help="task id (default: $BKF_TASK)")
-
     fail = commands.add_parser("fail", help="mark a task failed")
-    fail.add_argument("id", metavar="ID", nargs="?", help="task id (default: $BKF_TASK)")
+    fail.add_argument("id", metavar="ID", nargs="?", help="task id (default: the task of this window)")
     fail.add_argument("--exit", type=int, metavar="N")
     fail.add_argument("--note")
 
     attention = commands.add_parser("attention", help="set or clear the reason a task needs a person")
-    attention.add_argument("id", metavar="ID", nargs="?", help="task id (default: $BKF_TASK)")
+    attention.add_argument("id", metavar="ID", nargs="?", help="task id (default: the task of this window)")
     action = attention.add_mutually_exclusive_group(required=True)
     action.add_argument("--set", dest="reason", metavar="REASON", help="one of: " + ", ".join(REASONS))
     action.add_argument("--clear", action="store_true")
     attention.add_argument("--note")
 
     output = commands.add_parser("output", help="print the text of a task's tmux window")
-    output.add_argument("id", metavar="ID", nargs="?", help="task id (default: $BKF_TASK)")
+    output.add_argument("id", metavar="ID", nargs="?", help="task id (default: the task of this window)")
     output.add_argument("--lines", metavar="N", help="also read N lines of history above the screen "
                         f"(default 200, at most {task_tmux.CAPTURE_LINES_LIMIT})")
 
     send = commands.add_parser("send", help="type a message into a task's tmux window, as the user would")
-    send.add_argument("id", metavar="ID", nargs="?", help="task id (default: $BKF_TASK)")
+    send.add_argument("id", metavar="ID", nargs="?", help="task id (default: the task of this window)")
     message = send.add_mutually_exclusive_group(required=True)
     message.add_argument("--text", metavar="T", help="the message: each line is typed, with Enter between lines")
     message.add_argument("--message-file", dest="message_file", metavar="F|-",
@@ -117,12 +114,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _task_id(given: str | None) -> str:
-    if given:
-        return given
-    current = os.environ.get(TASK_ENV)
-    if current:
-        return current
-    raise Refusal("no task id: pass an id, or run it from a task's window")
+    return task_window.require_task(given, os.environ)
 
 
 def _body(path: str | None) -> str:
@@ -142,7 +134,7 @@ def _start(args: argparse.Namespace, store: Path) -> None:
     session, worktree = _session(args), _worktree(args)
     with task_store.locked(store):
         card = task_store.read(store, args.id)
-        if card.status == "to-merge" and merge_store.queued(store, card.repo, card.id):
+        if card.status == "to-merge" and merge_store.queued(store, card.id):
             raise Refusal(f"task {card.id} is in the merge queue: it can start only after it leaves the queue")
         _transition_result(
             store, args.id,
@@ -302,7 +294,7 @@ def main(argv: list[str] | None = None) -> int:
     store = task_store.store_dir()
     try:
         if args.command == "new":
-            parent = None if args.no_parent else (args.parent or os.environ.get(TASK_ENV) or None)
+            parent = None if args.no_parent else (args.parent or task_window.live_task(store, os.environ))
             task = task_store.create(
                 store, repo=task_store.repo_identity(args.repo), title=args.title, kind=args.kind,
                 body=_body(args.body_file), source=args.source, parent=parent,
@@ -333,8 +325,6 @@ def main(argv: list[str] | None = None) -> int:
                 ))
             else:
                 print(f"{prepared.path}\n{prepared.branch}")
-        elif args.command == "close":
-            task_store.delete(store, _task_id(args.id))
         elif args.command == "fail":
             _transition_result(
                 store, _task_id(args.id),

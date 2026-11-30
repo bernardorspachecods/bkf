@@ -45,7 +45,6 @@ class WorktreeTests(unittest.TestCase):
         environment = patch.dict(os.environ, {"BKF_TASKS_DIR": str(self.store)})
         environment.start()
         self.addCleanup(environment.stop)
-        os.environ.pop("BKF_TASK", None)
 
     def new_task(self, title: str = "First task", repo: Path | None = None) -> task_store.Task:
         return task_store.create(

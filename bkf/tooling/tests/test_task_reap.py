@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import bkf_task
+import merge_store
 import task_reap
 import task_store
 import task_tmux
@@ -93,11 +94,26 @@ class ReapTest(unittest.TestCase):
             self.assertTrue(outcome.unknown)
             self.assertEqual(self.status(task), "working")
 
-    def test_a_failed_merge_and_a_queued_task_stay(self) -> None:
+    def test_a_failed_merge_ends_once_its_window_is_gone_and_stays_while_it_has_one(self) -> None:
         failed = self.make(attention="merge-failed")
+        self.reap(listing(("s", "@1")))
+        self.assertEqual(self.status(failed), "working")
+        self.reap(listing())
+        card = task_store.read(self.store, failed)
+        self.assertEqual((card.status, card.note), ("ended", task_reap.WINDOW_GONE))
+
+    def test_a_to_merge_task_without_a_queue_entry_ends_with_its_window(self) -> None:
+        waiting = self.make(status="to-merge")
+        self.reap(listing())
+        self.assertEqual(self.status(waiting), "ended")
+
+    def test_a_queued_task_stays_to_merge_whatever_its_window(self) -> None:
         queued = self.make(status="to-merge")
+        queue = merge_store.new_queue(str(self.repo), "main")
+        merge_store.add(queue, queued, "branch", None, NOW)
+        merge_store.save(self.store, merge_store.queue_path(self.store, str(self.repo)), queue)
         self.reap(NO_SERVER)
-        self.assertEqual((self.status(failed), self.status(queued)), ("working", "to-merge"))
+        self.assertEqual(self.status(queued), "to-merge")
 
     def test_a_task_without_a_window_ends_when_its_repository_is_gone(self) -> None:
         gone = Path(self.tmp.name) / "gone"

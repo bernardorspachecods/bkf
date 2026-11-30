@@ -1,4 +1,4 @@
-"""Tell a session which task it works on, and keep that task in step with its turns."""
+"""Keep the task of an interactive Claude session in step with its turns, found from the session's tmux window."""
 
 from __future__ import annotations
 
@@ -13,13 +13,12 @@ import merge_store
 import task_reap
 import task_session
 import task_store
+import task_window
 from task_store import TaskError
 
 
-TASK_ENV = "BKF_TASK"
 # Opt-in: the file that receives every raw hook input as one line, to read a real payload (never set by default).
 DEBUG_ENV = "BKF_HOOK_DEBUG_FILE"
-# A script owns the task of these kinds, so the session is not told to move it.
 # The hook marks a task of these kinds while it is working; other kinds are never marked.
 WAITING_KINDS = ("task", "handoff")
 MARK_REASON = "prompt"
@@ -37,6 +36,11 @@ MARK_EVENTS = ("Stop", "StopFailure", "UserPromptSubmit", "PermissionRequest", "
 LEASE_EVENTS = ("PostToolUse", "Stop")
 # Claude Code's end of a session: the task of an interactive session is done then. Prints nothing.
 SESSION_END = "SessionEnd"
+# A SessionEnd for these reasons is a clear or a resume: the window keeps its task, so nothing ends.
+KEEPING_REASONS = ("clear", "resume")
+# Codex's transcript folder, and the session source that `codex exec` writes on the first line of its transcript.
+CODEX_FOLDER = ".codex"
+CODEX_EXEC = "exec"
 # Events at which the hook ends the tasks whose session is over (see task_reap).
 REAP_EVENTS = ("SessionStart", SESSION_END)
 # Stop with background work or scheduled wake-ups in flight is not a wait for the owner.
@@ -162,51 +166,70 @@ def _record_raw(path: str, text: str) -> None:
 def run(environ: Mapping[str, str] | None = None, stream: TextIO | None = None) -> int:
     """Handle the hook event on standard input. Always exits 0 and never raises.
 
-    With BKF_TASK, the mark events (Stop, StopFailure, UserPromptSubmit, PermissionRequest, PreToolUse,
-    PostToolUse) set or clear the hook's own mark, and PostToolUse and Stop also renew the lease of a merge turn
-    the task holds. The hook never prints: nothing it does reaches the agent's context. Without BKF_TASK, an interactive Claude session
-    in tmux keeps its session task (task_session); every other session returns before reading its input.
+    The window of the session names its task (task_window). The mark events (Stop, StopFailure, UserPromptSubmit,
+    PermissionRequest, PreToolUse, PostToolUse) set or clear the hook's own mark on that task, and PostToolUse and
+    Stop also renew the lease of a merge turn it holds. SessionStart and SessionEnd keep the window's task in step
+    with the interactive session (task_session). Outside a tmux pane nothing is read or written; a session that is
+    not an interactive Claude session (its entrypoint is set and not cli) is ignored, and so is a `codex exec`.
+    The hook never prints: nothing it does reaches the agent's context.
     """
     env = os.environ if environ is None else environ
     try:
-        if env.get(TASK_ENV, ""):
-            _run_bound(env, stream)
-        elif task_session.eligible(env):
-            _run_session(env, stream)
+        entrypoint = env.get(task_session.ENTRYPOINT_ENV, "")
+        if entrypoint and entrypoint != task_session.INTERACTIVE_ENTRYPOINT:
+            return 0
+        if task_window.pane_of(env) is None:
+            return 0
+        _run(env, stream)
     except Exception:
         pass
     return 0
 
 
-def _run_bound(env: Mapping[str, str], stream: TextIO | None) -> None:
+def _run(env: Mapping[str, str], stream: TextIO | None) -> None:
     data = hook_input(stream, env.get(DEBUG_ENV))
+    if _ignored(data):
+        return
     event = data.get("hook_event_name")
     store = task_store.store_dir(env)
-    if event == "SessionStart" and env.get(task_session.ENTRYPOINT_ENV) == task_session.INTERACTIVE_ENTRYPOINT:
-        task_session.bind_explicit_task(store, data.get("session_id"), env[TASK_ENV], env)
-    if event in MARK_EVENTS:
-        _mark(store, env[TASK_ENV], event, data)
-    if event in REAP_EVENTS:
-        _reap(store, env)
-    if event in LEASE_EVENTS:
-        _renew_lease(store, env[TASK_ENV], env)
-
-
-def _run_session(env: Mapping[str, str], stream: TextIO | None) -> None:
-    data = hook_input(stream, env.get(DEBUG_ENV))
-    event = data.get("hook_event_name")
-    store = task_store.store_dir(env)
-    session_id = data.get("session_id")
     if event == "SessionStart":
-        task_session.session_start(store, session_id, data.get("cwd"), env)
+        if not task_session.interactive(env):
+            return
+        task_session.session_start(store, data.get("session_id"), data.get("cwd"), env)
         _reap(store, env, data.get("cwd"))
     elif event == SESSION_END:
-        task_session.session_end(store, session_id)
+        if not task_session.interactive(env) or data.get("reason") in KEEPING_REASONS:
+            return
+        task_session.session_end(store, env)
         _reap(store, env, data.get("cwd"))
     elif event in MARK_EVENTS:
-        task_id = task_session.task_of(store, session_id)
+        if event == "UserPromptSubmit":
+            task_session.first_prompt(store, env, data.get("prompt"))
+        task_id = task_window.current_task(env)
         if task_id is None:
             return
-        if event == "UserPromptSubmit":
-            task_session.first_prompt(store, session_id, data.get("prompt"))
         _mark(store, task_id, event, data)
+        if event in LEASE_EVENTS:
+            _renew_lease(store, task_id, env)
+
+
+def _ignored(data: Mapping[str, Any]) -> bool:
+    """True for a payload the hook ignores: one with no transcript (Claude always sends one, `codex exec` does not
+    when it runs with --ephemeral), and a Codex `codex exec` run, or a Codex transcript that cannot be read."""
+    path = data.get("transcript_path")
+    if not isinstance(path, str) or not path:
+        return True
+    if CODEX_FOLDER not in Path(path).parts:
+        return False
+    return _codex_source(path) in (None, CODEX_EXEC)
+
+
+def _codex_source(path: str) -> str | None:
+    """The source Codex wrote on the first line of a transcript, or None when the line cannot be read."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            first = json.loads(handle.readline())
+        source = first["payload"]["source"]
+    except (OSError, ValueError, KeyError, TypeError, UnicodeError):
+        return None
+    return source if isinstance(source, str) else None

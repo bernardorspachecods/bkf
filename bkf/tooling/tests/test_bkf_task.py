@@ -32,8 +32,9 @@ class BkfTaskTests(unittest.TestCase):
         environment = patch.dict(os.environ, {"BKF_TASKS_DIR": str(self.store)})
         environment.start()
         self.addCleanup(environment.stop)
-        os.environ.pop("BKF_TASK", None)
         os.environ.pop("BKF_TMUX_SOCKET", None)
+        os.environ.pop("TMUX_PANE", None)  # the tests run outside any window unless they say so
+        os.environ.pop("TMUX", None)
 
     def run_task(self, *arguments: str, stdin: str = "") -> tuple[int, str, str]:
         stdout = io.StringIO()
@@ -95,9 +96,20 @@ class BkfTaskTests(unittest.TestCase):
         status, output, error = self.run_task("new", "--repo", str(self.repo), "--title", "x", "--body-file", str(self.root / "missing.md"))
         self.assertRefused(status, output, error)
 
+    def test_new_without_a_usable_window_task_has_no_parent_and_still_succeeds(self) -> None:
+        gone = "t20990101-000000-dead"
+        with patch.dict(os.environ, {"TMUX_PANE": "%1"}):
+            with patch("task_window.current_task", return_value=gone):
+                child = self.new("gone parent")
+            with patch.object(task_tmux, "default_runner", lambda args, stdin=None: task_tmux.Result(
+                    1, "", "no server running")):
+                unanswered = self.new("unanswered")
+        self.assertIsNone(task_store.read(self.store, child).parent, "a tagged task that is gone is no parent")
+        self.assertIsNone(task_store.read(self.store, unanswered).parent, "a tmux that cannot answer is no parent")
+
     def test_new_parent_defaults_to_the_task_window_and_no_parent_overrides_it(self) -> None:
         parent = self.new("parent")
-        with patch.dict(os.environ, {"BKF_TASK": parent}):
+        with patch("task_window.current_task", return_value=parent):
             child = self.new("child")
             orphan = self.new("orphan", "--no-parent")
             explicit = self.new("explicit", "--parent", parent)
@@ -144,7 +156,7 @@ class BkfTaskTests(unittest.TestCase):
 
     def test_edit_uses_bkf_task_when_id_is_omitted(self) -> None:
         task_id = self.new("before")
-        with patch.dict(os.environ, {"BKF_TASK": task_id}):
+        with patch("task_window.current_task", return_value=task_id):
             self.assertEqual(self.run_task("edit", "--title", "after")[0], 0)
         self.assertEqual(task_store.read(self.store, task_id).title, "after")
 
@@ -280,16 +292,14 @@ class BkfTaskTests(unittest.TestCase):
 
     def test_show_json_and_default_id_from_the_environment(self) -> None:
         task_id = self.new("env")
-        with patch.dict(os.environ, {"BKF_TASK": task_id}):
+        with patch("task_window.current_task", return_value=task_id):
             status, output, error = self.run_task("show", "--json")
         self.assertEqual((status, error), (0, ""))
         self.assertEqual(json.loads(output)["id"], task_id)
 
     def test_missing_id_is_refused_when_no_environment_task(self) -> None:
         status, output, error = self.run_task("show")
-        self.assertRefused(status, output, error, "pass an id")
-        status, output, error = self.run_task("close")
-        self.assertRefused(status, output, error, "pass an id")
+        self.assertRefused(status, output, error, "this window has no task")
 
     def test_unknown_task_is_refused(self) -> None:
         status, output, error = self.run_task("show", "t20000101-000000-0000")
@@ -339,34 +349,15 @@ class BkfTaskTests(unittest.TestCase):
         task = task_store.read(self.store, task_id)
         self.assertEqual((task.status, task.exit), ("working", None))
 
-    # the removed commands, close
+    # the removed commands: ready, done and close
 
-    def test_ready_and_done_are_no_longer_commands(self) -> None:
+    def test_ready_done_and_close_are_no_longer_commands(self) -> None:
         task_id = self.new()
-        for command in ("ready", "done"):
+        for command in ("ready", "done", "close"):
             with self.subTest(command):
                 status, output, error = self.run_task(command, task_id)
                 self.assertEqual(status, 2)
                 self.assertIn("invalid choice", error)
-
-    def test_close_deletes_the_task_from_any_status(self) -> None:
-        for status_name in ("todo", "working", "to-merge", "failed"):
-            with self.subTest(status_name):
-                task_id = self.new()
-                if status_name in ("working", "to-merge", "failed"):
-                    self.run_task("start", task_id)
-                if status_name == "to-merge":
-                    task_store.update(self.store, task_id, task_store.enter_merge)
-                if status_name == "failed":
-                    self.run_task("fail", task_id)
-                self.assertEqual(task_store.read(self.store, task_id).status, status_name)
-                with patch.dict(os.environ, {"BKF_TASK": task_id}):
-                    self.assertEqual(self.run_task("close")[0], 0)
-                self.assertFalse((self.store / task_id).exists())
-
-    def test_close_of_an_unknown_task_is_refused(self) -> None:
-        status, output, error = self.run_task("close", "t20000101-000000-0000")
-        self.assertRefused(status, output, error, "no task")
 
     def test_a_task_in_to_merge_is_listed_with_its_status(self) -> None:
         task_id = self.new()
@@ -543,26 +534,26 @@ class BkfTaskTests(unittest.TestCase):
                                    "--lines must be a positive integer")
         self.assertEqual(calls, [])
 
-    def test_output_uses_bkf_task_when_the_id_is_omitted(self) -> None:
+    def test_output_uses_the_window_task_when_the_id_is_omitted(self) -> None:
         task_id = self.windowed()
         calls = self.fake_tmux()
-        with patch.dict(os.environ, {"BKF_TASK": task_id}):
+        with patch("task_window.current_task", return_value=task_id):
             status, output, error = self.run_task("output")
         self.assertEqual((status, error, output), (0, "", "screen\n"))
         self.assertEqual(calls[0][-1], "repo-ab12cd:@41")
 
-    def test_output_explicit_id_wins_over_bkf_task(self) -> None:
+    def test_output_explicit_id_wins_over_the_window_task(self) -> None:
         current = self.windowed(window="@1", title="current")
         other = self.windowed(window="@2", title="other")
         calls = self.fake_tmux()
-        with patch.dict(os.environ, {"BKF_TASK": current}):
+        with patch("task_window.current_task", return_value=current):
             status, _, error = self.run_task("output", other)
         self.assertEqual((status, error), (0, ""))
         self.assertEqual(calls[0][-1], "repo-ab12cd:@2")
 
     def test_output_without_an_id_outside_a_task_is_refused(self) -> None:
         calls = self.fake_tmux()
-        self.assertRefused(*self.run_task("output"), "no task id")
+        self.assertRefused(*self.run_task("output"), "this window has no task")
         self.assertEqual(calls, [])
 
     def test_output_unknown_task_is_refused(self) -> None:
@@ -653,10 +644,11 @@ class BkfTaskTests(unittest.TestCase):
         self.assertEqual(self.run_task("send", task_id, "--message-file", "-", stdin="from stdin"), (0, "", ""))
         self.assertEqual([call[-1] for call in calls], ["from stdin", "Enter"])
 
-    def test_send_uses_bkf_task_when_the_id_is_omitted_and_the_socket_of_the_environment(self) -> None:
+    def test_send_uses_the_window_task_when_the_id_is_omitted_and_the_socket_of_the_environment(self) -> None:
         task_id = self.windowed()
         calls = self.fake_tmux()
-        with patch.dict(os.environ, {"BKF_TASK": task_id, "BKF_TMUX_SOCKET": "throwaway"}):
+        with patch("task_window.current_task", return_value=task_id), \
+                patch.dict(os.environ, {"BKF_TMUX_SOCKET": "throwaway"}):
             status, _, error = self.run_task("send", "--text", "hi", "--no-enter")
         self.assertEqual((status, error), (0, ""))
         self.assertEqual(calls, [["tmux", "-L", "throwaway", "send-keys", "-t", "repo-ab12cd:@41", "-l", "--", "hi"]])
@@ -714,7 +706,7 @@ class BkfTaskTests(unittest.TestCase):
 
     def test_send_without_an_id_outside_a_task_or_for_an_unknown_task_is_refused(self) -> None:
         calls = self.fake_tmux()
-        self.assertRefused(*self.run_task("send", "--text", "x"), "no task id")
+        self.assertRefused(*self.run_task("send", "--text", "x"), "this window has no task")
         self.assertRefused(*self.run_task("send", "t20000101-000000-0000", "--text", "x"), "no task")
         self.assertEqual(calls, [])
 

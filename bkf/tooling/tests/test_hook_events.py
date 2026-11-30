@@ -29,6 +29,12 @@ MAP = (
 DOC = "---\nbkf: document\ndescription: A guide.\ntags: [test]\n---\n\n# Guide\n"
 
 
+def run_in_window(task_id: str | None, environ: dict, stream: io.StringIO) -> int:
+    """Run the task hook in pane %1 whose window holds task_id (None: a window with no task)."""
+    with patch("task_window.current_task", return_value=task_id):
+        return task_hook.run(environ=environ, stream=stream)
+
+
 class HookEventsTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -642,8 +648,9 @@ class TaskHookTest(unittest.TestCase):
 
     def run_hook(self, task_id: str) -> tuple[int, str]:
         output = io.StringIO()
-        with patch.dict(os.environ, {**self.env, "BKF_TASK": task_id}), contextlib.redirect_stdout(output):
-            code = task_hook.run(environ=None, stream=io.StringIO(""))
+        with patch.dict(os.environ, {**self.env, "TMUX_PANE": "%1"}), contextlib.redirect_stdout(output):
+            with patch("task_window.current_task", return_value=task_id):
+                code = task_hook.run(environ=None, stream=io.StringIO(""))
         return code, output.getvalue()
 
     def test_session_start_prints_nothing_for_any_kind_or_status(self) -> None:
@@ -683,11 +690,11 @@ class TaskTurnHookTest(unittest.TestCase):
     def fire(self, event: str, task_id: str | None, raw: str | None = None) -> tuple[int, str]:
         env = dict(self.env)
         if task_id is not None:
-            env["BKF_TASK"] = task_id
-        text = raw if raw is not None else json.dumps({"hook_event_name": event, "session_id": "s"})
+            env["TMUX_PANE"] = "%1"
+        text = raw if raw is not None else json.dumps({"hook_event_name": event, "session_id": "s", "transcript_path": "/claude/s.jsonl"})
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            code = task_hook.run(environ=env, stream=io.StringIO(text))
+            code = run_in_window(task_id, env, io.StringIO(text))
         return code, output.getvalue()
 
     def attention(self, task_id: str) -> dict | None:
@@ -825,11 +832,11 @@ class TaskAttentionEventsTest(unittest.TestCase):
     def fire(self, event: str, task_id: str | None, **fields: object) -> tuple[int, str]:
         env = dict(self.env)
         if task_id is not None:
-            env["BKF_TASK"] = task_id
-        text = json.dumps({"hook_event_name": event, "session_id": "s", **fields})
+            env["TMUX_PANE"] = "%1"
+        text = json.dumps({"hook_event_name": event, "session_id": "s", "transcript_path": "/claude/s.jsonl", **fields})
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            code = task_hook.run(environ=env, stream=io.StringIO(text))
+            code = run_in_window(task_id, env, io.StringIO(text))
         return code, output.getvalue()
 
     def attention(self, task_id: str) -> dict | None:
@@ -1007,12 +1014,12 @@ class TaskAttentionEventsTest(unittest.TestCase):
         ):
             self.assertEqual(self.fire(event, task_id, **fields), (0, ""), event)
 
-    def test_without_task_variable_outside_tmux_the_hook_reads_no_input_and_touches_no_store(self) -> None:
+    def test_without_a_pane_the_hook_reads_no_input_and_touches_no_store(self) -> None:
         class Unreadable(io.StringIO):
             def read(self, size: int = -1) -> str:
-                raise AssertionError("the hook read its input without BKF_TASK")
+                raise AssertionError("the hook read its input without a tmux pane")
 
-        # An interactive session with no tmux pane is not eligible for a session task.
+        # Outside tmux a session has no window, so there is no task to mark or to create.
         environ = {**self.env, "CLAUDE_CODE_ENTRYPOINT": "cli"}
         environ.pop("TMUX_PANE", None)
         with contextlib.redirect_stdout(io.StringIO()) as output:

@@ -16,11 +16,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 import bkf_cli
-import bkf_launch
+import task_hook
 import task_store
 import task_tmux
+import task_window
 import task_worktree
 from task_tmux import TmuxError, Window
+
+TOOLING = str(Path(__file__).resolve().parents[1])
 
 
 GIT_IDENTITY = {
@@ -67,6 +70,8 @@ class FakeSessions:
         if args[0] == "git":  # every directory is its own repository here
             return task_tmux.Result(0, args[2] + "/.git\n", "")
         tmux_args = args[3:] if args[1] == "-L" else args[1:]
+        if tmux_args[0] == "set-option":  # tagging a window the fake opened
+            return task_tmux.Result(0, "", "")
         if tmux_args[0] == "has-session" or not self.server:
             return task_tmux.Result(1, "", "no server running")
         return task_tmux.Result(0, self.listing, "")
@@ -95,7 +100,7 @@ class LaunchTests(unittest.TestCase):
         })
         environment.start()
         self.addCleanup(environment.stop)
-        for name in ("BKF_TASK", "BKF_DELEGATED", "TMUX", "TMUX_PANE", "BKF_TMUX_SOCKET"):
+        for name in ("BKF_DELEGATED", "TMUX", "TMUX_PANE", "BKF_TMUX_SOCKET"):
             os.environ.pop(name, None)
         self.windows = FakeWindows()
         opener = patch("task_tmux.open_window", self.windows)
@@ -127,6 +132,9 @@ class LaunchTests(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return str(path)
 
+    def titled(self, title: str) -> task_store.Task:
+        return next(task for task in self.cards() if task.title == title)
+
     def cards(self) -> list[task_store.Task]:
         return task_store.list_tasks(self.store).tasks
 
@@ -136,7 +144,9 @@ class LaunchTests(unittest.TestCase):
         return cards[0]
 
     def command(self) -> str:
-        return self.windows.calls[-1]["command"]
+        """The agent's own command: the window's command without the tag that comes before it."""
+        command = self.windows.calls[-1]["command"]
+        return command.split("; ", 1)[1] if command.startswith("tmux ") else command
 
     def assertRefused(self, status: int, stderr: str, message: str) -> None:
         self.assertEqual(status, 1)
@@ -228,15 +238,17 @@ class LaunchTests(unittest.TestCase):
         self.assertIsNone(self.only_task().parent)
         task_store.delete(self.store, self.only_task().id)
 
-        with patch.dict(os.environ, {"BKF_TASK": PARENT_ID}):
+        parent = task_store.create(self.store, repo=task_store.repo_identity(self.plain), title="parent").id
+        with patch("task_window.current_task", return_value=parent):
             self.launch("claude", "--dir", str(self.plain), "--title", "child")
-        self.assertEqual(self.only_task().parent, PARENT_ID)
-        task_store.delete(self.store, self.only_task().id)
+        self.assertEqual(self.titled("child").parent, parent)
+        task_store.delete(self.store, self.titled("child").id)
 
-        with patch.dict(os.environ, {"BKF_TASK": PARENT_ID}):
+        with patch("task_window.current_task", return_value=parent):
             self.launch("claude", "--dir", str(self.plain), "--title", "orphan", "--no-parent")
-        self.assertIsNone(self.only_task().parent)
-        task_store.delete(self.store, self.only_task().id)
+        self.assertIsNone(self.titled("orphan").parent)
+        task_store.delete(self.store, self.titled("orphan").id)
+        task_store.delete(self.store, parent)
 
         self.launch("codex", "--dir", str(self.plain), "--title", "explicit", "--kind", "task",
                     "--parent", PARENT_ID, "--worktree", "none")
@@ -476,13 +488,12 @@ class LaunchTests(unittest.TestCase):
     def test_no_task_has_no_environment_and_a_task_gets_its_id(self) -> None:
         self.launch("claude", "--dir", str(self.plain), "--no-task")
         environment = self.windows.calls[-1]["environment"]
-        self.assertNotIn(bkf_launch.TASK_ENV, environment)
         self.assertNotIn("BKF_DELEGATED", environment)
 
         self.launch("claude", "--dir", str(self.plain), "--title", "e", "--delegated")
         card = self.only_task()
         environment = self.windows.calls[-1]["environment"]
-        self.assertEqual(environment[bkf_launch.TASK_ENV], card.id)
+        self.assertIn('set-option -w -t "$TMUX_PANE" @bkf_task ' + card.id + "; ", self.windows.calls[-1]["command"])
         self.assertEqual(environment["BKF_DELEGATED"], "1")
         self.assertEqual(environment["BKF_TASKS_DIR"], str(self.store))
 
@@ -580,10 +591,13 @@ class RealTmuxLaunchTests(unittest.TestCase):
             script = self.bin / name
             script.write_text(
                 "#!" + sys.executable + "\n"
-                "import json, os, sys\n"
+                "import json, os, subprocess, sys\n"
                 "with open(" + repr(str(self.record)) + ", 'w') as handle:\n"
                 "    json.dump({'argv': sys.argv[1:], 'cwd': os.getcwd(), "
-                "'task': os.environ.get('BKF_TASK')}, handle)\n",
+                "'pane': os.environ.get('TMUX_PANE'), 'tag': subprocess.run(['tmux', '-L', "
+                "os.environ.get('BKF_TMUX_SOCKET', 'default'), 'show-options', '-wqv', '-t', "
+                "os.environ.get('TMUX_PANE', ''), '@bkf_task'], capture_output=True, text=True).stdout.strip()}, "
+                "handle)\n",
                 encoding="utf-8",
             )
             script.chmod(0o755)
@@ -594,10 +608,13 @@ class RealTmuxLaunchTests(unittest.TestCase):
         })
         environment.start()
         self.addCleanup(environment.stop)
-        for name in ("TMUX", "TMUX_PANE", "BKF_TASK"):
+        for name in ("TMUX", "TMUX_PANE"):
             os.environ.pop(name, None)
         self.addCleanup(subprocess.run, ["tmux", "-L", self.socket, "kill-server"],
                         capture_output=True, check=False)
+
+    def cards(self) -> list[task_store.Task]:
+        return task_store.list_tasks(self.store).tasks
 
     def launch_json(self, *arguments: str) -> dict:
         stdout = io.StringIO()
@@ -626,7 +643,7 @@ class RealTmuxLaunchTests(unittest.TestCase):
         self.assertEqual(str(uuid.UUID(record["argv"][1])), record["argv"][1])
         self.assertEqual(record["argv"][2:], [text.rstrip("\n")])
         self.assertEqual(record["cwd"], result["worktree"])
-        self.assertEqual(record["task"], result["task"])
+        self.assertEqual(task_window.read_task(record["pane"], {"BKF_TMUX_SOCKET": self.socket}), result["task"])
         self.assertTrue(result["worktree"].startswith(str(self.repo)))
 
         shown = self.show(result["task"])
@@ -640,9 +657,70 @@ class RealTmuxLaunchTests(unittest.TestCase):
         record = self.wait_for_record()
         self.assertEqual(record["argv"], [text.rstrip("\n")])
         self.assertEqual(record["cwd"], str(self.repo))
-        self.assertEqual(record["task"], second["task"])
+        self.assertEqual(task_window.read_task(record["pane"], {"BKF_TMUX_SOCKET": self.socket}), second["task"])
         self.assertIsNone(second["worktree"])
         self.assertEqual(self.show(second["task"])["status"], "working")
+
+    def pane_of(self, window_id: str) -> str:
+        return subprocess.run(["tmux", "-L", self.socket, "display-message", "-p", "-t", window_id, "#{pane_id}"],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    def tagged_window_task(self, pane: str) -> str | None:
+        return task_window.read_task(pane, {"BKF_TMUX_SOCKET": self.socket})
+
+    def hook_env(self, pane: str) -> dict:
+        return {"TMUX_PANE": pane, "BKF_TMUX_SOCKET": self.socket, "BKF_TASKS_DIR": str(self.store),
+                "CLAUDE_CODE_ENTRYPOINT": "cli", "HOME": str(self.root)}
+
+    def run_session_start(self, pane: str, session: str) -> None:
+        payload = {"hook_event_name": "SessionStart", "session_id": session, "source": "startup",
+                   "cwd": str(self.repo), "transcript_path": str(self.root / "claude.jsonl")}
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(task_hook.run(environ=self.hook_env(pane), stream=io.StringIO(json.dumps(payload))), 0)
+
+    def test_the_agent_sees_its_window_tag_when_it_starts(self) -> None:
+        result = self.launch_json("claude", "--dir", str(self.repo), "--title", "Tagged first")
+        record = self.wait_for_record()
+        self.assertEqual(self.tagged_window_task(record["pane"]), result["task"])
+        self.assertEqual(record["tag"], result["task"], "the agent process read the tag from its own window")
+
+    def test_a_session_start_before_the_launch_start_gives_one_task_with_the_launch_record(self) -> None:
+        """The hook runs after the tag and before the start transition: it refreshes the task, the start records it."""
+        session = str(uuid.uuid4())
+        real_open = task_tmux.open_window
+        ran: list[str] = []
+
+        def open_then_hook(**kwargs):
+            window = real_open(**kwargs)
+            pane = self.pane_of(window.window_id)
+            deadline = time.monotonic() + 10
+            while self.tagged_window_task(pane) is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.run_session_start(pane, session)
+            ran.append(pane)
+            return window
+
+        with patch("task_tmux.open_window", open_then_hook):
+            result = self.launch_json("claude", "--dir", str(self.repo), "--title", "Before", "--model", "sonnet",
+                                      "--kind", "task")
+        self.assertEqual(len(ran), 1)
+        self.assert_one_launched_task(result, "sonnet")
+
+    def test_a_session_start_after_the_launch_gives_one_task_with_the_launch_record(self) -> None:
+        result = self.launch_json("claude", "--dir", str(self.repo), "--title", "After", "--model", "sonnet",
+                                  "--kind", "task")
+        record = self.wait_for_record()
+        self.run_session_start(record["pane"], str(uuid.uuid4()))
+        self.assert_one_launched_task(result, "sonnet")
+
+    def assert_one_launched_task(self, result: dict, model: str) -> None:
+        tasks = task_store.list_tasks(self.store).tasks
+        self.assertEqual([task.id for task in tasks], [result["task"]], "one task, the launched one")
+        task = tasks[0]
+        self.assertEqual((task.status, task.session["agent"], task.session["model"]), ("working", "claude", model))
+        self.assertEqual(task.worktree["path"], result["worktree"])
+        self.assertEqual(task.session["tmux_window"], result["window"])
+        self.assertIsNotNone(uuid.UUID(task.session["claude_session_id"]))
 
     def show(self, task_id: str) -> dict:
         stdout = io.StringIO()

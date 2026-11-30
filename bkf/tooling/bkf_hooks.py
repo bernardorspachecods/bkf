@@ -262,7 +262,6 @@ def _probe_command(command: str, registration: Registration, home: Path) -> str 
     try:
         with tempfile.TemporaryDirectory() as directory:
             env = os.environ.copy()
-            env.pop("BKF_TASK", None)
             env["HOME"] = directory
             env["USERPROFILE"] = directory
             result = subprocess.run(

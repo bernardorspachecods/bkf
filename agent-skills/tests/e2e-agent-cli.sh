@@ -51,7 +51,7 @@ mkdir -p "$HOME" "$work/bin" "$work/calls" "$work/behave" "$work/repos" "$work/s
 export UV_TOOL_DIR=$uv_tool_dir
 export E2E=$work BKF_TASKS_DIR=$work/tasks BKF_TMUX_SOCKET=$sock SHELL=/bin/sh
 export XDG_STATE_HOME=$work/xdg-state
-unset TMUX TMUX_PANE TERM_PROGRAM BKF_TASK BKF_DELEGATED
+unset TMUX TMUX_PANE TERM_PROGRAM BKF_DELEGATED
 export PATH=$work/bin:$PATH
 
 if [ -z "$bkf_missing" ]; then
@@ -71,7 +71,7 @@ printf '%s\n' "$@" >"$prefix.args"
 if [ "$#" -gt 0 ]; then printf '%s' "${!#}" >"$prefix.prompt"; fi
 {
   printf 'pwd=%s\n' "$(pwd -P)"
-  printf 'BKF_TASK=%s\n' "${BKF_TASK-unset}"
+  printf 'TMUX_PANE=%s\n' "${TMUX_PANE-unset}"
   printf 'BKF_DELEGATED=%s\n' "${BKF_DELEGATED-unset}"
 } >"$prefix.env"
 if [ -f "$E2E/behave/claude" ]; then bash "$E2E/behave/claude" "$prefix"; fi
@@ -117,6 +117,15 @@ mkrepo() {
   printf '%s\n' "$dir"
 }
 
+# Tag a window with a task, as a launch or the session hook does: tag_window WINDOW TASK. The window's own
+# pane is the target, and task_of_pane reads the tag back from the pane.
+tag_window() {
+  local pane
+  pane=$(t display-message -p -t "$1" '#{pane_id}')
+  t set-option -w -t "$pane" @bkf_task "$2"
+}
+task_of_pane() { t show-options -wqv -t "$1" @bkf_task; }
+
 # A bkf task id found by its title (the newest one).
 task_by_title() {
   bkf task list --json | python3 -c 'import json,sys
@@ -156,7 +165,7 @@ case_handoff() {
   printf 'Handoff line one.\nLine two: "quoted" text, a $ sign that stays literal.\n' >"$prompt"
   clear_calls
   behave claude 'while [ ! -e "$E2E/release-handoff" ]; do sleep 0.1; done
-bkf task attention "$BKF_TASK" --set paused --note "handoff done"'
+bkf task attention --set paused --note "handoff done"'
   out=$work/out-handoff
   win=$(spawn caller-handoff "$repo" "bkf launch claude --dir '$repo' --prompt-file '$prompt' --title 'handoff e2e' >'$out.stdout' 2>'$out.stderr'; echo \$? >'$out.rc'")
   wait_for 30 test -s "$out.rc"
@@ -172,7 +181,7 @@ bkf task attention "$BKF_TASK" --set paused --note "handoff done"'
     eq "$(window_index 'handoff e2e')" "$(( $(window_index caller-handoff) + 1 ))" "the window is placed right after the caller"
     prefix=$(first_call)
     eq "$(cat "$prefix.prompt" 2>/dev/null)" "$(cat "$prompt")" "the agent got the whole prompt"
-    eq "$(env_field "$prefix" BKF_TASK)" "$task_id" "the agent runs with BKF_TASK set to the task"
+    eq "$(task_of_pane "$(env_field "$prefix" TMUX_PANE)")" "$task_id" "the agent's window holds the task"
     eq "$(env_field "$prefix" BKF_DELEGATED)" unset "a handoff session is not delegated"
     eq "$(env_field "$prefix" pwd)" "$repo" "the agent starts in the folder it was given"
     touch "$work/release-handoff"
@@ -193,31 +202,38 @@ case_handoff_parent() {
   clear_calls
   unbehave claude
   out=$work/out-parent
-  spawn caller-parent "$repo" "bkf launch claude --dir '$repo' --prompt-file '$prompt' --title 'child e2e' >'$out.stdout' 2>'$out.stderr'; echo \$? >'$out.rc'" "BKF_TASK=$parent" >/dev/null
+  win=$(spawn caller-parent "$repo" "while [ ! -e '$work/tagged-parent' ]; do sleep 0.1; done; bkf launch claude --dir '$repo' --prompt-file '$prompt' --title 'child e2e' >'$out.stdout' 2>'$out.stderr'; echo \$? >'$out.rc'")
+  tag_window "$win" "$parent"
+  touch "$work/tagged-parent"
   wait_for 30 test -s "$out.rc"
   eq "$(cat "$out.rc" 2>/dev/null)" 0 "bkf launch from the window exits 0"
   child=$(task_by_title 'child e2e')
   check "the child task exists" test -n "$child"
   if [ -n "$child" ]; then
-    eq "$(field "$child" parent)" "$parent" "the new task's parent is the task named by BKF_TASK"
+    eq "$(field "$child" parent)" "$parent" "the new task's parent is the task of the window it was launched from"
   fi
   end
 }
 
 case_hook() {
-  begin "task session hook"
-  local repo task unit unknown rc1 rc2 rc3 o1 o2 o3
+  begin "task session hook in a window"
+  local repo task win pane out
   repo=$(mkrepo hook)
   task=$(bkf task new --repo "$repo" --title 'hook task')
-  unit=$(bkf task new --repo "$repo" --title 'hook unit' --kind unit)
-  unknown=t20990101-000000-dead
-  o1=$(BKF_TASK=$task bkf hooks run task); rc1=$?
-  o2=$(BKF_TASK=$unit bkf hooks run task); rc2=$?
-  o3=$(BKF_TASK=$unknown bkf hooks run task); rc3=$?
-  eq "$rc1$rc2$rc3" 000 "the hook exits 0 for every id"
-  case "$o1" in *"This session works on task $task (task): hook task"*) ;; *) WHY="${WHY:+$WHY; }the task gets its session text (got '$o1')" ;; esac
-  eq "$o2" "" "a unit task gets no text (its owner moves it)"
-  eq "$o3" "" "an unknown id gets no text"
+  win=$(spawn hook-window "$repo" "sleep 600")
+  tag_window "$win" "$task"
+  bkf task start "$task" --agent claude
+  pane=$(t display-message -p -t "$win" '#{pane_id}')
+  out=$(TMUX_PANE=$pane bkf hooks run task </dev/null); eq "$?" 0 "the hook exits 0 for a window's task"
+  eq "$out" "" "the hook prints nothing"
+  printf '{"hook_event_name":"SessionEnd","transcript_path":"/claude/e2e.jsonl","session_id":"e2e-one","cwd":"%s","reason":"prompt_input_exit"}' "$repo" \
+    | TMUX_PANE=$pane CLAUDE_CODE_ENTRYPOINT=cli bkf hooks run task
+  eq "$(field "$task" status)" ended "the task ends when its session exits"
+  printf '{"hook_event_name":"SessionStart","transcript_path":"/claude/e2e.jsonl","session_id":"e2e-two","cwd":"%s","source":"resume"}' "$repo" \
+    | TMUX_PANE=$pane CLAUDE_CODE_ENTRYPOINT=cli bkf hooks run task
+  eq "$(field "$task" status)" working "a resume in the same window takes the task back"
+  eq "$(task_of_pane "$pane")" "$task" "the window still holds the same task"
+  out=$(env -u TMUX_PANE bkf hooks run task </dev/null); eq "$?" 0 "the hook exits 0 outside a window"
   end
 }
 
@@ -250,7 +266,7 @@ print(slug + "-" + hashlib.sha1(repo.encode()).hexdigest()[:6])' "$repo")
   prefix=$(first_call)
   worktree=$repo/.claude/worktrees/$slug
   eq "$(env_field "$prefix" pwd)" "$(cd "$worktree" 2>/dev/null && pwd -P)" "the agent runs in the task worktree"
-  eq "$(env_field "$prefix" BKF_TASK)" "$task_id" "the agent runs with BKF_TASK set to the task"
+  eq "$(task_of_pane "$(env_field "$prefix" TMUX_PANE)")" "$task_id" "the agent's window holds the task"
   check "the worktree folder is excluded in the repository" bash -c \
     'grep -qx "/.claude/worktrees/" "$(git -C "$1" rev-parse --path-format=absolute --git-common-dir)/info/exclude"' _ "$repo"
   eq "$(field "$task_id" status)" working "the task is working"
@@ -310,6 +326,14 @@ case_merge_queue() {
   wt_a=$(field "$task_a" worktree.path); branch_a=$(field "$task_a" worktree.branch)
   wt_b=$(field "$task_b" worktree.path); branch_b=$(field "$task_b" worktree.branch)
   check "both tasks have a worktree and a branch" test -n "$wt_a" -a -n "$branch_a" -a -n "$wt_b" -a -n "$branch_b"
+  # Each session runs in a window that holds its task: the commands find the task there, with no id.
+  local win_a win_b pane_a pane_b
+  win_a=$(t new-window -d -P -F '#{window_id}' -t main: -n "merge a" -c "$wt_a" "sleep 3600")
+  win_b=$(t new-window -d -P -F '#{window_id}' -t main: -n "merge b" -c "$wt_b" "sleep 3600")
+  tag_window "$win_a" "$task_a"
+  tag_window "$win_b" "$task_b"
+  pane_a=$(t display-message -p -t "$win_a" '#{pane_id}')
+  pane_b=$(t display-message -p -t "$win_b" '#{pane_id}')
   bkf task start "$task_a" --worktree "$wt_a" --branch "$branch_a" >/dev/null
   bkf task start "$task_b" --worktree "$wt_b" --branch "$branch_b" >/dev/null
   printf 'a\n' >"$wt_a/feature-a.txt"
@@ -318,21 +342,21 @@ case_merge_queue() {
   printf 'b\n' >"$wt_b/feature-b.txt"
   git -C "$wt_b" add feature-b.txt
   git -C "$wt_b" -c user.email=e2e@example.invalid -c user.name=e2e commit -q -m b
-  (cd "$wt_a" && BKF_TASK=$task_a bkf merge enter >"$work/mq-a-enter.out" 2>&1)
+  (cd "$wt_a" && TMUX_PANE=$pane_a bkf merge enter >"$work/mq-a-enter.out" 2>&1)
   eq "$?" 0 "session a enters the queue ($(head -1 "$work/mq-a-enter.out"))"
-  (cd "$wt_b" && BKF_TASK=$task_b bkf merge enter >"$work/mq-b-enter.out" 2>&1)
+  (cd "$wt_b" && TMUX_PANE=$pane_b bkf merge enter >"$work/mq-b-enter.out" 2>&1)
   eq "$?" 0 "session b enters behind a"
   eq "$(field "$task_a" status)" to-merge "the task of a is to-merge once queued"
-  (cd "$wt_b" && BKF_TASK=$task_b bkf merge wait --timeout 0 >/dev/null 2>&1)
+  (cd "$wt_b" && TMUX_PANE=$pane_b bkf merge wait --timeout 0 >/dev/null 2>&1)
   eq "$?" 75 "b does not get the turn while a holds it"
-  (cd "$wt_a" && BKF_TASK=$task_a bkf merge wait --timeout 5 >/dev/null 2>&1)
+  (cd "$wt_a" && TMUX_PANE=$pane_a bkf merge wait --timeout 5 >/dev/null 2>&1)
   eq "$?" 0 "a gets the turn at once"
-  (cd "$wt_a" && BKF_TASK=$task_a bkf merge verify >/dev/null 2>&1 && BKF_TASK=$task_a bkf merge land >"$work/mq-a-land.out" 2>&1)
+  (cd "$wt_a" && TMUX_PANE=$pane_a bkf merge verify >/dev/null 2>&1 && TMUX_PANE=$pane_a bkf merge land >"$work/mq-a-land.out" 2>&1)
   eq "$?" 0 "a verifies and lands ($(tail -1 "$work/mq-a-land.out"))"
-  (cd "$wt_b" && BKF_TASK=$task_b bkf merge wait --timeout 5 >/dev/null 2>&1)
+  (cd "$wt_b" && TMUX_PANE=$pane_b bkf merge wait --timeout 5 >/dev/null 2>&1)
   eq "$?" 0 "b gets the turn when a has landed"
-  (cd "$wt_b" && git merge -q main -m "merge main into b" && BKF_TASK=$task_b bkf merge verify >/dev/null 2>&1 \
-    && BKF_TASK=$task_b bkf merge land >"$work/mq-b-land.out" 2>&1)
+  (cd "$wt_b" && git merge -q main -m "merge main into b" && TMUX_PANE=$pane_b bkf merge verify >/dev/null 2>&1 \
+    && TMUX_PANE=$pane_b bkf merge land >"$work/mq-b-land.out" 2>&1)
   eq "$?" 0 "b merges main, verifies and lands"
   eq "$(git -C "$repo" show main:feature-a.txt 2>/dev/null)" a "a's change is on main"
   eq "$(git -C "$repo" show main:feature-b.txt 2>/dev/null)" b "b's change is on main"
@@ -340,7 +364,8 @@ case_merge_queue() {
     "b is no longer in the queue"
   eq "$(bkf merge status --repo "$repo" --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["queues"][0]["entries"]))')" 0 \
     "the queue is empty"
-  check "the plain lands deleted both tasks" bash -c '! bkf task show "$1" >/dev/null 2>&1 && ! bkf task show "$2" >/dev/null 2>&1' _ "$task_a" "$task_b"
+  eq "$(field "$task_a" status)" working "a's land leaves its task working"
+  eq "$(field "$task_b" status)" working "b's land leaves its task working"
   end
 }
 

@@ -57,6 +57,7 @@ def _probe(event: str) -> None:
         importlib.import_module("read_guard")
         importlib.import_module("launch_guard")
         importlib.import_module("git_guard")
+        importlib.import_module("merge_guard")
     elif event == "log":
         importlib.import_module("log_entry")
     elif event == "audit":
@@ -536,10 +537,12 @@ def main(argv: list[str]) -> int:
             output = handle(data)
         elif event == "guard":
             import git_guard
+            import merge_guard
             from launch_guard import check
             from read_guard import guard
 
-            output = guard(data) or check(data) or git_guard.check(data)
+            # The merge deny comes before git's ask, so a deny is never hidden by an ask in the same command.
+            output = guard(data) or check(data) or merge_guard.check(data) or git_guard.check(data)
     except Exception as exc:
         if event == "stop":
             exc = RuntimeError(f"validation did not run: {exc}")

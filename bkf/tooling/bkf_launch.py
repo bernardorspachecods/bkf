@@ -17,6 +17,7 @@ from typing import Any
 
 import task_store
 import task_tmux
+import task_window
 import task_worktree
 from task_store import KINDS, Task, TaskError
 
@@ -27,7 +28,6 @@ TITLE_LIMIT = 80
 FALLBACK_TITLE = "session"
 LAUNCH_FAILED = "launch-failed"
 PROMPT_NAME = "prompt.md"
-TASK_ENV = "BKF_TASK"
 TASKS_DIR_ENV = "BKF_TASKS_DIR"
 DELEGATED_ENV = "BKF_DELEGATED"
 LAUNCHABLE = ("todo", "failed")
@@ -69,7 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--title", metavar="T", help="title of the new task")
     parser.add_argument("--kind", choices=KINDS, help="kind of the new task (default: handoff)")
     parent = parser.add_mutually_exclusive_group()
-    parent.add_argument("--parent", metavar="ID", help="parent of the new task (default: $BKF_TASK)")
+    parent.add_argument("--parent", metavar="ID", help="parent of the new task (default: the task of this window)")
     parent.add_argument("--no-parent", dest="no_parent", action="store_true", help="the new task has no parent")
     parser.add_argument("--body-file", dest="body_file", metavar="F", help="body of the new task, from F (or -)")
 
@@ -173,14 +173,14 @@ def _launch(args: argparse.Namespace, store: Path) -> int:
         # Step 4: the prompt the window reads.
         prompt_path = _prompt_path(store, card, args, prompt_text)
 
-        # Step 5: the command.
+        # Step 5: the command. A task's window tags itself before the agent starts, so the agent sees the tag.
         claude_session_id = str(uuid.uuid4()) if card is not None and args.agent == "claude" else None
         command = _command(args, prompt_path, session_id=claude_session_id)
+        if card is not None:
+            command = f"{task_window.tag_command(card.id, os.environ)}; {command}"
 
         # Step 6: the window.
         environment: dict[str, str] = {}
-        if card is not None:
-            environment[TASK_ENV] = card.id
         if os.environ.get(TASKS_DIR_ENV):
             environment[TASKS_DIR_ENV] = os.environ[TASKS_DIR_ENV]
         if args.delegated:
@@ -191,7 +191,8 @@ def _launch(args: argparse.Namespace, store: Path) -> int:
             repo=task_store.repo_identity(directory), size=args.size, attach=not args.no_attach,
         )
 
-        # Step 7: the start transition.
+        # Step 7: the start transition. The window's tag is already set, so a SessionStart hook may have refreshed the
+        # task before this; the start writes the launch's record, which carries the same session id.
         if card is not None:
             session = {
                 "agent": args.agent, "model": args.model, "effort": args.effort,
@@ -270,7 +271,7 @@ def _title(args: argparse.Namespace, prompt_text: str | None) -> str:
 
 def _create_task(args: argparse.Namespace, store: Path, directory: str,
                  prompt_text: str | None, body: str) -> Task:
-    parent = None if args.no_parent else (args.parent or os.environ.get(TASK_ENV) or None)
+    parent = None if args.no_parent else (args.parent or task_window.live_task(store, os.environ))
     try:
         return task_store.create(
             store,

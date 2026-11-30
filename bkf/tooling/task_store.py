@@ -34,8 +34,6 @@ STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 TITLE_LIMIT = 120
 # The title a session task takes from its window name or its first prompt.
 SESSION_TITLE_LIMIT = 80
-# The folder of the Claude session links, one JSON file per session. Its dot name keeps list_tasks from reading it.
-SESSIONS_FOLDER = ".sessions"
 # Written once the legacy statuses (done, review) are migrated; its dot name keeps list_tasks from reading it.
 MIGRATED_MARKER = ".migrated-statuses"
 
@@ -216,33 +214,7 @@ def list_tasks(store: Path) -> TaskList:
         except CorruptTask:
             unreadable.append(entry.name)
     tasks.sort(key=lambda task: (task.created, task.id))
-    _attach_legacy_session_ids(store, tasks)
     return TaskList(tasks=tasks, unreadable=unreadable)
-
-
-def _attach_legacy_session_ids(store: Path, tasks: list[Task]) -> None:
-    """Expose an old link only when it is the sole UUID for a task without a recorded current UUID."""
-    folder = Path(store) / SESSIONS_FOLDER
-    try:
-        files = list(folder.glob("*.json"))
-    except OSError:
-        return
-    links: dict[str, set[str]] = {}
-    for path in files:
-        session_id = path.stem
-        if not is_valid_session_id(session_id):
-            continue
-        link = session_link(store, session_id)
-        if link is None:
-            continue
-        links.setdefault(link["task"], set()).add(session_id)
-    for task in tasks:
-        if not task.session or task.session.get("agent") != "claude" or "claude_session_id" in task.session:
-            continue
-        ids = links.get(task.id, set())
-        if len(ids) != 1:
-            continue
-        task.session = {**(task.session or {}), "claude_session_id": next(iter(ids))}
 
 
 def update(
@@ -342,8 +314,11 @@ def start(
 
 
 def end(task: Task, *, note: str) -> None:
-    """The task's session is over without landing: ended, with the reason as its note. Only a working task ends."""
-    _require(task, ("working",), "ended")
+    """The task's session is over without landing: ended, with the reason as its note.
+
+    A working task ends, and so does a to-merge task whose window is gone (task_reap): nothing is left to land it.
+    """
+    _require(task, ("working", "to-merge"), "ended")
     task.status = "ended"
     task.attention = None
     task.note = note
@@ -364,7 +339,7 @@ def merge_failed(task: Task, *, note: str, now: datetime | None) -> None:
 
 
 def leave_merge(task: Task) -> None:
-    """The task left the merge queue on purpose: working, with no attention."""
+    """The task left the merge queue, on purpose or by a land: working, with no attention."""
     _require(task, ("todo", "working", "failed", "to-merge"), "working")
     task.status = "working"
     task.attention = None
@@ -630,32 +605,7 @@ def locked(store: Path) -> Iterator[None]:
         os.close(fd)
 
 
-# Session links: which task a Claude session writes to. One JSON file per session id, written under the lock.
+# Session ids: a Claude session id is a path-safe word; the task of a session is found from its window, not from a file.
 
 def is_valid_session_id(text: Any) -> bool:
     return isinstance(text, str) and _SESSION.fullmatch(text) is not None
-
-
-def session_link(store: Path, session_id: str) -> dict[str, Any] | None:
-    """Return {"task": id, "default_title": title or None} for a session, or None when it has no valid link."""
-    if not is_valid_session_id(session_id):
-        return None
-    try:
-        with open(Path(store) / SESSIONS_FOLDER / f"{session_id}.json", encoding="utf-8") as handle:
-            data = json.load(handle)
-    except (OSError, ValueError):
-        return None
-    if not isinstance(data, dict) or not is_valid_id(data.get("task")) or not _opt_str(data.get("default_title")):
-        return None
-    return {"task": data["task"], "default_title": data.get("default_title")}
-
-
-def write_session_link(store: Path, session_id: str, link: dict[str, Any]) -> None:
-    store = Path(store)
-    if not is_valid_session_id(session_id):
-        raise InvalidValue(f"not a valid session id: {session_id!r}")
-    with locked(store):
-        folder = store / SESSIONS_FOLDER
-        folder.mkdir(parents=True, exist_ok=True)
-        write_atomic(folder / f"{session_id}.json", json.dumps(link, sort_keys=True) + "\n")
-        bump(store)

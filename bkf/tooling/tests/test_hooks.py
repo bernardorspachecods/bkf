@@ -290,7 +290,7 @@ class HooksTest(unittest.TestCase):
 
     def test_task_hook_is_probed_with_empty_input_and_no_task(self) -> None:
         run("install", "--write", "--only", "task", "--home", self.home)
-        with patch.dict(os.environ, {"BKF_TASK": "t20260101-000000-abcd"}):
+        with patch.dict(os.environ, {"TMUX_PANE": "%1"}):
             code, output = run("status", "--only", "task", "--home", self.home)
         self.assertEqual(code, 0)
         self.assertIn("ok       claude  SessionStart", output)

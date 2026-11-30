@@ -20,8 +20,9 @@ _LIVE_PROCESSES = set()
 # Set in the environment of every agent the harness starts, so a session-start hook can tell a delegated agent from a chat.
 DELEGATED_VARIABLE = "BKF_DELEGATED"
 
-# Removed from the environment of every agent: an agent is never the session of the caller's task.
-TASK_VARIABLE = "BKF_TASK"
+# Removed from the environment of every agent: a delegated agent is never the session of the caller's window, so
+# its hooks and its bkf merge calls cannot reach the caller's task (the tmux window names the task).
+TMUX_VARIABLES = ("TMUX", "TMUX_PANE")
 
 # Returned by run_agent for an agent that wrote nothing for the stall timeout and was ended (the exit code of a timeout).
 STALLED_EXIT = 124
@@ -371,7 +372,8 @@ def _spawn(command, directory, stdin, stdout, stderr):
     """Start the backend and register it so a handled signal can end it."""
 
     environment = dict(os.environ, **{DELEGATED_VARIABLE: "1"})
-    environment.pop(TASK_VARIABLE, None)
+    for name in TMUX_VARIABLES:
+        environment.pop(name, None)
 
     def popen(**extra):
         return subprocess.Popen(

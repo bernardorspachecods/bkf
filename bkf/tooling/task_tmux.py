@@ -241,24 +241,6 @@ def repo_key(path: str) -> str:
     return _repo_key(path, default_runner)
 
 
-class PaneWindow(NamedTuple):
-    session: str
-    window_id: str
-    window_name: str
-
-
-def pane_window(pane: str, environ: Mapping[str, str] = os.environ, runner: Runner | None = None) -> PaneWindow | None:
-    """Return the session, window id and window name of a tmux pane, or None when tmux cannot tell."""
-    try:
-        text = _display(runner or default_runner, environ, pane, "#{session_name}\t#{window_id}\t#{window_name}")
-    except TmuxError:
-        return None
-    parts = text.split("\t")
-    if len(parts) != 3 or not WINDOW_ID.fullmatch(parts[1]):
-        return None
-    return PaneWindow(*parts)
-
-
 def repo_session_name(repo: str) -> str:
     """The tmux session of a repository: its folder name as a slug, then the first 6 hex characters of the SHA-1 of its path."""
     folder = Path(repo).name
@@ -326,13 +308,14 @@ def _repo_key(path: str, runner: Runner) -> str:
     return os.path.realpath(path)
 
 
-def _tmux_args(environ: Mapping[str, str], args: Sequence[str]) -> list[str]:
+def tmux_argv(environ: Mapping[str, str], args: Sequence[str]) -> list[str]:
+    """The tmux command line for args, with the throwaway socket of BKF_TMUX_SOCKET when it is set."""
     socket = environ.get("BKF_TMUX_SOCKET")
     return ["tmux", *(["-L", socket] if socket else []), *args]
 
 
 def _tmux_status(runner: Runner, environ: Mapping[str, str], *args: str) -> Result:
-    return runner(_tmux_args(environ, args), None)
+    return runner(tmux_argv(environ, args), None)
 
 
 def _tmux(runner: Runner, environ: Mapping[str, str], step: str, *args: str) -> str:

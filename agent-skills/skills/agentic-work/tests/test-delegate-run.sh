@@ -47,7 +47,6 @@ echo done >"$out"
 F
 chmod +x "$work/bin/codex"
 export PATH="$work/bin:$PATH"
-unset BKF_TASK
 
 git -C "$work/repo" init -q
 git -C "$work/repo" config user.email t@example.com
@@ -64,7 +63,7 @@ run() { # <name> [env assignments...]; runs the script inside the repo, with the
   rm -f "$work/$name.agent-ran" "$work/$name.prompt" "$work/$name.prepared" "$work/$name.base.seen"
   (cd "$repo" && env -u DELEGATE_IN_PLACE -u DELEGATE_RERUN -u HARNESS_BRIDGE_BASE_FILE \
     -u HARNESS_BRIDGE_LOG -u HARNESS_BRIDGE_UNIT -u DELEGATE_UNIT_DIR -u HARNESS_BRIDGE_RECEIPT_DIR \
-    -u HARNESS_BRIDGE_GATE_BRIEF -u BKF_TASK PATH="$work/bin:$PATH" DELEGATE_RUNS_DIR="$work/runs" FAKE_MODEL="$work/model.txt" \
+    -u HARNESS_BRIDGE_GATE_BRIEF PATH="$work/bin:$PATH" DELEGATE_RUNS_DIR="$work/runs" FAKE_MODEL="$work/model.txt" \
     FAKE_RUN_MARKER="$work/$name.agent-ran" FAKE_PROMPT="$work/$name.prompt" \
     FAKE_PREPARED="$work/$name.prepared" FAKE_BASE_VISIBLE="$work/runs/repo/$name/base" \
     FAKE_BASE_SEEN="$work/$name.base.seen" \

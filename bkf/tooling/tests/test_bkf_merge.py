@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,7 +19,11 @@ import bkf_merge
 import bkf_task
 import merge_store
 import task_hook
+import task_reap
 import task_store
+import task_window
+from task_tmux import Result
+from throwaway_tmux import ThrowawayTmux
 
 
 TOOLING = Path(__file__).resolve().parents[1]
@@ -60,14 +65,28 @@ class MergeFixture(unittest.TestCase):
         )
         return card.id, worktree
 
-    def merge(self, *arguments: str, task: str | None = None, environ: dict[str, str] | None = None) -> tuple[int, str, str]:
+    def merge(self, *arguments: str, task: str | None = None, environ: dict[str, str] | None = None,
+              cwd: Path | None = None) -> tuple[int, str, str]:
+        """Run bkf merge from the task's worktree (the session's folder), or from cwd when given."""
         argv = list(arguments)
         if task is not None:
             argv += ["--task", task]
+        folder = cwd or self.worktree_of(task) or self.repo
         stdout, stderr = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            code = bkf_merge.main(argv, environ=environ or self.env, store=self.store)
+        previous = os.getcwd()
+        os.chdir(folder)
+        try:
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = bkf_merge.main(argv, environ=environ or self.env, store=self.store)
+        finally:
+            os.chdir(previous)
         return code, stdout.getvalue(), stderr.getvalue()
+
+    def worktree_of(self, task: str | None) -> Path | None:
+        if task is None or not self.exists(task):
+            return None
+        path = (self.card(task).worktree or {}).get("path")
+        return Path(path) if path else None
 
     def queue_file(self) -> Path:
         return merge_store.queue_path(self.store, task_store.repo_identity(self.repo))
@@ -131,7 +150,7 @@ class TwoSessionQueueTests(MergeFixture):
         self.assertEqual(self.queue()["entries"], [])
         landed = [event["task"] for event in self.queue()["events"] if event["event"] == "landed"]
         self.assertEqual(landed, [a, b])
-        self.assertFalse(self.exists(a), "the plain land closed the task")
+        self.assertEqual(self.card(a).status, "working", "a land leaves the task working")
 
     def test_enter_is_idempotent_and_wait_joins_a_task_that_is_not_queued(self) -> None:
         a, _ = self.session("alpha", "task/alpha")
@@ -254,7 +273,7 @@ class LandRefusalTests(MergeFixture):
         self.assertEqual(self.merge("land", task="t20990101-000000-dead")[0], 1)
 
     def test_refusals_that_need_no_queue_change(self) -> None:
-        self.assertEqual(self.merge("enter")[0], 1, "no task id")
+        self.assertEqual(self.merge("enter")[0], 1, "not in a tmux window")
         main_task = task_store.create(self.store, repo=task_store.repo_identity(self.repo), title="on main")
         task_store.update(
             self.store, main_task.id,
@@ -328,7 +347,7 @@ class RecoveryTests(MergeFixture):
         self.assertEqual(self.merge("enter", task=b)[0], 0)
 
         self.assertEqual(self.states(), [(b, "turn")])
-        self.assertEqual(self.card(a).status, "to-merge")
+        self.assertEqual(self.card(a).status, "working", "a land settled by recovery leaves the task working")
         landed = [event for event in self.queue()["events"] if event["event"] == "landed" and event["task"] == a]
         self.assertEqual(len(landed), 1)
 
@@ -346,52 +365,6 @@ class RecoveryTests(MergeFixture):
         card = self.card(a)
         self.assertEqual((card.status, card.attention["reason"]), ("working", "merge-failed"))
         self.assertIn("the land did not finish", card.attention["note"])
-
-    def test_a_plain_land_succeeds_when_the_task_is_deleted_during_the_land(self) -> None:
-        a, wa = self.session("alpha", "task/alpha")
-        self.commit(wa, "first.txt", "first")
-        for step in ("enter", "wait", "verify"):
-            self.assertEqual(self.merge(step, *(["--timeout", "0"] if step == "wait" else []), task=a)[0], 0)
-        real_delete = task_store.delete
-
-        def deleted_by_someone_else(store: Path, task: str) -> None:
-            real_delete(store, task)  # another process removes the task just before this land closes it
-            raise task_store.UnknownTask(f"no task {task}")
-
-        with patch.object(task_store, "delete", side_effect=deleted_by_someone_else):
-            code, out, err = self.merge("land", task=a)
-
-        self.assertEqual((code, err), (0, ""), out)
-        self.assertIn("Landed task/alpha on main.", out)
-        self.assertEqual(err, "")
-        self.assertEqual(self.git(self.repo, "show", "main:first.txt"), "first")
-        self.assertFalse(self.exists(a))
-
-    def land_with_failing_delete(self, failure: Exception) -> tuple[int, str, str, str]:
-        a, wa = self.session("alpha", "task/alpha")
-        self.commit(wa, "first.txt", "first")
-        for step in ("enter", "wait", "verify"):
-            self.assertEqual(self.merge(step, *(["--timeout", "0"] if step == "wait" else []), task=a)[0], 0)
-        with patch.object(task_store, "delete", side_effect=failure):
-            code, out, err = self.merge("land", task=a)
-        self.assertEqual(self.git(self.repo, "show", "main:first.txt"), "first", "the target moved")
-        self.assertEqual(self.queue()["entries"], [])
-        self.assertTrue(self.exists(a), "the task is still there")
-        return code, out, err, a
-
-    def test_a_plain_land_whose_task_delete_is_refused_still_lands_and_reports_it_on_stderr(self) -> None:
-        code, out, err, a = self.land_with_failing_delete(task_store.TaskError("store is read-only"))
-        self.assertEqual(code, 0, err)
-        self.assertIn("Landed task/alpha on main. Next: remove your worktree", out)
-        self.assertIn(f"task/alpha landed on main, but the task {a} could not be removed", err)
-        self.assertIn("store is read-only", err)
-
-    def test_a_plain_land_whose_task_delete_fails_with_an_os_error_still_lands_and_reports_it_on_stderr(self) -> None:
-        code, out, err, a = self.land_with_failing_delete(OSError("disk is full"))
-        self.assertEqual(code, 0, err)
-        self.assertIn("Landed task/alpha on main. Next: remove your worktree", out)
-        self.assertIn(f"task/alpha landed on main, but the task {a} could not be removed", err)
-        self.assertIn("disk is full", err)
 
     def test_a_holder_whose_task_is_gone_loses_the_turn(self) -> None:
         a, _ = self.session("alpha", "task/alpha")
@@ -456,21 +429,27 @@ class StatusTests(MergeFixture):
 
 
 class HookLeaseTests(MergeFixture):
-    def test_the_task_hooks_run_quietly_for_a_task_that_a_plain_land_closed(self) -> None:
+    def hook(self, task: str, payload: dict) -> None:
+        """Run the task hook in a window that holds task."""
+        environ = {**self.env, "TMUX_PANE": "%1"}
+        payload = {"transcript_path": "/claude/session.jsonl", **payload}
+        with patch("task_window.current_task", return_value=task), contextlib.redirect_stdout(io.StringIO()):
+            task_hook.run(environ=environ, stream=io.StringIO(json.dumps(payload)))
+
+    def test_the_task_hooks_run_quietly_for_a_task_that_a_land_left_working(self) -> None:
         a, wa = self.session("alpha", "task/alpha")
         self.commit(wa, "first.txt", "first")
         for step in ("enter", "wait", "verify"):
             self.assertEqual(self.merge(step, *(["--timeout", "0"] if step == "wait" else []), task=a)[0], 0)
         self.assertEqual(self.merge("land", task=a)[0], 0)
         stdout = io.StringIO()
-        with contextlib.redirect_stdout(stdout):
+        with patch("task_window.current_task", return_value=a), contextlib.redirect_stdout(stdout):
             for event in ("UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "StopFailure"):
-                # _run_bound has no catch-all, so an error in a hook would surface here
-                task_hook._run_bound({**self.env, "BKF_TASK": a}, io.StringIO(json.dumps(
-                    {"hook_event_name": event, "tool_name": "Bash"},
+                task_hook.run(environ={**self.env, "TMUX_PANE": "%1"}, stream=io.StringIO(json.dumps(
+                    {"hook_event_name": event, "tool_name": "Bash", "transcript_path": "/claude/s.jsonl"},
                 )))
         self.assertEqual(stdout.getvalue(), "")
-        self.assertFalse(self.exists(a))
+        self.assertEqual(self.card(a).status, "working")
 
     def test_the_task_hook_renews_the_holders_lease_on_tool_calls(self) -> None:
         a, _ = self.session("alpha", "task/alpha")
@@ -480,32 +459,26 @@ class HookLeaseTests(MergeFixture):
         almost_out = merge_store.stamp(datetime.now(timezone.utc) + timedelta(minutes=55))
         self.edit_queue(lambda queue: queue["entries"][0].update(lease_until=almost_out))
 
-        environ = {**self.env, "BKF_TASK": a}
-        with contextlib.redirect_stdout(io.StringIO()):
-            task_hook.run(environ=environ, stream=io.StringIO(json.dumps(
-                {"hook_event_name": "PostToolUse", "tool_name": "Bash"},
-            )))
+        self.hook(a, {"hook_event_name": "PostToolUse", "tool_name": "Bash"})
         renewed = self.queue()["entries"][0]["lease_until"]
         self.assertGreater(renewed, almost_out)
 
-        with contextlib.redirect_stdout(io.StringIO()):
-            task_hook.run(environ={**self.env, "BKF_TASK": b}, stream=io.StringIO(json.dumps(
-                {"hook_event_name": "Stop"},
-            )))
+        self.hook(b, {"hook_event_name": "Stop"})
         self.assertEqual(self.queue()["entries"][0]["lease_until"], renewed)
 
 
 class ConcurrencyTests(MergeFixture):
     def test_simultaneous_enters_from_separate_processes_are_all_recorded(self) -> None:
-        tasks = [self.session(f"s{index}", f"task/s{index}")[0] for index in range(6)]
+        sessions = [self.session(f"s{index}", f"task/s{index}") for index in range(6)]
+        tasks = [task for task, _ in sessions]
         environment = dict(os.environ, PYTHONPATH=str(TOOLING), BKF_TASKS_DIR=str(self.store))
         before = task_store.generation(self.store)
         processes = [
             subprocess.Popen(
                 [sys.executable, "-m", "bkf_merge", "enter", "--task", task],
-                env=environment, cwd=str(self.repo), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                env=environment, cwd=str(worktree), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             )
-            for task in tasks
+            for task, worktree in sessions
         ]
         results = [process.communicate() for process in processes]
         self.assertEqual([process.returncode for process in processes], [0] * 6, results)
@@ -527,8 +500,8 @@ class CommandShapeTests(MergeFixture):
         self.assertRegex(self.queue_file().parent.name, r"^[A-Za-z0-9-]+-[0-9a-f]{8}$")
 
 
-class InterimLandTests(MergeFixture):
-    """`land --continue` lands a batch and keeps the session's branch; the final land is the plain one."""
+class LandCycleTests(MergeFixture):
+    """A land leaves the task working: the session enters again for its next land, and nothing deletes the task."""
 
     def land_first(self, task: str, worktree: Path) -> None:
         self.commit(worktree, "first.txt", "first")
@@ -536,63 +509,23 @@ class InterimLandTests(MergeFixture):
         self.assertEqual(self.merge("wait", "--timeout", "0", task=task)[0], 0)
         self.assertEqual(self.merge("verify", task=task)[0], 0)
 
-    def test_land_continue_puts_the_task_back_to_working_and_the_next_session_gets_the_turn(self) -> None:
-        a, wa = self.session("alpha", "task/alpha")
-        b, wb = self.session("beta", "task/beta")
-        self.commit(wa, "alpha.txt", "alpha")
-        self.commit(wb, "beta.txt", "beta")
-        self.assertEqual(self.merge("enter", task=a)[0], 0)
-        self.assertEqual(self.merge("enter", task=b)[0], 0)
-        self.assertEqual(self.merge("wait", "--timeout", "0", task=a)[0], 0)
-        self.assertEqual(self.merge("verify", task=a)[0], 0)
-
-        code, out, err = self.merge("land", "--continue", task=a)
-
-        self.assertEqual((code, err), (0, ""), out)
-        self.assertIn("(interim)", out)
-        self.assertEqual((self.card(a).status, self.card(a).attention), ("working", None))
-        self.assertEqual(self.states(), [(b, "turn")], "a's entry is gone and b gets the turn")
-        landed = [event for event in self.queue()["events"] if event["event"] == "landed"]
-        self.assertEqual((landed[-1]["task"], landed[-1]["reason"][:8]), (a, "interim:"))
-        self.assertEqual(self.git(self.repo, "show", "main:alpha.txt"), "alpha")
-
-        self.assertEqual(self.merge("wait", "--timeout", "0", task=b)[0], 0)
-        self.git(wb, "merge", "-q", "main", "-m", "merge main into beta")
-        self.assertEqual(self.merge("verify", task=b)[0], 0)
-        self.assertEqual(self.merge("land", task=b)[0], 0)
-        self.assertEqual(self.git(self.repo, "show", "main:beta.txt"), "beta")
-        self.assertFalse(self.exists(b), "b's final plain land closed the task")
-
-    def test_the_interim_message_has_no_cleanup_instruction_and_says_how_to_go_on(self) -> None:
-        a, wa = self.session("alpha", "task/alpha")
-        self.land_first(a, wa)
-        code, out, err = self.merge("land", "--continue", task=a)
-        self.assertEqual((code, err), (0, ""), out)
-        for cleanup in ("git-worktree-cleanup", "bkf task close", "remove your worktree"):
-            self.assertNotIn(cleanup, out)
-        self.assertIn("may keep working on the same branch", out)
-        self.assertIn("run bkf merge enter again", out)
-        self.assertIn("without --continue", out)
-
-    def test_plain_land_closes_the_task_and_the_message_points_only_to_worktree_cleanup(self) -> None:
+    def test_a_land_leaves_the_task_working_and_names_the_next_steps(self) -> None:
         a, wa = self.session("alpha", "task/alpha")
         self.land_first(a, wa)
         code, out, err = self.merge("land", task=a)
         self.assertEqual((code, err), (0, ""), out)
-        self.assertEqual(out, "Landed task/alpha on main. Next: remove your worktree and branch "
-                              "(git-worktree-cleanup).\n")
-        self.assertEqual(err, "")
-        self.assertNotIn("bkf task close", out)
-        self.assertFalse(self.exists(a))
+        self.assertEqual(out, "Landed task/alpha on main. To land more work, commit and run bkf merge enter again; "
+                              "to clean up, use git-worktree-cleanup.\n")
+        self.assertEqual((self.card(a).status, self.card(a).attention), ("working", None))
         self.assertEqual(self.states(), [])
         landed = [event for event in self.queue()["events"] if event["event"] == "landed"]
         self.assertEqual(landed[-1]["reason"], f"task/alpha at {self.git(wa, 'rev-parse', 'HEAD')[:12]}")
 
-    def test_enter_again_after_an_interim_land_and_a_second_land_with_the_target_merged_again(self) -> None:
+    def test_the_second_land_runs_the_same_way_after_enter_again(self) -> None:
         a, wa = self.session("alpha", "task/alpha")
         b, wb = self.session("beta", "task/beta")
         self.land_first(a, wa)
-        self.assertEqual(self.merge("land", "--continue", task=a)[0], 0)
+        self.assertEqual(self.merge("land", task=a)[0], 0)
         self.commit(wb, "beta.txt", "beta")  # another session lands in between, so the target moves
         self.merge("enter", task=b)
         self.assertEqual(self.merge("wait", "--timeout", "0", task=b)[0], 0)
@@ -609,15 +542,16 @@ class InterimLandTests(MergeFixture):
         self.assertEqual(self.merge("verify", task=a)[0], 0)
         code, out, err = self.merge("land", task=a)
         self.assertEqual((code, err), (0, ""), out)
-        self.assertIn("Next: remove your worktree", out)
+        self.assertIn("To land more work", out)
         self.assertEqual(self.git(self.repo, "show", "main:second.txt"), "second")
         self.assertEqual(self.git(self.repo, "show", "main:beta.txt"), "beta")
+        self.assertEqual(self.card(a).status, "working")
 
     def test_a_second_land_without_merging_a_moved_target_is_refused_with_exit_three(self) -> None:
         a, wa = self.session("alpha", "task/alpha")
         b, wb = self.session("beta", "task/beta")
         self.land_first(a, wa)
-        self.assertEqual(self.merge("land", "--continue", task=a)[0], 0)
+        self.assertEqual(self.merge("land", task=a)[0], 0)
         self.commit(wb, "beta.txt", "beta")
         self.merge("enter", task=b)
         self.commit(wa, "second.txt", "second")
@@ -639,7 +573,7 @@ class InterimLandTests(MergeFixture):
         is a plain fast-forward of what was verified. The target is not merged again only because it did not move."""
         a, wa = self.session("alpha", "task/alpha")
         self.land_first(a, wa)
-        self.assertEqual(self.merge("land", "--continue", task=a)[0], 0)
+        self.assertEqual(self.merge("land", task=a)[0], 0)
         self.commit(wa, "second.txt", "second")
         self.merge("enter", task=a)
         self.assertEqual(self.merge("wait", "--timeout", "0", task=a)[0], 0)
@@ -764,6 +698,213 @@ class RecoveryDropTests(MergeFixture):
         self.assertIn("its branch already landed", err)
         self.assertIn("do not enter again", err)
         self.assertNotIn("You may run bkf merge enter again", err)
+
+
+@unittest.skipUnless(shutil.which("tmux"), "tmux is not on PATH")
+class WindowTaskTests(MergeFixture):
+    """The task of a window: enter creates it when the window has none, and every command finds it there."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.tmux = ThrowawayTmux()
+        self.addCleanup(self.tmux.close)
+
+    def window_env(self, pane: str) -> dict[str, str]:
+        return self.tmux.env_for(pane, BKF_TASKS_DIR=self.store, HOME=self.root)
+
+    def test_enter_with_no_id_creates_the_task_and_tags_the_window(self) -> None:
+        a, wa = self.session("unused", "task/window-a")
+        window, pane = self.tmux.new_window(str(wa), "Window A")
+        environ = self.window_env(pane)
+        self.assertIsNone(task_window.current_task(environ))
+        self.assertEqual(self.merge("enter", environ=environ, cwd=wa)[0], 0)
+        tagged = task_window.current_task(environ)
+        self.assertIsNotNone(tagged)
+        self.assertNotEqual(tagged, a, "the window had no task, so its own task is made")
+        self.assertEqual((self.card(tagged).title, self.card(tagged).status), ("Window A", "to-merge"))
+        self.assertEqual(self.card(tagged).worktree, None)
+        self.assertEqual(self.states(), [(tagged, "turn")], "the queue was idle, so the new entry has the turn")
+
+    def test_enter_wait_verify_land_twice_in_one_window_with_no_id(self) -> None:
+        _, wa = self.session("unused", "task/window-a")
+        self.commit(wa, "first.txt", "first")
+        _, pane = self.tmux.new_window(str(wa), "Window A")
+        environ = self.window_env(pane)
+        for name in ("first", "second"):
+            if name == "second":
+                self.commit(wa, "second.txt", "second")
+            self.assertEqual(self.merge("enter", environ=environ, cwd=wa)[0], 0, name)
+            self.assertEqual(self.merge("wait", "--timeout", "0", environ=environ, cwd=wa)[0], 0, name)
+            self.assertEqual(self.merge("verify", environ=environ, cwd=wa)[0], 0, name)
+            code, out, err = self.merge("land", environ=environ, cwd=wa)
+            self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(self.git(self.repo, "show", "main:second.txt"), "second")
+        tagged = task_window.current_task(environ)
+        self.assertEqual(self.card(tagged).status, "working")
+        self.assertEqual(len(task_store.list_tasks(self.store).tasks), 2, "one task for the window, one for the session")
+
+    def test_enter_in_a_window_whose_task_ended_takes_the_task_back_to_working_first(self) -> None:
+        a, wa = self.session("alpha", "task/alpha")
+        self.commit(wa, "alpha.txt", "alpha")
+        _, pane = self.tmux.new_window(str(wa), "Window A")
+        task_window.set_task(pane, a, self.window_env(pane))
+        task_store.update(self.store, a, lambda card: task_store.end(card, note="ended: test"))
+        self.assertEqual(self.merge("enter", environ=self.window_env(pane), cwd=wa)[0], 0)
+        self.assertEqual(self.card(a).status, "to-merge")
+
+    def other_repository(self, name: str, branch: str) -> tuple[Path, Path]:
+        """A second repository and a worktree of it on branch, as a session of another project has."""
+        other = self.root / name
+        other.mkdir()
+        self.git(other, "init", "-q", "-b", "main")
+        self.commit(other, "seed.txt", "seed")
+        worktree = self.root / "worktrees" / f"{name}-{branch.replace('/', '-')}"
+        self.git(other, "worktree", "add", "-q", "-b", branch, str(worktree), "main")
+        return other, worktree
+
+    def test_a_window_of_one_repository_lands_a_branch_of_another_in_its_own_queue(self) -> None:
+        a, _ = self.session("alpha", "task/alpha")  # the window's task belongs to the main fixture's repository
+        other, wb = self.other_repository("other", "task/other-branch")
+        self.commit(wb, "other.txt", "other")
+        _, pane = self.tmux.new_window(str(wb), "Other")
+        environ = self.window_env(pane)
+        task_window.set_task(pane, a, environ)
+        self.assertEqual(self.merge("enter", environ=environ, cwd=wb)[0], 0)
+        self.assertEqual(self.merge("wait", "--timeout", "0", environ=environ, cwd=wb)[0], 0)
+        self.assertEqual(self.merge("verify", environ=environ, cwd=wb)[0], 0)
+        self.assertEqual(self.merge("land", environ=environ, cwd=wb)[0], 0)
+        self.assertEqual(self.git(other, "show", "main:other.txt"), "other")
+        self.assertFalse(merge_store.queue_path(self.store, task_store.repo_identity(self.repo)).exists(),
+                         "the task's own repository has no queue file")
+        self.assertEqual(self.card(a).status, "working")
+
+    def test_after_a_land_in_another_repository_verify_reads_the_history_of_that_queue(self) -> None:
+        a, _ = self.session("alpha", "task/alpha")
+        _, wb = self.other_repository("other", "task/other-branch")
+        self.commit(wb, "other.txt", "other")
+        _, pane = self.tmux.new_window(str(wb), "Other")
+        environ = self.window_env(pane)
+        task_window.set_task(pane, a, environ)
+        for step in (["enter"], ["wait", "--timeout", "0"], ["verify"], ["land"]):
+            self.assertEqual(self.merge(*step, environ=environ, cwd=wb)[0], 0, step)
+        code, _, err = self.merge("verify", environ=environ, cwd=wb)
+        self.assertNotEqual(code, 0)
+        self.assertIn("already landed", err)
+
+    def test_a_broken_queue_file_of_another_repository_stops_neither_merge_nor_reap(self) -> None:
+        a, wa = self.session("alpha", "task/alpha")
+        self.commit(wa, "alpha.txt", "alpha")
+        other, _ = self.other_repository("broken", "task/broken")
+        broken = merge_store.queue_path(self.store, task_store.repo_identity(other))
+        broken.parent.mkdir(parents=True)
+        broken.write_text("{not json", encoding="utf-8")
+        self.assertEqual(self.merge("enter", task=a, cwd=wa)[0], 0)
+        task_reap.reap(self.store, {}, runner=lambda args, stdin=None: Result(1, "", "no server running"),
+                       now=datetime.now(timezone.utc))
+        self.assertEqual(self.card(a).status, "to-merge")
+        for step in (["wait", "--timeout", "0"], ["verify"], ["land"]):
+            self.assertEqual(self.merge(*step, task=a, cwd=wa)[0], 0, step)
+        self.assertEqual(self.git(self.repo, "show", "main:alpha.txt"), "alpha")
+
+    def test_the_hook_renews_the_lease_of_the_queue_that_holds_the_task(self) -> None:
+        a, _ = self.session("alpha", "task/alpha")
+        other, wb = self.other_repository("other", "task/other-branch")
+        _, pane = self.tmux.new_window(str(wb), "Other")
+        environ = self.window_env(pane)
+        task_window.set_task(pane, a, environ)
+        self.assertEqual(self.merge("enter", environ=environ, cwd=wb)[0], 0)
+        other_queue = merge_store.queue_path(self.store, task_store.repo_identity(other))
+        almost_out = merge_store.stamp(datetime.now(timezone.utc) + timedelta(minutes=55))
+        queue = merge_store.load(other_queue)
+        queue["entries"][0]["lease_until"] = almost_out
+        merge_store.save(self.store, other_queue, queue)
+        with patch("task_window.current_task", return_value=a), contextlib.redirect_stdout(io.StringIO()):
+            task_hook.run(environ={**environ, "TMUX_PANE": pane}, stream=io.StringIO(json.dumps(
+                {"hook_event_name": "PostToolUse", "tool_name": "Bash", "transcript_path": "/claude/s.jsonl"})))
+        self.assertGreater(merge_store.load(other_queue)["entries"][0]["lease_until"], almost_out)
+
+    def test_reap_leaves_a_queued_task_alone_and_leave_finds_it_from_any_folder(self) -> None:
+        a, _ = self.session("alpha", "task/alpha")
+        other, wb = self.other_repository("other", "task/other-branch")
+        self.assertEqual(self.merge("enter", task=a, cwd=wb)[0], 0)
+        task_reap.reap(self.store, {}, runner=lambda args, stdin=None: Result(1, "", "no server running"),
+                       now=datetime.now(timezone.utc))
+        self.assertEqual(self.card(a).status, "to-merge", "reap leaves a queued task")
+        plain = self.root / "plain"
+        plain.mkdir()
+        code, out, err = self.merge("leave", task=a, cwd=plain)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("Left the merge queue", out)
+        self.assertEqual(self.card(a).status, "working")
+
+    def test_a_second_enter_from_another_repository_is_refused_and_names_the_first_worktree(self) -> None:
+        a, wa = self.session("alpha", "task/alpha")
+        _, wb = self.other_repository("other", "task/other-branch")
+        self.assertEqual(self.merge("enter", task=a, cwd=wb)[0], 0)
+        code, _, err = self.merge("enter", task=a, cwd=wa)
+        self.assertEqual(code, 1)
+        self.assertIn(str(wb), err)
+
+    def test_enter_in_a_window_whose_tagged_task_was_deleted_makes_a_new_one(self) -> None:
+        a, wa = self.session("alpha", "task/alpha")
+        _, pane = self.tmux.new_window(str(wa), "Window A")
+        environ = self.window_env(pane)
+        task_window.set_task(pane, a, environ)
+        task_store.delete(self.store, a)
+        self.assertEqual(self.merge("enter", environ=environ, cwd=wa)[0], 0)
+        made = task_window.current_task(environ)
+        self.assertIsNotNone(made)
+        self.assertNotEqual(made, a)
+        self.assertEqual(self.card(made).status, "to-merge")
+
+    def test_two_enters_in_one_untagged_window_from_two_processes_make_one_task(self) -> None:
+        _, wa = self.session("alpha", "task/alpha")
+        _, pane = self.tmux.new_window(str(wa), "Window A")
+        environment = {**os.environ, **self.window_env(pane), "PYTHONPATH": str(TOOLING)}
+        processes = [
+            subprocess.Popen([sys.executable, "-m", "bkf_merge", "enter"], env=environment, cwd=str(wa),
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            for _ in range(2)
+        ]
+        results = [process.communicate() for process in processes]
+        self.assertEqual([process.returncode for process in processes], [0, 0], results)
+        made = [task.id for task in task_store.list_tasks(self.store).tasks if task.title == "Window A"]
+        self.assertEqual(len(made), 1, "the store lock lets one process make the window's task")
+        self.assertEqual(task_window.current_task(environment), made[0])
+
+    def test_verify_and_land_from_another_worktree_are_refused(self) -> None:
+        a, wa = self.session("alpha", "task/alpha")
+        b, wb = self.session("beta", "task/beta")
+        self.commit(wa, "alpha.txt", "alpha")
+        self.assertEqual(self.merge("enter", task=a)[0], 0)
+        self.assertEqual(self.merge("wait", "--timeout", "0", task=a)[0], 0)
+        code, _, err = self.merge("verify", task=a, cwd=wb)
+        self.assertEqual(code, 1)
+        self.assertIn(str(wa), err)
+        self.assertEqual(self.merge("verify", task=a)[0], 0)
+        code, _, err = self.merge("land", task=a, cwd=wb)
+        self.assertEqual(code, 1)
+        self.assertIn(str(wa), err)
+        self.assertEqual(self.card(a).status, "to-merge", "nothing was landed")
+
+    def test_enter_of_an_entry_from_another_worktree_is_refused_and_names_its_worktree(self) -> None:
+        a, wa = self.session("alpha", "task/alpha")
+        _, wb = self.session("beta", "task/beta")
+        self.assertEqual(self.merge("enter", task=a)[0], 0)
+        code, _, err = self.merge("enter", task=a, cwd=wb)
+        self.assertEqual(code, 1)
+        self.assertIn(str(wa), err)
+
+    def test_no_pane_is_refused_and_tmux_is_never_called(self) -> None:
+        a, wa = self.session("alpha", "task/alpha")
+        with patch("task_tmux.default_runner", side_effect=AssertionError("tmux was called")):
+            code, _, err = self.merge("enter", environ=self.env, cwd=wa)
+            self.assertEqual(code, 1)
+            self.assertIn("not in a tmux window", err)
+            code, _, err = self.merge("wait", "--timeout", "0", environ=self.env, cwd=wa)
+            self.assertEqual(code, 1)
+            self.assertNotEqual(self.merge("verify", environ=self.env, task=a)[0], 0)
+        self.assertFalse(self.queue_file().exists(), "no refused call wrote the queue")
 
 
 if __name__ == "__main__":

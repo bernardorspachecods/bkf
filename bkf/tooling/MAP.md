@@ -53,7 +53,10 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [updates.py](/bkf/tooling/updates.py) — Prints the format update documents needed by one or more BKF bundles.
 - [hook_events.py](/bkf/tooling/hook_events.py) — Handles the `bkf hooks run` events: snapshots and records session edits, checks their bundles when the session stops, gives the agent the resulting warnings with its next prompt, and dispatches the `log`, `guard`, `audit`, and `sources` hooks.
 - [session_number.py](/bkf/tooling/session_number.py) — Chooses the `<repo><N>` name (`bkf1`, `bkf2`) that the `tabname` hook gives an interactive Claude session on its first prompt.
-- [task_session.py](/bkf/tooling/task_session.py) — Links interactive Claude sessions to tasks in the task store: creates and owns implicit session tasks, safely backfills an explicit task's missing current UUID, and names implicit tasks from their first prompt.
+- [task_session.py](/bkf/tooling/task_session.py) — Gives each interactive Claude session in tmux the task of its window: creates and tags one when the window has none, follows the window through clears and resumes, ends it at exit, and names it from the first prompt.
+- [task_hook.py](/bkf/tooling/task_hook.py) — Handles the task hook events: finds the session's task from its tmux window, keeps its mark and merge lease in step with the turns, and passes session events to task_session.
+- [task_window.py](/bkf/tooling/task_window.py) — Reads and writes a tmux window's task option and default title by pane id, and resolves a command's task from its window.
+- [merge_guard.py](/bkf/tooling/merge_guard.py) — Denies a subagent's `bkf merge` calls that change the queue, in the guard hook, with the same shell parsing as the launch guard.
 - [bkf_hooks.py](/bkf/tooling/bkf_hooks.py) — Previews, installs, and reports the eleven hook groups (modes, orient, check, log, rules, task, guard, audit, tabname, sources, context) for Claude Code and Codex.
 - [context_hook.py](/bkf/tooling/context_hook.py) — Warns before context compaction and restores the session continuation note after compaction.
 - [default_rules.txt](/bkf/tooling/default_rules.txt) — Holds the default standing rules that `bkf hooks install --write` copies to `~/.agent-hooks/rules.md` when that file is missing.
@@ -74,7 +77,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [task_store.py](/bkf/tooling/task_store.py) — Owns the machine-wide store of agent tasks: one folder per task, atomic locked writes, the task transitions, and the one-time migration of the legacy statuses.
 - [merge_store.py](/bkf/tooling/merge_store.py) — Holds the merge queue of a repository: its schema 1 file, the turn rules, and the recovery of a stale turn or a dormant waiter; changes no git state or task.
 - [merge_git.py](/bkf/tooling/merge_git.py) — Reads the git state the merge queue checks (heads, cleanliness, ancestry, the target branch) and fast-forwards the target on land.
-- [bkf_merge.py](/bkf/tooling/bkf_merge.py) — Implements `bkf merge`: the queue commands, their exit statuses, and the status JSON the app reads.
+- [bkf_merge.py](/bkf/tooling/bkf_merge.py) — Implements `bkf merge`: the queue commands, their exit statuses, the status JSON the app reads, and the window task that enter creates when a window has none.
 - [task_tmux.py](/bkf/tooling/task_tmux.py) — Opens a window for a task's shell command in tmux, iTerm2 or Terminal.app, grouped by repository, and names each repository's tmux session.
 - [task_worktree.py](/bkf/tooling/task_worktree.py) — Creates or reuses the git worktree of a task under the main checkout's `.claude/worktrees` and records it on the task.
 - [audit.py](/bkf/tooling/audit.py) — Builds the whole-repository report of git changes and bundle health that the `bkf:` prompt prefix returns.

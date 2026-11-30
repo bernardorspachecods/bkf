@@ -153,10 +153,25 @@ def find(queue: dict[str, Any], task: str) -> int | None:
     return None
 
 
-def queued(store: Path, repo: str, task: str) -> bool:
-    """True when the task holds an entry in its repository's queue; a queue that does not exist holds none."""
-    queue = load(queue_path(store, repo))
-    return queue is not None and find(queue, task) is not None
+def holding_queue(store: Path, task: str) -> tuple[Path, dict[str, Any]] | None:
+    """The queue that holds the task's entry, with its file path; None when no queue holds it.
+
+    A task holds at most one entry across all the store's queues, so this is the one place that says where a task
+    waits. Every lookup of a task's queue goes through it, never through the task's repository.
+    """
+    for path in queue_paths(store):
+        try:
+            queue = load(path)
+        except MergeError:
+            continue  # another repository's broken file does not stop this task; its own commands report it
+        if queue is not None and find(queue, task) is not None:
+            return path, queue
+    return None
+
+
+def queued(store: Path, task: str) -> bool:
+    """True when some queue holds the task's entry."""
+    return holding_queue(store, task) is not None
 
 
 def log(queue: dict[str, Any], now: datetime, task: str, event: str, reason: str | None = None) -> None:
@@ -284,15 +299,14 @@ def stale_map(queue: dict[str, Any], now: datetime, lease: timedelta, probe: Pro
 
 
 def touch_from_hook(store: Path, task: str, environ: Mapping[str, str] = os.environ) -> None:
-    """Renew the lease of a task that holds the turn, at most once a minute. Other tasks change nothing.
+    """Renew the lease of a task that holds the turn of the queue that holds it, at most once a minute.
 
-    The unlocked read only skips the lock on the common path; the locked read decides.
+    Other tasks change nothing. The unlocked read only skips the lock on the common path; the locked read decides.
     """
-    card = task_store.read(store, task)
-    path = queue_path(store, card.repo)
-    current = load(path)
-    if current is None or holder(current) is None or holder(current)["task"] != task:
+    held = holding_queue(store, task)
+    if held is None or holder(held[1]) is None or holder(held[1])["task"] != task:
         return
+    path = held[0]
     lease = lease_length(environ)
     with task_store.locked(store):
         queue = load(path)
