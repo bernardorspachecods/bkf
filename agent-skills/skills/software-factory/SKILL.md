@@ -1,0 +1,47 @@
+---
+name: software-factory
+description: "Apply the software factory library to the current repository: see what it lacks for agents to work and verify on their own, agree where to start, clean an area, and report what the library missed. Use only when the user invokes it."
+disable-model-invocation: true
+---
+
+# Software factory
+
+The library at `~/software-factory` holds the knowledge; this skill holds the path from it to this repository. Read it there and do not copy it here: a rule of the library reaches this repository as a check, a command or code.
+
+## Orient
+
+Read the principles and the core in `principios.md`. Read the section of `tecnicas.md` for the moment you are in, and `ferramentas.md` before choosing a tool. If the user named a narrow task, read only what serves it.
+
+## See the repository
+
+For each core capability the task touches, find what does that job today and run it. A document that says it exists is not evidence. Read a command before running it, and do not run one that could reach production or shared data. Tell the user what works, what is partial and what is missing, each with the file or the command output.
+
+## Agree
+
+Recommend one place to start: where bad code is most likely to be copied. Judge it from the code, by two things together:
+
+- **How bad it is.** Read real files of each area, not only counts: the same thing done in several ways, rules bypassed, logic in the wrong layer, copied blocks, oversized files and functions, dead code, suppressed checks, behavior no test would catch. Show examples with file and line.
+- **How much it spreads.** How often the area changes (git history) and how much other code follows or depends on it.
+
+Corrections in review and feedback are one more signal, never the only one: they show only what someone noticed. The goal is a number and its target, counted after reading what it counts.
+
+## Clean an area
+
+In this order:
+
+1. **Inventory.** List the ways the same thing is done and what is done by hand.
+2. **Canonical.** Choose one form and impose it as principle 3 says.
+3. **Check and ratchet.** Reject what does not use it (principle 5).
+4. **Migrate** until the baseline is zero.
+5. **Verify.** Compare before and after, with no new problem.
+6. **Minimal document.** Apply principle 2 to the prose of the area.
+
+## Give back
+
+When you adopt, reject or discover something that meets the entry criterion in `organizar.md`, or when the library fell short, write an entry in `~/software-factory/inbox/`, as it happens:
+
+- One file per topic, `YYYY-MM-DD-<repo>-<topic>.md`, in Portuguese. Update it while it is there.
+- A technique: the problem, what the repository chose and why, the alternatives, and the state (adopted and where, trying, proposed, rejected).
+- A shortfall: what you were trying to do, what you read, and what was missing or misled you.
+- What you do not know is marked as unconfirmed, never invented.
+- Write only in `inbox/`, without committing.

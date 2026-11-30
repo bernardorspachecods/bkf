@@ -25,6 +25,7 @@ It contains only package metadata and supported runtime metadata derived from th
 | [run-to-completion](skills/run-to-completion/SKILL.md) | The user's last interaction before they leave. Tells them in two lines where the work stops for good and whether it needs anything from them right now to avoid that, then works alone to the agreed end. Use only when the user invokes it; do not use for small work or to start a task that has no agreed end. | yes |
 | [session-export](skills/session-export/SKILL.md) | Export chosen Claude Code or Codex sessions to readable files with what the chat itself does not show (tokens per turn, models, what woke each turn, messages between sessions), to analyze how skills and instructions behave. Use only when the user asks to export or analyze specific sessions; do not use to summarize a conversation or to export sessions on your own initiative. | yes |
 | [skill-authoring](skills/skill-authoring/SKILL.md) | Create and maintain agent skills. |  |
+| [software-factory](skills/software-factory/SKILL.md) | Apply the software factory library to the current repository: see what it lacks for agents to work and verify on their own, agree where to start, clean an area, and report what the library missed. Use only when the user invokes it. | yes |
 | [watch](skills/watch/SKILL.md) | Watch a video (URL or local path). Downloads with yt-dlp, extracts auto-scaled frames with ffmpeg, pulls the transcript from captions (or local WhisperX / cloud Whisper fallback), and hands the result to the agent so it can answer questions about what's in the video. With a Gemini API key, Google's agentic video model watches the full video instead. |  |
 
 ## agentic-work
@@ -206,6 +207,16 @@ It contains only package metadata and supported runtime metadata derived from th
 - Supported UI metadata:
   - `display_name`: Skill Authoring
   - `short_description`: Create and maintain agent skills
+
+## software-factory
+
+- Description: Apply the software factory library to the current repository: see what it lacks for agents to work and verify on their own, agree where to start, clean an area, and report what the library missed. Use only when the user invokes it.
+- Package: [`agent-skills/skills/software-factory`](skills/software-factory/SKILL.md)
+- Runtime metadata: `present`
+- Supported UI metadata:
+  - `display_name`: Software factory
+  - `short_description`: Apply the software factory library to a repository
+- Runtime policy: `explicit invocation required`
 
 ## watch
 
