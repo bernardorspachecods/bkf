@@ -72,6 +72,8 @@ LOG_PROFILES = frozenset({"feedback", "ideas"})
 AGENT_INSTRUCTION_NAMES = frozenset({"AGENTS.md", "CLAUDE.md"})
 AGENT_INSTRUCTION_WORD_LIMIT = 250
 MAP_SIZE_LIMIT = 4
+ARTIFACT_EXPLANATION_LIMIT = 160
+TEST_FILE_RE = re.compile(r"\.(?:test|spec)\.[^.]+$|^test_[^.]*\.[^.]+$|_test\.[^.]+$")
 
 
 @dataclass(frozen=True)
@@ -504,8 +506,12 @@ class Validator:
         if not list_items:
             self.error("MAP_ARTIFACT_REFERENCES", path, "Artifact references must contain linked list items")
             return
+        long: list[str] = []
+        tests: list[str] = []
         for index in list_items:
             depth = 0
+            in_link = False
+            explanation = ""
             destinations: list[str] = []
             for token in self._flatten(tokens[index:]):
                 if token.type == "list_item_open":
@@ -518,10 +524,38 @@ class Validator:
                     destination = token.attrGet("href")
                     if destination is not None:
                         destinations.append(destination)
+                    in_link = True
+                elif token.type == "link_close":
+                    in_link = False
+                elif token.type in {"softbreak", "hardbreak"}:
+                    explanation += " "
+                elif token.type in {"text", "code_inline"} and not in_link:
+                    explanation += token.content
             if len(destinations) != 1:
                 self.error("MAP_ARTIFACT_REFERENCES", path, "each artifact reference must contain exactly one link")
                 continue
             self._require_scoped_nonmember_target(path, destinations[0])
+            if len(explanation.strip(" —–-:")) > ARTIFACT_EXPLANATION_LIMIT:
+                long.append(destinations[0])
+            if TEST_FILE_RE.search(unquote(destinations[0]).rpartition("/")[2]):
+                tests.append(destinations[0])
+        self._warn_artifact_references(
+            path, "MAP_ARTIFACT_LONG", long,
+            f"explained in more than {ARTIFACT_EXPLANATION_LIMIT} characters. Say only when to open the file; "
+            "what it does belongs in the file itself (its header, types or `--help`).",
+        )
+        self._warn_artifact_references(
+            path, "MAP_ARTIFACT_TEST", tests,
+            "to a test file. Remove it: a test is found next to what it covers, or by running the suite.",
+        )
+
+    def _warn_artifact_references(self, path: Path, code: str, destinations: list[str], problem: str) -> None:
+        """Report one finding per map, so a map that lists every file does not bury the others."""
+        if not destinations:
+            return
+        noun = "artifact reference" if len(destinations) == 1 else "artifact references"
+        shown = ", ".join(destinations[:3]) + (", ..." if len(destinations) > 3 else "")
+        self.warning(code, path, f"{len(destinations)} {noun} {problem} Found: {shown}")
 
     @staticmethod
     def _link_destinations(markdown: str) -> list[str]:

@@ -21,7 +21,7 @@ To add or change a hook:
 
 1. Register it in `registrations()` in [bkf_hooks.py](/bkf/tooling/bkf_hooks.py); a new group also goes in `HOOK_NAMES`, which sets the `--only` choices. Add a probe case in `_probe_command` if the hook needs special probe input, because `install --write` and `status` run every registered command with probe input.
 2. Handle its `bkf hooks run <event>` in [hook_events.py](/bkf/tooling/hook_events.py), as every event but `rules` is: the event name in `EVENTS`, a branch in `main`, and a case in `_probe`, which rejects an event it does not know. Put a substantial handler in its own module.
-3. Add a new module to `py-modules` in [pyproject.toml](/bkf/tooling/pyproject.toml) and to the artifact references below; the installed command fails with `ModuleNotFoundError` until it is reinstalled with `--reinstall`.
+3. Add a new module to `py-modules` in [pyproject.toml](/bkf/tooling/pyproject.toml); the installed command fails with `ModuleNotFoundError` until it is reinstalled with `--reinstall`.
 4. Add tests in `tests/test_hooks.py` and `tests/test_hook_events.py`.
 5. Describe the behavior in the [`bkf hooks` section](/bkf/tooling/commands.md#bkf-hooks), its only owner, including the group list in its usage line.
 6. Run the tests, reinstall, then `bkf hooks install` to preview, `bkf hooks install --write` and `bkf hooks status`.
@@ -51,10 +51,10 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [navigation_map.py](/bkf/tooling/navigation_map.py) — Parses a document's `## Navigation map` table and checks it against the document's headings; shared by `bkf validate` and the guard hook.
 - [validate_bundle.py](/bkf/tooling/validate_bundle.py) — Checks BKF bundle structure, metadata, maps, and links.
 - [updates.py](/bkf/tooling/updates.py) — Prints the format update documents needed by one or more BKF bundles.
-- [hook_events.py](/bkf/tooling/hook_events.py) — Handles the `bkf hooks run` events: snapshots and records session edits, checks their bundles when the session stops, gives the agent the resulting warnings with its next prompt, and dispatches the `log`, `guard`, `audit`, and `sources` hooks.
+- [hook_events.py](/bkf/tooling/hook_events.py) — Handles every `bkf hooks run` event; open it to change what a hook does.
 - [session_number.py](/bkf/tooling/session_number.py) — Chooses the `<repo><N>` name (`bkf1`, `bkf2`) that the `tabname` hook gives an interactive Claude session on its first prompt.
-- [task_session.py](/bkf/tooling/task_session.py) — Links interactive Claude sessions to tasks in the task store: creates and owns implicit session tasks, safely backfills an explicit task's missing current UUID, and names implicit tasks from their first prompt.
-- [bkf_hooks.py](/bkf/tooling/bkf_hooks.py) — Previews, installs, and reports the eleven hook groups (modes, orient, check, log, rules, task, guard, audit, tabname, sources, context) for Claude Code and Codex.
+- [task_session.py](/bkf/tooling/task_session.py) — Links interactive Claude sessions to tasks; open it when a session has the wrong task, UUID or name.
+- [bkf_hooks.py](/bkf/tooling/bkf_hooks.py) — Previews, installs and reports the hook groups for Claude Code and Codex; open it to register a hook.
 - [context_hook.py](/bkf/tooling/context_hook.py) — Warns before context compaction and restores the session continuation note after compaction.
 - [default_rules.txt](/bkf/tooling/default_rules.txt) — Holds the default standing rules that `bkf hooks install --write` copies to `~/.agent-hooks/rules.md` when that file is missing.
 - [agent_modes.py](/bkf/tooling/agent_modes.py) — Implements the `w:`, `t:` and `g:` prompt-prefix hook and the `git stash` block, copied to the user's home on install.
