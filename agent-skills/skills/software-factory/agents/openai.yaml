@@ -1,0 +1,5 @@
+interface:
+  display_name: "Software factory"
+  short_description: "Apply the software factory library to a repository"
+policy:
+  allow_implicit_invocation: false
