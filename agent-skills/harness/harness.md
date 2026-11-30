@@ -6,7 +6,7 @@ tags: [harness]
 
 # Harness
 
-The standard-library Python engine that the run scripts of the `agentic-work` skill calls through the `harness` function in [lib.sh](/agent-skills/harness/scripts/lib.sh), and that the agentic-work [agent launcher](/agent-skills/skills/agentic-work/conversation-run.md#launching-an-implementer) uses to launch one agent. The engine knows no workflow by name: `run DEFINITION` loads a definition file that a skill owns (`skills/<name>/scripts/<name>.py`) and runs it. Run any command by hand with `PYTHONPATH=<repo>/agent-skills/harness python3 -m harness ...`.
+The standard-library Python engine that the run scripts of the `agentic-work` skill calls through the `harness` function in [lib.sh](/agent-skills/harness/scripts/lib.sh), and that the agentic-work [agent launcher](/agent-skills/skills/agentic-work/codex-launch.md) uses to launch one agent. The engine knows no workflow by name: `run DEFINITION` loads a definition file that a skill owns (`skills/<name>/scripts/<name>.py`) and runs it. Run any command by hand with `PYTHONPATH=<repo>/agent-skills/harness python3 -m harness ...`.
 
 ## Commands
 

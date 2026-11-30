@@ -43,7 +43,7 @@ def make_bundle(root: Path, *, nested_library: bool = False) -> Path:
             encoding="utf-8",
         )
     (library / "modules").mkdir()
-    (library / "modules" / "x.md").write_text("# X\n", encoding="utf-8")
+    (library / "modules" / "x.md").write_text("# X\n\n## Section\n", encoding="utf-8")
     refresh(root)
     return library
 

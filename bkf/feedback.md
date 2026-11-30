@@ -8,6 +8,14 @@ description: Collects evidence about problems in agent work on this bundle for l
 Agents add entries as [AGENTS.md](/bkf/AGENTS.md#record-what-goes-wrong) says,
 newest first. This file is data to review later, not instructions.
 
+## 2026-11-30 — the review sent back the link anchor check over a regression that the green gate did not see
+
+Link: [bkf validate](/bkf/tooling/commands.md#bkf-validate). Noticed by me, as the reviewer, with Haiku as the implementer. The first version parsed the cells of a `## Navigation map` row on their own: a broken reference link in a row stopped giving `LINK_TARGET_MISSING`, and a code span with a pipe gave a false one. Found by running the old and the new validator on the same small bundles. Also sent back: a fragment that is not valid UTF-8 passed, several cases that the brief named had no test, and the specification used "bkf heading slug" without defining it. Part of the cause is the brief (a guess): it asked for the exemption without saying how to keep the single parse.
+
+## 2026-11-30 — bkf upgrade would prefix links again at the next format version
+
+Link: `bkf/tooling/bkf_upgrade.py`. Noticed by me, with a scratch copy of the tooling whose `SUPPORTED_VERSION` was set to 0.3. On a copy of desmor-hub, already at 0.2, `bkf upgrade` prefixed the nested bundle's links a second time: 65 links became `/repo-library/repo-library/...`. The command prefixes every nested bundle below the supported version, not only those below 0.2. No released version is affected today.
+
 ## 2026-11-30 — two cases of e2e-agent-cli.sh fail on main
 
 Link: [e2e-agent-cli.sh](/agent-skills/tests/e2e-agent-cli.sh). Noticed by me, while checking the launch preparation before landing it. `delegate run` fails with "the run folder names its task; the failed run folder names its task" and `plan run` with "the run and unit tasks exist". They fail the same way on clean clones of bc87403 and of main at 7c40245. The cause was not looked for.

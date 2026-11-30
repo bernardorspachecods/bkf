@@ -376,14 +376,30 @@ bundle, nested bundles included. Relative paths MUST NOT be used for links
 within the bundle. Use absolute URLs for external web resources.
 
 Every link to a file within the bundle MUST resolve to an existing file;
-directory targets are invalid. A fragment on an internal file link does
-not change this check; fragment targets are not validated. External URLs
+directory targets are invalid. A fragment on a link to a Markdown file MUST
+name an anchor of that file. A fragment-only link refers to the current
+document and MUST do the same. An anchor is one of:
+
+- a bkf heading slug, as `headings()` in `navigation_map.py` computes it: the
+  title lowercased, trimmed, keeping only letters, digits, `-`, `_` and spaces,
+  with each run of spaces becoming one `-`; repeats get `-1`, `-2`, and so on;
+- a GitHub heading slug: the heading's text lowercased and trimmed, keeping
+  only letters, marks, decimal and letter numbers, connector punctuation, `-`
+  and spaces, with each space becoming one `-` (runs are not collapsed); repeats
+  get `-1`, `-2`, and so on, skipping any slug already taken;
+- the `id` of an HTML element, or the `name` of an `<a>`, in HTML that is not
+  inside a code span, a code block or a comment.
+
+Fragments are percent-decoded and Unicode NFC-normalized on both sides, and
+compared case-sensitively. An empty fragment is not checked, nor is a fragment
+on a non-Markdown file. In a `## Navigation map` table of a document (not of a
+`feedback`, `ideas` or map file, where the link is checked like any other), a
+fragment-only link in the second column of a body row keeps only its
+`NAVIGATION_MAP_STALE` warning. External URLs
 MUST be syntactically valid absolute URLs, but consumers MUST NOT need to
 fetch them to validate a bundle. Characters in an internal path that are
 not valid in a URL path MUST be percent-encoded as UTF-8. Consumers MUST
-decode percent escapes before resolving the path within the bundle. A
-fragment-only link refers to the current document; its fragment target is
-not validated.
+decode percent escapes before resolving the path within the bundle.
 
 ```markdown
 See the [customers table](/tables/customers.md) for the join key.
@@ -413,7 +429,8 @@ requirements for that version are met:
   document and child map once, uses the required file links and
   descriptions, and follows the required ordering.
 - Required links use valid syntax and path forms. Internal file links
-  resolve to existing files. External URLs are valid absolute URLs.
+  resolve to existing files, and their fragments name anchors as §5.1 says.
+  External URLs are valid absolute URLs.
 - A `tag-vocabulary.yaml` at the bundle root is valid, and every tag of every
   tracked document is in it.
 - A `search.yaml` at the bundle root is valid.

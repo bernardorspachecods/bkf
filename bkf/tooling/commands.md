@@ -75,8 +75,12 @@ list instead of repeating it here.
 `bkf validate <bundle-root>` checks the bundle against its declared BKF version
 and prints findings with severity, code, path, and explanation. The rules are
 in the [specification](/bkf/format/format-specification.md#6-conformance) and the
-[frontmatter profiles](/bkf/format/frontmatter-profiles.md). It does not check body quality or style, fragment targets
-(except the links of a `## Navigation map`), linked artifact contents, or remote URLs (URL syntax only).
+[frontmatter profiles](/bkf/format/frontmatter-profiles.md). It does not check
+body quality or style, linked artifact contents, or remote URLs (URL syntax
+only). A fragment that names no anchor of its Markdown target is the error
+`LINK_ANCHOR_MISSING`, on the linking file; the
+[specification §5.1](/bkf/format/format-specification.md#51-links-between-documents)
+says which anchors count.
 
 - Exit `0`: conformant with the supported version. `1`: non-conformant. `2`: the
   bundle path was invalid, or the declared version is unsupported and

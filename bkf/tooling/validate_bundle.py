@@ -8,7 +8,9 @@ import difflib
 import os
 import re
 import sys
+import unicodedata
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -38,11 +40,12 @@ from bkf_common import (
     nested_bundle_roots,
     outermost_bundle_root,
     parse_markdown,
+    read_text_preserving_newlines,
     render_inventory_entry,
     tracking_state,
 )
 from search_attached import load_search_config
-from navigation_map import GUIDANCE, WARNING_CODES, map_problems
+from navigation_map import GUIDANCE, LINK, WARNING_CODES, headings as bkf_headings, map_problems, navigation_rows
 
 
 SUPPORTED_VERSION = (0, 2)
@@ -76,6 +79,56 @@ ARTIFACT_EXPLANATION_LIMIT = 160
 TEST_FILE_RE = re.compile(r"\.(?:test|spec)\.[^.]+$|^test_[^.]*\.[^.]+$|_test\.[^.]+$")
 
 
+class _HTMLIds(HTMLParser):
+    """Collect the `id` of any element and the `name` of an `<a>`."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.ids: set[str] = set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        for name, value in attrs:
+            if value and (name == "id" or (name == "name" and tag == "a")):
+                self.ids.add(value)
+
+
+def _github_slug(text: str) -> str:
+    def keep(char: str) -> bool:
+        category = unicodedata.category(char)
+        return category[0] in "LM" or category in {"Nd", "Nl", "Pc"} or char in "- "
+
+    return "".join(char for char in text.lower().strip() if keep(char)).replace(" ", "-")
+
+
+def _anchor_names(body: str) -> set[str]:
+    """Every fragment a link to this body may name: bkf slugs, GitHub slugs and HTML ids."""
+    tokens = list(Validator._flatten(MARKDOWN.parse(body)))
+    names = {heading["slug"] for heading in bkf_headings(body.splitlines())}
+
+    taken: set[str] = set()
+    for index, token in enumerate(tokens):
+        if token.type != "heading_open":
+            continue
+        inline = tokens[index + 1]
+        text = "".join(child.content for child in inline.children or [] if child.type in {"text", "code_inline"})
+        base = _github_slug(text)
+        slug, ordinal = base, 0
+        while slug in taken:
+            ordinal += 1
+            slug = f"{base}-{ordinal}"
+        taken.add(slug)
+        names.add(slug)
+
+    for token in tokens:
+        if token.type in {"html_block", "html_inline"}:
+            collector = _HTMLIds()
+            collector.feed(token.content)
+            collector.close()
+            names |= collector.ids
+
+    return {unicodedata.normalize("NFC", name) for name in names}
+
+
 @dataclass(frozen=True)
 class Finding:
     severity: str
@@ -97,6 +150,8 @@ class Validator:
         self._ext_schema_reported = False
         self._tag_vocabulary: dict[str, list[str]] | None = None
         self._bundle_root_folders: dict[Path, bool] = {}
+        self._navigation_sources: set[Path] = set()
+        self._anchor_cache: dict[Path, frozenset[str] | None] = {}
 
     def add(self, severity: str, code: str, path: Path, message: str) -> None:
         try:
@@ -705,6 +760,7 @@ class Validator:
                 )
             if profile not in LOG_PROFILES:
                 self._validate_navigation_map(path, parsed.body)
+                self._navigation_sources.add(path.resolve())
 
     def _validate_agent_instructions_size(self) -> None:
         """Warn when an AGENTS.md or CLAUDE.md body is long enough to crowd every session's context."""
@@ -796,6 +852,8 @@ class Validator:
         return self._ext_validator
 
     def _validate_links(self, source: Path, markdown: str) -> None:
+        if source in self._navigation_sources:
+            markdown = self._neutralize_navigation_links(markdown)
         for token in self._flatten(MARKDOWN.parse(markdown)):
             if token.type == "link_open":
                 destination = token.attrGet("href")
@@ -806,6 +864,26 @@ class Validator:
             if destination is None:
                 continue
             self._validate_destination(source, destination)
+
+    @staticmethod
+    def _neutralize_navigation_links(markdown: str) -> str:
+        """Empty the fragment of each fragment-only link in the second cell of a navigation map row.
+
+        Such a link keeps only its NAVIGATION_MAP_STALE warning.
+        """
+
+        def blank(match: re.Match[str]) -> str:
+            if not match.group(2).startswith("#"):
+                return match.group(0)
+            return f"[{match.group(1)}](#)"
+
+        lines = markdown.splitlines(keepends=True)
+        for number, _, _ in navigation_rows(markdown.splitlines()):
+            parts = lines[number - 1].split("|")
+            if len(parts) > 2:
+                parts[2] = LINK.sub(blank, parts[2])
+            lines[number - 1] = "|".join(parts)
+        return "".join(lines)
 
     def _validate_destination(self, source: Path, destination: str) -> None:
         if (
@@ -839,6 +917,7 @@ class Validator:
             return
         if not parsed.path:
             if destination.startswith("#"):
+                self._check_anchor(source, destination, source.resolve(), parsed.fragment)
                 return
             self.error("LINK_INVALID", source, "internal file links must have a bundle-root absolute path")
             return
@@ -846,8 +925,38 @@ class Validator:
             self.error("LINK_PATH", source, "internal links must use bundle-root absolute paths")
             return
         target = self._resolve_internal_target(source, parsed.path)
-        if target is not None and self._is_notes_target(target):
+        if target is None:
+            return
+        if self._is_notes_target(target):
             self.error("NOTES_LINKED", source, f"links must not target the user's private notes file {parsed.path}")
+        else:
+            self._check_anchor(source, destination, target, parsed.fragment)
+
+    def _check_anchor(self, source: Path, destination: str, target: Path, fragment: str) -> None:
+        if not fragment or target.suffix.lower() != ".md":
+            return
+        wanted = unicodedata.normalize("NFC", unquote(fragment))
+        names = self._anchors(target)
+        if names is None or wanted in names:
+            return
+        self.error(
+            "LINK_ANCHOR_MISSING",
+            source,
+            f"link {destination} names no heading or anchor `#{fragment}` in its target",
+        )
+
+    def _anchors(self, target: Path) -> frozenset[str] | None:
+        """The fragments the target names, parsed once per Validator; None when the file cannot be read."""
+        if target not in self._anchor_cache:
+            try:
+                body = parse_markdown(target).body
+            except BKFInputError:
+                try:  # a broken frontmatter block is not the body: match the whole text
+                    body = read_text_preserving_newlines(target)
+                except BKFInputError:
+                    body = None
+            self._anchor_cache[target] = None if body is None else frozenset(_anchor_names(body))
+        return self._anchor_cache[target]
 
     def _resolve_internal_target(self, source: Path, target: str) -> Path | None:
         if not target.startswith("/") or PERCENT_ESCAPE_RE.search(target):
