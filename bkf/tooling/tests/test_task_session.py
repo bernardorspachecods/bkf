@@ -89,7 +89,7 @@ class TaskSessionTest(unittest.TestCase):
         self.assertEqual(task_window.current_task(self.env), card.id)
         self.fire("SessionStart", source="resume", session_id=LATER)
         again = self.card()
-        self.assertEqual((again.id, again.status), (card.id, "working"))
+        self.assertEqual((again.id, again.status, again.note), (card.id, "working", None))
         self.assertEqual(again.session["claude_session_id"], LATER)
 
     def test_a_new_window_gets_a_new_task(self) -> None:
