@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import merge_store
+import task_prepare
 import task_reap
 import task_store
 import task_tmux
@@ -77,6 +78,9 @@ def build_parser() -> argparse.ArgumentParser:
     worktree.add_argument("id", metavar="ID")
     worktree.add_argument("--base", metavar="REV", help="start a new branch from REV (default: HEAD of the repository)")
     worktree.add_argument("--json", action="store_true", help="print path, branch and created as one JSON object")
+
+    prepare = commands.add_parser("prepare", help="prepare the worktree of a task with what its repository declares")
+    prepare.add_argument("id", metavar="ID", nargs="?", help="task id (default: the task of this window)")
 
     fail = commands.add_parser("fail", help="mark a task failed")
     fail.add_argument("id", metavar="ID", nargs="?", help="task id (default: the task of this window)")
@@ -325,6 +329,8 @@ def main(argv: list[str] | None = None) -> int:
                 ))
             else:
                 print(f"{prepared.path}\n{prepared.branch}")
+        elif args.command == "prepare":
+            return task_prepare.prepare_task(store, _task_id(args.id))
         elif args.command == "fail":
             _transition_result(
                 store, _task_id(args.id),

@@ -28,6 +28,7 @@ tags: [bkf, tooling, installation, validation, map-inventory]
 | Record, read, or change agent tasks | [bkf task](#bkf-task) |
 | Find the task a command acts on, from its tmux window | [Task identity](#task-identity) |
 | Edit a task's title or prompt | [bkf task edit](#bkf-task-edit) |
+| Prepare a task's worktree with what its repository declares | [bkf task prepare](#bkf-task) |
 | End the tasks whose session is over | [bkf task reap](#bkf-task-reap) |
 | Read the text of a task's tmux window | [bkf task output](#bkf-task) |
 | Send text to a task's tmux window | [bkf task send](#bkf-task) |
@@ -1036,6 +1037,7 @@ bkf task output [ID] [--lines N]
 bkf task send [ID] (--text T | --message-file F|-) [--no-enter]
 bkf task start ID [--agent A] [--model M] [--effort E] [--reviewer R] [--tmux-session S] [--tmux-window W] [--worktree PATH] [--branch B] [--run-dir D]
 bkf task worktree ID [--base REV] [--json]
+bkf task prepare [ID]
 bkf task fail [ID] [--exit N] [--note T]
 bkf task reap [--dry-run] [--json]
 bkf task attention [ID] (--set REASON [--note T] | --clear)
@@ -1219,6 +1221,23 @@ base applies only when a new branch is made. Rules, in order:
 Output is the path on the first line and the branch on the second, or with
 `--json` one object `{"path", "branch", "created"}`. A worktree already created is
 never removed on a later failure.
+
+**Prepare.** Prepares the worktree of the task with what its repository declares in
+`.plan-run.json` at `HEAD`: the `worktree.prepare` commands, run through the
+harness (`launch-declared`, then `prepare --launch`) in the task's recorded
+worktree, and never `worktree.copy`. The task must have a worktree whose folder
+exists, and its status is not checked or changed. Nothing declared exits `0` with
+`nothing to prepare`. Each run starts from an empty `<store>/<id>/prepare` folder;
+the harness output goes to `prepare/attempt-1`, and its gate log is
+`prepare/attempt-1/prepare/gate.md`. A run that passes deletes the task's
+`prepare-notice.md` and exits `0`. A run that fails writes that notice and exits
+`1`: a short English note for the agent, with what failed (each failed command
+with its exit code, or `timed out after N seconds`, or the error text when no
+command ran), the gate log when it exists, and what to do next. The timeout per
+command is `BKF_PREPARE_TIMEOUT` seconds, else 300; a value that is not a finite
+number above zero is refused and the notice is left as it is. A refusal prints one
+`bkf task: ` line and exits `1`. The declared commands must be safe to run again,
+since every run runs them in the worktree.
 
 **Show.** Without `--json`, `key: value` lines: id, title, status, kind, repo,
 parent, worktree, branch, tmux window, attention, and note. A missing value is

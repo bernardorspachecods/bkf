@@ -1,0 +1,321 @@
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import bkf_cli
+import task_prepare
+import task_store
+import task_worktree
+from task_worktree import slug
+
+
+TOOLING = Path(__file__).resolve().parents[1]
+GIT_IDENTITY = {
+    "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.invalid",
+    "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.invalid",
+}
+
+
+def git(cwd: Path, *arguments: str) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(cwd), *arguments], capture_output=True, text=True, check=True,
+        env={**os.environ, **GIT_IDENTITY},
+    )
+    return result.stdout.strip()
+
+
+def declaration(prepare: list[str], *, launch: bool = True, copy: list[str] | None = None) -> str:
+    section: dict[str, object] = {"prepare": prepare, "launch": launch}
+    if copy is not None:
+        section["copy"] = copy
+    return json.dumps({"worktree": section}) + "\n"
+
+
+class PrepareTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.store = self.root / "store"
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        git(self.repo, "init", "-q", "-b", "main")
+        (self.repo / "file.txt").write_text("one\n", encoding="utf-8")
+        git(self.repo, "add", "file.txt")
+        git(self.repo, "commit", "-q", "-m", "first")
+        environment = patch.dict(os.environ, {"BKF_TASKS_DIR": str(self.store)})
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop(task_prepare.TIMEOUT_VARIABLE, None)
+
+    def declare(self, text: str) -> None:
+        (self.repo / ".plan-run.json").write_text(text, encoding="utf-8")
+        git(self.repo, "add", ".plan-run.json")
+        git(self.repo, "commit", "-q", "-m", "declare")
+
+    def new_task(self, title: str = "Prepared task") -> task_store.Task:
+        return task_store.create(self.store, repo=task_store.repo_identity(self.repo), title=title)
+
+    def task_with_worktree(self, title: str = "Prepared task") -> task_store.Task:
+        task = self.new_task(title)
+        task_worktree.prepare(self.store, task.id)
+        return task
+
+    def tree_of(self, task: task_store.Task) -> Path:
+        return self.repo / ".claude" / "worktrees" / slug(task.title, task.id)
+
+    def notice_of(self, task: task_store.Task) -> Path:
+        return self.store / task.id / "prepare-notice.md"
+
+    def run_task(self, *arguments: str) -> tuple[int, str, str]:
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            try:
+                status = bkf_cli.main(["task", *arguments])
+            except SystemExit as exc:
+                status = exc.code
+        return status, stdout.getvalue(), stderr.getvalue()
+
+    def test_success_deletes_the_notice_and_exits_zero(self) -> None:
+        self.declare(declaration(["test -f file.txt"]))
+        task = self.task_with_worktree()
+        self.notice_of(task).write_text("an old notice\n", encoding="utf-8")
+        status, output, error = self.run_task("prepare", task.id)
+        self.assertEqual((status, error), (0, ""))
+        self.assertFalse(self.notice_of(task).exists())
+        self.assertTrue((self.store / task.id / "prepare" / "attempt-1" / "prepare" / "gate.json").exists())
+
+    def test_failed_command_writes_the_notice_and_exits_one(self) -> None:
+        self.declare(declaration(["echo fine", "echo broken; exit 3"]))
+        task = self.task_with_worktree()
+        status, _, error = self.run_task("prepare", task.id)
+        self.assertEqual(status, 1)
+        self.assertIn("preparation failed", error)
+        text = self.notice_of(task).read_text(encoding="utf-8")
+        lines = text.splitlines()
+        self.assertEqual(lines[0], "[bkf launch] Automatic notice, not written by the user.")
+        self.assertEqual(lines[2], 'What happened: "echo broken; exit 3" exited with 3.')
+        log = self.store / task.id / "prepare" / "attempt-1" / "prepare" / "gate.md"
+        self.assertTrue(log.is_file())
+        self.assertEqual(lines[3], f"Log: {log}")
+        self.assertIn(f'run "bkf task prepare {task.id}" again until it passes.', text)
+        self.assertIn("Do not change versioned files (for example a lockfile)", text)
+        self.assertIn("An MCP server that failed when this session started does not reconnect by itself", text)
+        before = next(i for i, line in enumerate(lines) if line.startswith("Before"))
+        self.assertLess(lines.index(f"Log: {log}"), before)
+
+    def test_timeout_is_reported_with_its_seconds(self) -> None:
+        self.declare(declaration(["sleep 5"]))
+        task = self.task_with_worktree()
+        os.environ[task_prepare.TIMEOUT_VARIABLE] = "0.5"
+        status, _, _ = self.run_task("prepare", task.id)
+        self.assertEqual(status, 1)
+        text = self.notice_of(task).read_text(encoding="utf-8")
+        self.assertIn('What happened: "sleep 5" timed out after 0.5 seconds.', text)
+
+    def test_refused_timeout_leaves_the_notice_as_it_is(self) -> None:
+        self.declare(declaration(["test -f file.txt"]))
+        task = self.task_with_worktree()
+        for value in ("abc", "0", "-2", "nan", "inf", ""):
+            with self.subTest(value=value):
+                self.notice_of(task).write_text("an old notice\n", encoding="utf-8")
+                os.environ[task_prepare.TIMEOUT_VARIABLE] = value
+                status, output, error = self.run_task("prepare", task.id)
+                self.assertEqual((status, output), (1, ""))
+                self.assertTrue(error.startswith("bkf task: "), error)
+                self.assertEqual(error.count("\n"), 1)
+                self.assertEqual(self.notice_of(task).read_text(encoding="utf-8"), "an old notice\n")
+
+    def test_declaration_that_is_not_valid_is_the_notice(self) -> None:
+        self.declare("{not json\n")
+        task = self.task_with_worktree()
+        status, _, _ = self.run_task("prepare", task.id)
+        self.assertEqual(status, 1)
+        text = self.notice_of(task).read_text(encoding="utf-8")
+        self.assertIn("What happened: .plan-run.json is not valid JSON with a `worktree` object.", text)
+        self.assertNotIn("Log:", text)
+
+    def test_declaration_with_a_launch_that_is_not_a_boolean_is_the_notice(self) -> None:
+        self.declare(json.dumps({"worktree": {"prepare": ["true"], "launch": "true"}}) + "\n")
+        task = self.task_with_worktree()
+        status, _, _ = self.run_task("prepare", task.id)
+        self.assertEqual(status, 1)
+        self.assertIn("worktree.launch must be true or false", self.notice_of(task).read_text(encoding="utf-8"))
+
+    def test_missing_harness_is_a_failure_with_a_notice(self) -> None:
+        self.declare(declaration(["test -f file.txt"]))
+        task = self.task_with_worktree()
+        missing = self.root / "nowhere"
+        with patch.object(task_prepare, "HARNESS_DIR", missing):
+            self.assertTrue(task_prepare.declared(str(self.repo)))
+            status, _, _ = self.run_task("prepare", task.id)
+        self.assertEqual(status, 1)
+        self.assertIn(f"the harness folder is missing: {missing}", self.notice_of(task).read_text(encoding="utf-8"))
+
+    def test_harness_that_crashes_is_a_failure_never_nothing_declared(self) -> None:
+        fake = self.root / "fake-harness"
+        (fake / "harness").mkdir(parents=True)
+        (fake / "harness" / "__init__.py").write_text("", encoding="utf-8")
+        (fake / "harness" / "__main__.py").write_text('raise RuntimeError("the harness crashed")\n', encoding="utf-8")
+        self.declare(declaration(["true"]))
+        task = self.task_with_worktree()
+        with patch.object(task_prepare, "HARNESS_DIR", fake):
+            self.assertTrue(task_prepare.declared(str(self.repo)))
+            status, output, _ = self.run_task("prepare", task.id)
+        self.assertEqual((status, output), (1, ""))
+        text = self.notice_of(task).read_text(encoding="utf-8")
+        self.assertIn("What happened: RuntimeError: the harness crashed.", text)
+
+    def test_repository_with_its_own_json_and_harness_folder_runs_the_real_harness(self) -> None:
+        json_module = 'raise SystemExit("the repository json.py was imported")\n'
+        (self.repo / "json.py").write_text(json_module, encoding="utf-8")
+        (self.repo / "harness").mkdir()
+        (self.repo / "harness" / "placeholder.txt").write_text("not the harness\n", encoding="utf-8")
+        git(self.repo, "add", "json.py", "harness/placeholder.txt")
+        self.declare(declaration(["test -f file.txt"]))
+        task = self.task_with_worktree()
+        status, _, error = self.run_task("prepare", task.id)
+        self.assertEqual((status, error), (0, ""))
+
+    def test_nothing_declared_exits_zero_and_removes_the_notice(self) -> None:
+        task = self.task_with_worktree()
+        self.notice_of(task).write_text("an old notice\n", encoding="utf-8")
+        status, output, error = self.run_task("prepare", task.id)
+        self.assertEqual((status, output, error), (0, "nothing to prepare\n", ""))
+        self.assertFalse(self.notice_of(task).exists())
+
+    def test_declared_is_false_for_no_declaration_and_for_launch_false(self) -> None:
+        with patch.object(task_prepare, "_harness", side_effect=AssertionError("the harness ran")):
+            self.assertFalse(task_prepare.declared(str(self.repo)))
+        self.declare(declaration(["true"], launch=False))
+        self.assertFalse(task_prepare.declared(str(self.repo)))
+
+    def test_declared_is_true_for_a_declaration_and_for_a_failure(self) -> None:
+        self.declare(declaration(["true"]))
+        self.assertTrue(task_prepare.declared(str(self.repo)))
+        plain = self.root / "plain"
+        plain.mkdir()
+        self.assertTrue(task_prepare.declared(str(plain)))
+
+    def test_command_with_quotes_spaces_and_dollar_runs_verbatim(self) -> None:
+        self.declare(declaration(["printf '%s\\n' 'a \"b\" $HOME' > 'out file.txt'"]))
+        task = self.task_with_worktree()
+        status, _, error = self.run_task("prepare", task.id)
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual((self.tree_of(task) / "out file.txt").read_text(encoding="utf-8"), 'a "b" $HOME\n')
+
+    def test_copy_is_declared_and_never_applied(self) -> None:
+        (self.repo / "extra.txt").write_text("not committed\n", encoding="utf-8")
+        self.declare(declaration(["true"], copy=["extra.txt"]))
+        task = self.task_with_worktree()
+        status, _, error = self.run_task("prepare", task.id)
+        self.assertEqual((status, error), (0, ""))
+        self.assertFalse((self.tree_of(task) / "extra.txt").exists())
+
+    def test_command_that_reads_stdin_gets_end_of_file(self) -> None:
+        os.environ[task_prepare.TIMEOUT_VARIABLE] = "30"
+        self.declare(declaration(["cat > stdin.txt"]))
+        task = self.task_with_worktree()
+        status, _, error = self.run_task("prepare", task.id)
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual((self.tree_of(task) / "stdin.txt").read_bytes(), b"")
+
+    def test_task_without_a_worktree_is_refused(self) -> None:
+        self.declare(declaration(["true"]))
+        task = self.new_task()
+        status, output, error = self.run_task("prepare", task.id)
+        self.assertEqual((status, output), (1, ""))
+        message = f'task {task.id} has no worktree; run "bkf task worktree {task.id}" first'
+        self.assertEqual(error, f"bkf task: {message}\n")
+        self.assertFalse(self.notice_of(task).exists())
+
+    def test_worktree_folder_that_is_gone_is_refused(self) -> None:
+        self.declare(declaration(["true"]))
+        task = self.task_with_worktree()
+        git(self.repo, "worktree", "remove", "--force", str(self.tree_of(task)))
+        status, _, error = self.run_task("prepare", task.id)
+        self.assertEqual(status, 1)
+        self.assertTrue(error.startswith("bkf task: the worktree of task"), error)
+
+    def test_prepare_folder_of_an_earlier_run_is_deleted(self) -> None:
+        self.declare(declaration(["true"]))
+        task = self.task_with_worktree()
+        stale = self.store / task.id / "prepare" / "old.txt"
+        stale.parent.mkdir(parents=True)
+        stale.write_text("old\n", encoding="utf-8")
+        status, _, _ = self.run_task("prepare", task.id)
+        self.assertEqual(status, 0)
+        self.assertFalse(stale.exists())
+
+    def test_pending_notice_says_the_preparation_did_not_finish(self) -> None:
+        task = self.new_task()
+        task_prepare.write_pending_notice(self.store, task)
+        text = self.notice_of(task).read_text(encoding="utf-8")
+        self.assertEqual(text.splitlines()[0], "[bkf launch] Automatic notice, not written by the user.")
+        self.assertIn("What happened: the preparation did not finish.", text)
+        self.assertNotIn("Log:", text)
+
+    def test_pending_notice_does_not_name_the_log_of_an_earlier_run(self) -> None:
+        task = self.new_task()
+        old_log = self.store / task.id / "prepare" / "attempt-1" / "prepare" / "gate.md"
+        old_log.parent.mkdir(parents=True)
+        old_log.write_text("# Gate\nan earlier run\n", encoding="utf-8")
+        task_prepare.write_pending_notice(self.store, task)
+        text = self.notice_of(task).read_text(encoding="utf-8")
+        self.assertNotIn("Log:", text)
+        self.assertNotIn(str(old_log), text)
+
+    def declared_in_a_process(self, harness: Path | None = None) -> subprocess.CompletedProcess[str]:
+        script = (
+            "import sys\nfrom pathlib import Path\nimport task_prepare\n"
+            "if len(sys.argv) > 2:\n    task_prepare.HARNESS_DIR = Path(sys.argv[2])\n"
+            "print(task_prepare.declared(sys.argv[1]))\n"
+        )
+        arguments = [sys.executable, "-c", script, str(self.repo), *([str(harness)] if harness else [])]
+        return subprocess.run(
+            arguments, capture_output=True, text=True, cwd=str(self.root), check=False,
+            env={**os.environ, "PYTHONPATH": str(TOOLING)},
+        )
+
+    def test_declared_writes_nothing_to_its_streams_for_an_invalid_declaration(self) -> None:
+        self.declare("{not json\n")
+        result = self.declared_in_a_process()
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "True\n", ""))
+
+    def test_declared_writes_nothing_to_its_streams_for_a_harness_that_prints_on_both(self) -> None:
+        fake = self.root / "noisy-harness"
+        (fake / "harness").mkdir(parents=True)
+        (fake / "harness" / "__init__.py").write_text("", encoding="utf-8")
+        (fake / "harness" / "__main__.py").write_text(
+            'import sys\nprint("to stdout")\nprint("to stderr", file=sys.stderr)\nsys.exit(2)\n', encoding="utf-8",
+        )
+        self.declare(declaration(["true"]))
+        result = self.declared_in_a_process(fake)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "True\n", ""))
+
+    def test_command_on_two_lines_is_one_line_in_the_notice(self) -> None:
+        self.declare(declaration(["echo one\nexit 3"]))
+        task = self.task_with_worktree()
+        status, _, _ = self.run_task("prepare", task.id)
+        self.assertEqual(status, 1)
+        lines = self.notice_of(task).read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines[2], 'What happened: "echo one exit 3" exited with 3.')
+        gate = self.store / task.id / "prepare" / "attempt-1" / "prepare" / "gate.json"
+        self.assertEqual(json.loads(gate.read_text(encoding="utf-8"))["commands"][0]["command"], "echo one\nexit 3")
+
+    def test_notice_path_is_absolute_for_a_relative_store(self) -> None:
+        self.assertTrue(task_prepare.notice_path(Path("relative-store"), "t1").is_absolute())
+
+
+if __name__ == "__main__":
+    unittest.main()
