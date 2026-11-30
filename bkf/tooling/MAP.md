@@ -21,7 +21,7 @@ To add or change a hook:
 
 1. Register it in `registrations()` in [bkf_hooks.py](/bkf/tooling/bkf_hooks.py); a new group also goes in `HOOK_NAMES`, which sets the `--only` choices. Add a probe case in `_probe_command` if the hook needs special probe input, because `install --write` and `status` run every registered command with probe input.
 2. Handle its `bkf hooks run <event>` in [hook_events.py](/bkf/tooling/hook_events.py), as every event but `rules` is: the event name in `EVENTS`, a branch in `main`, and a case in `_probe`, which rejects an event it does not know. Put a substantial handler in its own module.
-3. Add a new module to `py-modules` in [pyproject.toml](/bkf/tooling/pyproject.toml) and to the artifact references below; the installed command fails with `ModuleNotFoundError` until it is reinstalled with `--reinstall`.
+3. Add a new module to `py-modules` in [pyproject.toml](/bkf/tooling/pyproject.toml); the installed command fails with `ModuleNotFoundError` until it is reinstalled with `--reinstall`.
 4. Add tests in `tests/test_hooks.py` and `tests/test_hook_events.py`.
 5. Describe the behavior in the [`bkf hooks` section](/bkf/tooling/commands.md#bkf-hooks), its only owner, including the group list in its usage line.
 6. Run the tests, reinstall, then `bkf hooks install` to preview, `bkf hooks install --write` and `bkf hooks status`.
@@ -51,13 +51,12 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [navigation_map.py](/bkf/tooling/navigation_map.py) — Parses a document's `## Navigation map` table and checks it against the document's headings; shared by `bkf validate` and the guard hook.
 - [validate_bundle.py](/bkf/tooling/validate_bundle.py) — Checks BKF bundle structure, metadata, maps, and links.
 - [updates.py](/bkf/tooling/updates.py) — Prints the format update documents needed by one or more BKF bundles.
-- [hook_events.py](/bkf/tooling/hook_events.py) — Handles the `bkf hooks run` events: snapshots and records session edits, checks their bundles when the session stops, gives the agent the resulting warnings with its next prompt, and dispatches the `log`, `guard`, `audit`, and `sources` hooks.
+- [hook_events.py](/bkf/tooling/hook_events.py) — Handles every `bkf hooks run` event; open it to change what a hook does.
 - [session_number.py](/bkf/tooling/session_number.py) — Chooses the `<repo><N>` name (`bkf1`, `bkf2`) that the `tabname` hook gives an interactive Claude session on its first prompt.
-- [task_session.py](/bkf/tooling/task_session.py) — Gives each interactive Claude session in tmux the task of its window: creates and tags one when the window has none, follows the window through clears and resumes, ends it at exit, and names it from the first prompt.
-- [task_hook.py](/bkf/tooling/task_hook.py) — Handles the task hook events: finds the session's task from its tmux window, keeps its mark and merge lease in step with the turns, and passes session events to task_session.
-- [task_window.py](/bkf/tooling/task_window.py) — Reads and writes a tmux window's task option and default title by pane id, and resolves a command's task from its window.
-- [merge_guard.py](/bkf/tooling/merge_guard.py) — Denies a subagent's `bkf merge` calls that change the queue, in the guard hook, with the same shell parsing as the launch guard.
-- [bkf_hooks.py](/bkf/tooling/bkf_hooks.py) — Previews, installs, and reports the eleven hook groups (modes, orient, check, log, rules, task, guard, audit, tabname, sources, context) for Claude Code and Codex.
+- [task_session.py](/bkf/tooling/task_session.py) — Gives each interactive Claude session its window's task; open it when a session has the wrong task or name.
+- [task_window.py](/bkf/tooling/task_window.py) — Owns the tmux window option that names a task; open it when a command finds the wrong task.
+- [merge_guard.py](/bkf/tooling/merge_guard.py) — Keeps subagents out of the merge queue; open it when a call is wrongly denied or allowed.
+- [bkf_hooks.py](/bkf/tooling/bkf_hooks.py) — Previews, installs and reports the hook groups for Claude Code and Codex; open it to register a hook.
 - [context_hook.py](/bkf/tooling/context_hook.py) — Warns before context compaction and restores the session continuation note after compaction.
 - [default_rules.txt](/bkf/tooling/default_rules.txt) — Holds the default standing rules that `bkf hooks install --write` copies to `~/.agent-hooks/rules.md` when that file is missing.
 - [agent_modes.py](/bkf/tooling/agent_modes.py) — Implements the `w:`, `t:` and `g:` prompt-prefix hook and the `git stash` block, copied to the user's home on install.
@@ -77,7 +76,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [task_store.py](/bkf/tooling/task_store.py) — Owns the machine-wide store of agent tasks: one folder per task, atomic locked writes, the task transitions, and the one-time migration of the legacy statuses.
 - [merge_store.py](/bkf/tooling/merge_store.py) — Holds the merge queue of a repository: its schema 1 file, the turn rules, and the recovery of a stale turn or a dormant waiter; changes no git state or task.
 - [merge_git.py](/bkf/tooling/merge_git.py) — Reads the git state the merge queue checks (heads, cleanliness, ancestry, the target branch) and fast-forwards the target on land.
-- [bkf_merge.py](/bkf/tooling/bkf_merge.py) — Implements `bkf merge`: the queue commands, their exit statuses, the status JSON the app reads, and the window task that enter creates when a window has none.
+- [bkf_merge.py](/bkf/tooling/bkf_merge.py) — Implements `bkf merge`: the queue commands, their exit statuses, and the status JSON the app reads.
 - [task_tmux.py](/bkf/tooling/task_tmux.py) — Opens a window for a task's shell command in tmux, iTerm2 or Terminal.app, grouped by repository, and names each repository's tmux session.
 - [task_worktree.py](/bkf/tooling/task_worktree.py) — Creates or reuses the git worktree of a task under the main checkout's `.claude/worktrees` and records it on the task.
 - [audit.py](/bkf/tooling/audit.py) — Builds the whole-repository report of git changes and bundle health that the `bkf:` prompt prefix returns.

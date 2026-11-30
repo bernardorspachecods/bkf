@@ -20,7 +20,7 @@ It contains only package metadata and supported runtime metadata derived from th
 | [mac-app-testing](skills/mac-app-testing/SKILL.md) | See and drive a running macOS app in the background with the Peekaboo CLI (window screenshots, accessibility tree, clicks, values, menus) while the user keeps working in their own apps. Use when a change to a native Mac app must be checked in the real app, for its look or its behavior. Do not use for web pages (use a browser skill) or for checks that tests in the repository already cover. |  |
 | [prototype](skills/prototype/SKILL.md) | Build throwaway page variants that answer what a page should look like, then carry the decision into the real code. Use when the user asks for a prototype, a demo to try, or design variants to compare; do not use for code that will ship. |  |
 | [repo-library](skills/repo-library/SKILL.md) | Use when adding or reviewing an entry of a repository's repo-library: a procedure or rule set that the repository applies repeatedly. |  |
-| [repo-maintenance](skills/repo-maintenance/SKILL.md) | Use when your change affects a repository's documents, when organizing or restructuring them, or when writing or revising a document that other agents will act on, mostly under BKF. |  |
+| [repo-maintenance](skills/repo-maintenance/SKILL.md) | Use when your change makes a repository's document false or you are about to add to one, when organizing or restructuring them, or when writing or revising a document that other agents will act on, mostly under BKF. |  |
 | [retrieval-chat-audit](skills/retrieval-chat-audit/SKILL.md) | Report what repository material an agent inspected during a task, what it contributed, and where retrieval was inefficient. Use only when the user explicitly asks for a read or retrieval audit; do not add reports to ordinary task responses. | yes |
 | [run-to-completion](skills/run-to-completion/SKILL.md) | The user's last interaction before they leave. Tells them in two lines where the work stops for good and whether it needs anything from them right now to avoid that, then works alone to the agreed end. Use only when the user invokes it; do not use for small work or to start a task that has no agreed end. | yes |
 | [session-export](skills/session-export/SKILL.md) | Export chosen Claude Code or Codex sessions to readable files with what the chat itself does not show (tokens per turn, models, what woke each turn, messages between sessions), to analyze how skills and instructions behave. Use only when the user asks to export or analyze specific sessions; do not use to summarize a conversation or to export sessions on your own initiative. | yes |
@@ -161,7 +161,7 @@ It contains only package metadata and supported runtime metadata derived from th
 
 ## repo-maintenance
 
-- Description: Use when your change affects a repository's documents, when organizing or restructuring them, or when writing or revising a document that other agents will act on, mostly under BKF.
+- Description: Use when your change makes a repository's document false or you are about to add to one, when organizing or restructuring them, or when writing or revising a document that other agents will act on, mostly under BKF.
 - Package: [`agent-skills/skills/repo-maintenance`](skills/repo-maintenance/SKILL.md)
 - Runtime metadata: `present`
 - Supported UI metadata:

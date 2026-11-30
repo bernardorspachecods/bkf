@@ -213,9 +213,10 @@ row format and display `MAP.md` as the link text. Entries MUST be sorted
 alphabetically by bundle-root absolute path, grouping files by folder and
 then by filename.
 
-Artifact references are curated: include only non-member files useful for
-understanding and working on the project, not every such file. These may
-include non-Markdown artifacts. A Markdown file is a member even when it is
+Artifact references are curated: include only the non-member files a reader
+would not find by listing the folder or from the files that use them, such as
+entry points, and say when to open each, not what it does. Never list every
+file. These may include non-Markdown artifacts. A Markdown file is a member even when it is
 untracked, so it cannot be an artifact reference; to make it findable, track
 it with a `description`. Their links and descriptions live in the
 map's authored section. Each artifact reference MUST be a Markdown list

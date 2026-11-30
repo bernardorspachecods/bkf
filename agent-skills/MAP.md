@@ -21,4 +21,4 @@ refresh the injected text and catalog.
 
 ## Artifact references
 
-- [Generated skill catalog](/agent-skills/skill-architecture.md) — it opens with a table of every skill, when to use it, and whether it runs only when the user asks; read it when you need to know which skills exist or to inspect the collection as a whole.
+- [Generated skill catalog](/agent-skills/skill-architecture.md) — every skill, when to use it, and whether only the user starts it; read it to see the collection as a whole.

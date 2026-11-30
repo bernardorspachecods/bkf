@@ -598,7 +598,7 @@ class TakeOutTests(MergeFixture):
             code, _, err = self.merge("wait", "--timeout", "30", task=b)
 
         self.assertEqual(code, 2)
-        self.assertIn("the owner took the task out of the merge queue", err)
+        self.assertIn("the owner took the branch out of the merge queue", err)
         self.assertIn("do not re-enter on your own", err)
         self.assertNotIn("run bkf merge enter", err)
         self.assertEqual((self.card(b).status, self.card(b).attention), ("working", None))
@@ -696,7 +696,7 @@ class RecoveryDropTests(MergeFixture):
 
         self.assertEqual(code, 5)
         self.assertIn("its branch already landed", err)
-        self.assertIn("do not enter again", err)
+        self.assertIn("enter again only with new commits", err)
         self.assertNotIn("You may run bkf merge enter again", err)
 
 
