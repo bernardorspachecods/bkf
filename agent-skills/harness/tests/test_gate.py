@@ -2,12 +2,16 @@ import json
 import os
 from pathlib import Path
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from unittest import mock
 
-from harness.gate import gate_commands
+from harness import cli
+from harness.gate import gate_commands, run_gate
 
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -266,6 +270,202 @@ def _process_group_exists(process_group):
     except OSError:
         return False
     return True
+
+
+def _wait_until(condition, seconds=10):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.05)
+    return condition()
+
+
+def _read_pid(path):
+    try:
+        return int(Path(path).read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _stop_process(process):
+    if process.poll() is None:
+        process.kill()
+    process.communicate()
+
+
+def _kill_leftovers(pid_files):
+    for path in pid_files:
+        pid = _read_pid(path)
+        if pid is None:
+            continue
+        for kill in (os.killpg, os.kill):
+            try:
+                kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+
+class GateInterruptTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.cwd = self.root / "work"
+        self.cwd.mkdir()
+
+    def pid_files(self, name):
+        files = (self.root / (name + ".parent.pid"), self.root / (name + ".child.pid"))
+        self.addCleanup(_kill_leftovers, files)
+        return files
+
+    def start_cli(self, out, command):
+        args = [
+            sys.executable, "-m", "harness", "gate", "run",
+            "--cwd", str(self.cwd), "--timeout", "60", "--out", str(out), "--", command,
+        ]
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(PROJECT)
+        process = subprocess.Popen(
+            args, cwd=str(PROJECT), env=env, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+        )
+        self.addCleanup(_stop_process, process)
+        return process
+
+    def assert_signal_ends_command(self, signum):
+        parent_file, child_file = self.pid_files("signal-{0}".format(signum))
+        command = "echo $$ > {parent}; sleep 300 & echo $! > {child}; wait".format(
+            parent=parent_file, child=child_file
+        )
+        process = self.start_cli(self.root / "out-{0}".format(signum), command)
+        self.assertTrue(_wait_until(lambda: _read_pid(child_file) is not None), "the command did not start")
+        parent, child = _read_pid(parent_file), _read_pid(child_file)
+
+        process.send_signal(signum)
+        _, stderr = process.communicate(timeout=30)
+
+        self.assertEqual(process.returncode, 128 + signum)
+        self.assertNotIn("Traceback", stderr)
+        self.assertTrue(_wait_until(lambda: not _process_exists(parent)), "command shell is still alive")
+        self.assertTrue(_wait_until(lambda: not _process_exists(child)), "background child is still alive")
+
+    def test_sigint_ends_the_command_group_and_exits_with_130(self):
+        self.assert_signal_ends_command(signal.SIGINT)
+
+    def test_sigterm_ends_the_command_group_and_exits_with_143(self):
+        self.assert_signal_ends_command(signal.SIGTERM)
+
+    def test_sighup_ends_the_command_group_and_exits_with_129(self):
+        self.assert_signal_ends_command(signal.SIGHUP)
+
+    def test_second_sigint_does_not_cut_the_cleanup_short(self):
+        parent_file, child_file = self.pid_files("second-sigint")
+        command = "trap '' TERM; echo $$ > {parent}; sleep 300 & echo $! > {child}; wait".format(
+            parent=parent_file, child=child_file
+        )
+        process = self.start_cli(self.root / "second-sigint", command)
+        self.assertTrue(_wait_until(lambda: _read_pid(child_file) is not None), "the command did not start")
+        parent, child = _read_pid(parent_file), _read_pid(child_file)
+
+        # The command ignores TERM, so the cleanup waits its grace period; the second signal lands inside it.
+        process.send_signal(signal.SIGINT)
+        time.sleep(0.3)
+        process.send_signal(signal.SIGINT)
+        _, stderr = process.communicate(timeout=30)
+
+        self.assertEqual(process.returncode, 128 + signal.SIGINT)
+        self.assertNotIn("Traceback", stderr)
+        self.assertTrue(_wait_until(lambda: not _process_exists(parent)), "command shell is still alive")
+        self.assertTrue(_wait_until(lambda: not _process_exists(child)), "TERM-ignoring child is still alive")
+
+    def test_sigint_during_the_cleanup_of_a_finished_command_ends_its_leftover_child(self):
+        parent_file, child_file = self.pid_files("finished-leftover")
+        command = "trap '' TERM; echo $$ > {parent}; sleep 300 & echo $! > {child}".format(
+            parent=parent_file, child=child_file
+        )
+        process = self.start_cli(self.root / "finished-leftover", command)
+        self.assertTrue(_wait_until(lambda: _read_pid(child_file) is not None), "the command did not start")
+        parent, child = _read_pid(parent_file), _read_pid(child_file)
+        # The command has ended and been reaped once its shell is gone; the cleanup then waits for the child.
+        self.assertTrue(_wait_until(lambda: not _process_exists(parent)), "command shell did not end")
+
+        process.send_signal(signal.SIGINT)
+        _, stderr = process.communicate(timeout=30)
+
+        self.assertEqual(process.returncode, 128 + signal.SIGINT)
+        self.assertNotIn("Traceback", stderr)
+        self.assertTrue(_wait_until(lambda: not _process_exists(child)), "TERM-ignoring child is still alive")
+
+    def test_keyboard_interrupt_in_run_gate_ends_the_command_and_is_raised_again(self):
+        parent_file, child_file = self.pid_files("in-process")
+        command = "echo $$ > {parent}; sleep 300 & echo $! > {child}; wait".format(
+            parent=parent_file, child=child_file
+        )
+        real_wait = subprocess.Popen.wait
+        started = []
+
+        def interrupt_first_wait(process, timeout=None):
+            if started:
+                return real_wait(process, timeout)
+            started.append(process.pid)
+            self.assertTrue(_wait_until(lambda: _read_pid(child_file) is not None), "the command did not start")
+            raise KeyboardInterrupt
+
+        with mock.patch.object(subprocess.Popen, "wait", interrupt_first_wait):
+            with self.assertRaises(KeyboardInterrupt):
+                run_gate(str(self.cwd), 60, str(self.root / "in-process"), [command])
+
+        child = _read_pid(child_file)
+        self.assertTrue(_wait_until(lambda: not _process_group_exists(started[0])), "command group is still alive")
+        self.assertTrue(_wait_until(lambda: not _process_exists(child)), "background child is still alive")
+
+    def assert_inherited_ignore_keeps_command_running(self, signum):
+        parent_file, child_file = self.pid_files("inherited-{0}".format(signum))
+        started = self.root / "started-{0}".format(signum)
+        go = self.root / "go-{0}".format(signum)
+        command = "echo $$ > {parent}; touch {started}; until [ -e {go} ]; do sleep 0.05; done".format(
+            parent=parent_file, started=started, go=go
+        )
+        out = self.root / "inherited-{0}".format(signum)
+        args = [
+            sys.executable, "-m", "harness", "gate", "run",
+            "--cwd", str(self.cwd), "--timeout", "60", "--out", str(out), "--", command,
+        ]
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(PROJECT)
+        process = subprocess.Popen(
+            args, cwd=str(PROJECT), env=env, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+            preexec_fn=lambda: signal.signal(signum, signal.SIG_IGN),
+        )
+        self.addCleanup(_stop_process, process)
+        self.assertTrue(_wait_until(started.exists), "the command did not start")
+
+        # The command is running, so the CLI has already decided what to do with the signal.
+        process.send_signal(signum)
+        go.touch()
+        _, stderr = process.communicate(timeout=30)
+
+        self.assertEqual(process.returncode, 0, stderr)
+        self.assertEqual(json.loads((out / "gate.json").read_text())["red"], 0)
+
+    def test_sighup_ignored_when_started_does_not_stop_gate_run(self):
+        self.assert_inherited_ignore_keeps_command_running(signal.SIGHUP)
+
+    def test_sigint_ignored_when_started_does_not_stop_gate_run(self):
+        self.assert_inherited_ignore_keeps_command_running(signal.SIGINT)
+
+    def test_main_restores_the_signal_handlers_it_installed(self):
+        stop_signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+        before = [signal.getsignal(signum) for signum in stop_signals]
+        result = cli.main([
+            "gate", "run", "--cwd", str(self.cwd), "--timeout", "5",
+            "--out", str(self.root / "restored"), "--", "true",
+        ])
+
+        self.assertEqual(result, 0)
+        self.assertEqual([signal.getsignal(signum) for signum in stop_signals], before)
 
 
 class GateCommandsTests(unittest.TestCase):

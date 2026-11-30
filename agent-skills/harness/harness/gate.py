@@ -85,13 +85,16 @@ def _run_command(command, cwd, timeout, log_path):
             start_new_session=True,
         )
         try:
-            exit_code = process.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            timed_out = True
+            try:
+                exit_code = process.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                exit_code = 124
             _stop_group(process, process.pid)
-            exit_code = 124
-        else:
+        except BaseException:
+            # An interruption, such as Ctrl-C, must not leave the command running after the run has ended.
             _stop_group(process, process.pid)
+            raise
     return {
         "command": command,
         "exit_code": exit_code,

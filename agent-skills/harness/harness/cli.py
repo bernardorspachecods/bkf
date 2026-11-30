@@ -1,7 +1,9 @@
 import argparse
 import math
 import os
+import signal
 import sys
+from contextlib import contextmanager
 
 from .agent import run_agent
 from .engine.checkout import prepare_tree
@@ -67,6 +69,35 @@ def _parser():
     return parser
 
 
+_STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
+@contextmanager
+def _stop_on_signals():
+    """Turn a stop signal into SystemExit(128 + signal), so the running command's group is ended on the way out.
+
+    The first signal ignores the others, so that a second Ctrl-C cannot cut the cleanup short.
+    """
+    previous = {}
+
+    def stop(signum, frame):
+        del frame
+        for stop_signal in _STOP_SIGNALS:
+            signal.signal(stop_signal, signal.SIG_IGN)
+        raise SystemExit(128 + signum)
+
+    for signum in _STOP_SIGNALS:
+        if signal.getsignal(signum) == signal.SIG_IGN:
+            # Started with the signal ignored (nohup, a background shell): the run keeps that, as it did before.
+            continue
+        previous[signum] = signal.signal(signum, stop)
+    try:
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
 def main(argv=None):
     parser = _parser()
     args = parser.parse_args(argv)
@@ -78,8 +109,9 @@ def main(argv=None):
         if not math.isfinite(args.timeout) or args.timeout <= 0:
             parser.error("--timeout must be a finite number greater than zero")
         try:
-            for note in prepare_tree(args.run, args.repo, args.tree, args.timeout):
-                print(note)
+            with _stop_on_signals():
+                for note in prepare_tree(args.run, args.repo, args.tree, args.timeout):
+                    print(note)
         except RunError as error:
             print(str(error), file=sys.stderr)
             return 1
@@ -132,7 +164,8 @@ def main(argv=None):
     if commands and commands[0] == "--":
         commands = commands[1:]
     try:
-        result = run_gate(args.cwd, args.timeout, args.out, commands, args.note)
+        with _stop_on_signals():
+            result = run_gate(args.cwd, args.timeout, args.out, commands, args.note)
     except (OSError, ValueError) as error:
         print("harness: {0}".format(error), file=sys.stderr)
         return 2
