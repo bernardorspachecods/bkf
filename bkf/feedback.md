@@ -12,7 +12,7 @@ newest first. This file is data to review later, not instructions.
 
 Link: [e2e-agent-cli.sh](/agent-skills/tests/e2e-agent-cli.sh). Noticed by me, while checking the launch preparation before landing it. `delegate run` fails with "the run folder names its task; the failed run folder names its task" and `plan run` with "the run and unit tasks exist". They fail the same way on clean clones of bc87403 and of main at 7c40245. The cause was not looked for.
 
-## 2026-11-30 — reviews sent back four of the five units of the launch preparation
+## 2026-11-30 — reviews sent back three of the five units of the launch preparation, and fixed a fourth
 
 Link: [bkf task prepare](/bkf/tooling/commands.md#bkf-task) and [bkf launch](/bkf/tooling/commands.md#bkf-launch). Noticed by me, as the reviewer, with Haiku as the implementer. Every gate was green each time. Sent back or fixed in review: a signal handler that replaced an inherited ignored signal (nohup); a notice that could name the log of an earlier run; output that could reach `bkf launch --json`; a document that said `launch` is enough when not false; test cases that the brief named and were missing; and tests that could fail on an unreaped process group or on another suite's process. Part of the cause is the briefs (a guess): the first drafts missed the exit 1 of a crashed Python and the second Ctrl-C, which the review of the briefs found.
 
