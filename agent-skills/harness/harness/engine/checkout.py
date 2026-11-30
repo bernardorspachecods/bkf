@@ -92,30 +92,60 @@ def remove_tree(run_path, repo, delete_branch=False):
     return branch
 
 
-def _declared(repo):
-    """What the repository's committed ``.plan-run.json`` says to set up in a new worktree."""
+def _declared(repo, strict=False):
+    """What the repository's committed ``.plan-run.json`` says to set up in a new worktree: copy, prepare, launch.
+
+    Everything is read from HEAD. Without ``strict`` a git failure reads as nothing declared; with it, only a file
+    absent at HEAD is nothing declared, and a git failure raises RunError.
+    """
+    if strict:
+        listed = _git(repo, ["ls-tree", "HEAD", "--", ".plan-run.json"])
+        if listed.returncode != 0:
+            raise RunError("cannot read HEAD of {0}: {1}".format(repo, listed.stderr.strip()))
+        if not listed.stdout.strip():
+            return [], [], False
     result = _git(repo, ["show", "HEAD:.plan-run.json"])
     if result.returncode != 0:
-        return [], []
+        if strict:
+            raise RunError("cannot read .plan-run.json at HEAD of {0}: {1}".format(repo, result.stderr.strip()))
+        return [], [], False
     try:
         section = json.loads(result.stdout).get("worktree", {})
         copy, prepare = section.get("copy", []), section.get("prepare", [])
+        launch = section.get("launch", False)
     except (ValueError, AttributeError):
         raise RunError(".plan-run.json is not valid JSON with a `worktree` object")
     if not (isinstance(copy, list) and isinstance(prepare, list)
             and all(isinstance(item, str) for item in copy + prepare)):
         raise RunError(".plan-run.json: worktree.copy and worktree.prepare must be lists of strings")
-    return copy, prepare
+    # A bool is an int in Python, and 1 or "true" would otherwise pass for true.
+    if not isinstance(launch, bool):
+        raise RunError(".plan-run.json: worktree.launch must be true or false")
+    return copy, prepare, launch
 
 
-def prepare_tree(run_path, repo, tree, timeout, label=None):
+def launch_declared(repo):
+    """Whether the committed ``.plan-run.json`` sets ``worktree.launch`` to true and lists some ``prepare`` commands."""
+    _copy, prepare, launch = _declared(repo, strict=True)
+    return launch and bool(prepare)
+
+
+def prepare_tree(run_path, repo, tree, timeout, label=None, launch=False, before_command=None):
     """Copy the files and run the commands the repository declares, so gates can pass in the new worktree.
 
     Every worktree a run makes goes through here, the run's own tree and each copy of a parallel group.
     ``label`` names the copy, so each keeps its own gate output in ``<run>/prepare-<label>``.
     Returns notes for the status log. The commands run outside any agent and a failing one raises RunError.
+
+    ``launch`` is for ``bkf launch``: it runs only the ``prepare`` commands, never ``copy``, and only when the
+    repository declares ``worktree.launch`` true, so nothing else happens otherwise. ``before_command`` is called
+    with each command before it starts.
     """
-    copy, prepare = _declared(repo)
+    copy, prepare, declared_launch = _declared(repo, strict=launch)
+    if launch:
+        if not declared_launch:
+            return []
+        copy = []
     notes = []
     for relative in copy:
         parts = Path(relative).parts
@@ -133,7 +163,7 @@ def prepare_tree(run_path, repo, tree, timeout, label=None):
         notes.append("worktree.copy: {0}".format(relative))
     if prepare:
         output = Path(run_path) / ("prepare" if label is None else "prepare-" + label)
-        result = run_gate(os.fspath(tree), timeout, os.fspath(output), prepare)
+        result = run_gate(os.fspath(tree), timeout, os.fspath(output), prepare, before_command=before_command)
         if result["red"]:
             raise RunError("preparing the worktree failed (see {0}/gate.md)".format(output))
         notes.append("worktree.prepare: {0} command(s) passed".format(len(prepare)))

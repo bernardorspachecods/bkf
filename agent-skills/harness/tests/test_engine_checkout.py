@@ -104,6 +104,61 @@ class CheckoutTests(unittest.TestCase):
         tree = create_tree(self.run_path, self.repo, "plan/p")
         self.assertEqual(prepare_tree(self.run_path, self.repo, tree, 30), [])
 
+    def test_launch_runs_only_prepare_and_copies_nothing(self):
+        (self.repo / "secret.env").write_text("from checkout\n", encoding="utf-8")
+        self.declare({"copy": ["secret.env", "../x"], "prepare": ["echo built > built.txt"], "launch": True})
+        tree = create_tree(self.run_path, self.repo, "plan/l")
+        (tree / "secret.env").write_text("changed in the tree\n", encoding="utf-8")
+        notes = prepare_tree(self.run_path, self.repo, tree, 30, launch=True)
+        self.assertEqual(notes, ["worktree.prepare: 1 command(s) passed"])
+        self.assertEqual((tree / "secret.env").read_text(), "changed in the tree\n")
+        self.assertEqual((tree / "built.txt").read_text(), "built\n")
+
+    def test_launch_does_nothing_unless_the_repository_declares_it_with_commands(self):
+        tree = create_tree(self.run_path, self.repo, "plan/l")
+        self.assertEqual(prepare_tree(self.run_path, self.repo, tree, 30, launch=True), [])
+        self.declare({"prepare": ["echo built > built.txt"], "launch": False})
+        self.assertEqual(prepare_tree(self.run_path, self.repo, tree, 30, launch=True), [])
+        self.assertFalse((tree / "built.txt").exists())
+
+    def test_before_command_gets_each_command_of_a_launch_before_it_runs(self):
+        self.declare({"prepare": ["echo one > one.txt", "echo two > two.txt"], "launch": True})
+        tree = create_tree(self.run_path, self.repo, "plan/l")
+        seen = []
+        prepare_tree(self.run_path, self.repo, tree, 30, launch=True, before_command=seen.append)
+        self.assertEqual(seen, ["echo one > one.txt", "echo two > two.txt"])
+
+    def test_without_launch_a_true_launch_changes_nothing(self):
+        (self.repo / "secret.env").write_text("from checkout\n", encoding="utf-8")
+        self.declare({"copy": ["secret.env"], "prepare": ["echo built > built.txt"], "launch": True})
+        tree = create_tree(self.run_path, self.repo, "plan/l")
+        (tree / "secret.env").write_text("changed in the tree\n", encoding="utf-8")
+        notes = prepare_tree(self.run_path, self.repo, tree, 30)
+        self.assertEqual((tree / "secret.env").read_text(), "from checkout\n")
+        self.assertEqual((tree / "built.txt").read_text(), "built\n")
+        self.assertEqual(notes, ["worktree.copy: secret.env", "worktree.prepare: 1 command(s) passed"])
+
+    def test_a_launch_that_is_not_a_boolean_is_refused_by_every_caller(self):
+        for value in (1, 0, "true", None):
+            with self.subTest(value=value):
+                self.declare({"prepare": ["echo built"], "launch": value})
+                tree = create_tree(self.run_path, self.repo, "plan/v")
+                with self.assertRaises(RunError) as error:
+                    prepare_tree(self.run_path, self.repo, tree, 30)
+                self.assertIn("worktree.launch must be true or false", str(error.exception))
+                with self.assertRaises(RunError):
+                    prepare_tree(self.run_path, self.repo, tree, 30, launch=True)
+                remove_tree(self.run_path, self.repo, delete_branch=True)
+
+    def test_a_folder_that_is_not_a_repository_declares_nothing_without_launch(self):
+        plain = self.root / "plain"
+        plain.mkdir()
+        tree = self.root / "tree"
+        tree.mkdir()
+        self.assertEqual(prepare_tree(self.run_path, plain, tree, 30), [])
+        with self.assertRaises(RunError):
+            prepare_tree(self.run_path, plain, tree, 30, launch=True)
+
     def test_prepare_refuses_paths_outside_the_repository(self):
         for bad in ("../x", "/etc/passwd", "a/../../x"):
             with self.subTest(bad=bad):

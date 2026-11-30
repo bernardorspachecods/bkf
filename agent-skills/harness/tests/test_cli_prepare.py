@@ -67,27 +67,49 @@ class PrepareCliTests(unittest.TestCase):
         subprocess.run(["git", "-C", str(self.repo), "init", "-q"], check=True)
         subprocess.run(["git", "-C", str(self.repo), "config", "user.email", "test@example.com"], check=True)
         subprocess.run(["git", "-C", str(self.repo), "config", "user.name", "Test"], check=True)
+        (self.repo / "README").write_text("r\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.repo), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(self.repo), "commit", "-qm", "init"], check=True)
 
     def tearDown(self):
         self.temp.cleanup()
 
-    def declare(self, commands):
-        (self.repo / ".plan-run.json").write_text(
-            json.dumps({"worktree": {"prepare": commands}}), encoding="utf-8"
-        )
+    def commit_declaration(self, text):
+        (self.repo / ".plan-run.json").write_text(text, encoding="utf-8")
         subprocess.run(["git", "-C", str(self.repo), "add", "-A"], check=True)
         subprocess.run(["git", "-C", str(self.repo), "commit", "-qm", "declare"], check=True)
 
-    def run_cli(self):
+    def declare_document(self, document):
+        self.commit_declaration(json.dumps(document))
+
+    def declare_section(self, section):
+        self.declare_document({"worktree": section})
+
+    def declare(self, commands):
+        self.declare_section({"prepare": commands})
+
+    def environment(self):
         env = os.environ.copy()
         env["PYTHONPATH"] = str(HARNESS_DIR)
+        return env
+
+    def harness_command(self, *arguments):
+        return [sys.executable, "-m", "harness"] + list(arguments)
+
+    def run_harness(self, *arguments, stdin=None):
         return subprocess.run(
-            [
-                sys.executable, "-m", "harness", "prepare", "--run", str(self.run),
-                "--repo", str(self.repo), "--tree", str(self.tree),
-            ],
-            cwd=str(HARNESS_DIR), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            self.harness_command(*arguments),
+            cwd=str(HARNESS_DIR), env=self.environment(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            input=stdin,
         )
+
+    def prepare_arguments(self, *options):
+        return [
+            "prepare", "--run", str(self.run), "--repo", str(self.repo), "--tree", str(self.tree),
+        ] + list(options)
+
+    def run_cli(self, *options, stdin=None):
+        return self.run_harness(*self.prepare_arguments(*options), stdin=stdin)
 
     def test_prepare_runs_declared_command_and_prints_note(self):
         self.declare(["echo prepared > marker.txt"])
@@ -101,6 +123,143 @@ class PrepareCliTests(unittest.TestCase):
         result = self.run_cli()
         self.assertEqual(result.returncode, 1)
         self.assertIn(b"preparing the worktree failed", result.stderr)
+
+    def test_without_launch_a_true_launch_changes_nothing(self):
+        (self.repo / "secret.env").write_text("from checkout\n", encoding="utf-8")
+        self.declare_section({"copy": ["secret.env"], "prepare": ["echo prepared > marker.txt"], "launch": True})
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.tree / "secret.env").read_text(), "from checkout\n")
+        self.assertEqual((self.tree / "marker.txt").read_text(), "prepared\n")
+        self.assertIn(b"worktree.copy: secret.env", result.stdout)
+        self.assertNotIn(b"$ ", result.stdout)
+
+    def test_launch_copies_nothing_even_over_a_changed_target_or_an_invalid_path(self):
+        (self.repo / "secret.env").write_text("from checkout\n", encoding="utf-8")
+        self.declare_section({
+            "copy": ["secret.env", "../outside"], "prepare": ["echo prepared > marker.txt"], "launch": True,
+        })
+        (self.tree / "secret.env").write_text("changed in the tree\n", encoding="utf-8")
+        result = self.run_cli("--launch")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.tree / "secret.env").read_text(), "changed in the tree\n")
+        self.assertEqual((self.tree / "marker.txt").read_text(), "prepared\n")
+        self.assertNotIn(b"worktree.copy", result.stdout)
+
+    def test_launch_prints_nothing_and_runs_nothing_unless_launch_is_true_with_commands(self):
+        sections = (
+            {"prepare": ["echo prepared > marker.txt"]},
+            {"prepare": ["echo prepared > marker.txt"], "launch": False},
+            {"prepare": [], "launch": True},
+        )
+        for section in sections:
+            with self.subTest(section=section):
+                self.declare_section(section)
+                result = self.run_cli("--launch")
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
+                self.assertFalse((self.tree / "marker.txt").exists())
+
+    def test_launch_with_no_declaration_at_head_prints_nothing(self):
+        result = self.run_cli("--launch")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
+
+    def test_launch_prints_each_command_before_it_runs_and_runs_it_unchanged(self):
+        command = r'''printf '%s\n' "two  words" '$HOME' > "out file.txt"'''
+        self.declare_section({"prepare": ["echo start", command], "launch": True})
+        result = self.run_cli("--launch")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(("$ echo start\n$ " + command + "\n").encode(), result.stdout)
+        self.assertEqual((self.tree / "out file.txt").read_text(), "two  words\n$HOME\n")
+
+    def test_launch_shows_a_slow_command_before_it_ends(self):
+        self.declare_section({"prepare": ["sleep 3; echo done > done.txt"], "launch": True})
+        process = subprocess.Popen(
+            self.harness_command(*self.prepare_arguments("--launch")),
+            cwd=str(HARNESS_DIR), env=self.environment(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        self.addCleanup(_stop_process, process)
+        first_line = process.stdout.readline()
+        self.assertEqual(first_line, b"$ sleep 3; echo done > done.txt\n")
+        self.assertIsNone(process.poll(), "the command had already ended when its line was read")
+        self.assertFalse((self.tree / "done.txt").exists())
+        process.communicate(timeout=60)
+        self.assertEqual(process.returncode, 0)
+
+    def test_launch_gives_a_command_end_of_file_on_standard_input(self):
+        self.declare_section({"prepare": ["cat > stdin.txt"], "launch": True})
+        result = self.run_cli("--launch", stdin=b"not for the command\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.tree / "stdin.txt").read_text(), "")
+
+    def test_launch_failure_returns_one_after_printing_the_command(self):
+        self.declare_section({"prepare": ["exit 7"], "launch": True})
+        result = self.run_cli("--launch")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"$ exit 7\n", result.stdout)
+        self.assertIn(b"preparing the worktree failed", result.stderr)
+
+    def test_a_launch_that_is_not_a_boolean_is_an_error_for_every_caller(self):
+        for value in (1, 0, "true", None, [True]):
+            with self.subTest(value=value):
+                self.declare_section({"prepare": ["echo prepared > marker.txt"], "launch": value})
+                for options in ((), ("--launch",)):
+                    result = self.run_cli(*options)
+                    self.assertEqual(result.returncode, 1, options)
+                    self.assertIn(b"worktree.launch must be true or false", result.stderr)
+                    self.assertFalse((self.tree / "marker.txt").exists())
+                result = self.run_harness("launch-declared", "--repo", str(self.repo))
+                self.assertEqual((result.returncode, result.stdout), (2, b""))
+                self.assertIn(b"worktree.launch must be true or false", result.stderr)
+
+    def test_launch_declared_exits_zero_only_when_launch_is_true_and_commands_are_listed(self):
+        self.declare_section({"prepare": ["echo prepared"], "launch": True})
+        result = self.run_harness("launch-declared", "--repo", str(self.repo))
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
+
+    def test_launch_declared_exits_three_with_no_output_when_not_declared(self):
+        result = self.run_harness("launch-declared", "--repo", str(self.repo))
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (3, b"", b""))
+        documents = (
+            {"worktree": {"prepare": ["echo prepared"], "launch": False}},
+            {"worktree": {"prepare": ["echo prepared"]}},
+            {"worktree": {"copy": ["secret.env"], "launch": True}},
+            {"worktree": {"prepare": [], "launch": True}},
+            {"bridge": {"pnpmScripts": []}},
+        )
+        for document in documents:
+            with self.subTest(document=document):
+                self.declare_document(document)
+                result = self.run_harness("launch-declared", "--repo", str(self.repo))
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (3, b"", b""))
+
+    def test_launch_declared_exits_two_for_a_declaration_that_is_not_valid(self):
+        self.commit_declaration("{not json")
+        result = self.run_harness("launch-declared", "--repo", str(self.repo))
+        self.assertEqual((result.returncode, result.stdout), (2, b""))
+        self.assertIn(b"is not valid JSON", result.stderr)
+
+    def test_launch_declared_exits_two_when_the_folder_is_not_a_repository(self):
+        folder = self.root / "plain"
+        folder.mkdir()
+        result = self.run_harness("launch-declared", "--repo", str(folder))
+        self.assertEqual((result.returncode, result.stdout), (2, b""))
+        self.assertIn(b"cannot read HEAD", result.stderr)
+
+    def test_launch_declared_exits_two_when_the_repository_has_no_commit(self):
+        empty = self.root / "empty"
+        subprocess.run(["git", "init", "-q", str(empty)], check=True)
+        result = self.run_harness("launch-declared", "--repo", str(empty))
+        self.assertEqual((result.returncode, result.stdout), (2, b""))
+        self.assertIn(b"cannot read HEAD", result.stderr)
+
+    def test_launch_in_a_folder_that_is_not_a_repository_fails_with_one(self):
+        folder = self.root / "plain"
+        folder.mkdir()
+        result = self.run_harness(
+            "prepare", "--run", str(self.run), "--repo", str(folder), "--tree", str(self.tree), "--launch",
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"cannot read HEAD", result.stderr)
 
     def assert_signal_ends_prepare(self, signum):
         pid_dir = tempfile.mkdtemp()

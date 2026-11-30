@@ -150,8 +150,11 @@ def _write_markdown(path, cwd, timeout, commands, notes, red):
             output.write("~~~~\n")
 
 
-def run_gate(cwd, timeout, out, commands, notes=None):
-    """Run commands sequentially and write the gate logs and reports."""
+def run_gate(cwd, timeout, out, commands, notes=None, before_command=None):
+    """Run commands sequentially and write the gate logs and reports.
+
+    ``before_command``, when given, is called with each command just before it starts.
+    """
     cwd = os.path.abspath(cwd)
     timeout = float(timeout)
     if not math.isfinite(timeout) or timeout <= 0:
@@ -161,6 +164,8 @@ def run_gate(cwd, timeout, out, commands, notes=None):
     notes = list(notes or [])
     results = []
     for index, command in enumerate(commands, 1):
+        if before_command is not None:
+            before_command(command)
         log_name = "gate-{0}.log".format(index)
         results.append(_run_command(command, cwd, timeout, os.path.join(out, log_name)))
     red = sum(1 for item in results if item["exit_code"] != 0)

@@ -6,7 +6,7 @@ import sys
 from contextlib import contextmanager
 
 from .agent import run_agent
-from .engine.checkout import prepare_tree
+from .engine.checkout import launch_declared, prepare_tree
 from .engine.run import RunError
 from .gate import run_gate
 from .inject import InjectionError, inject_rules
@@ -60,6 +60,9 @@ def _parser():
         "--timeout", type=float,
         default=float(os.environ.get("PLAN_PREPARE_TIMEOUT", "1800")),
     )
+    prepare_parser.add_argument("--launch", action="store_true")
+    launch_parser = subparsers.add_parser("launch-declared")
+    launch_parser.add_argument("--repo", required=True)
     quota_parser = subparsers.add_parser("quota-wait")
     quota_parser.add_argument("text")
     quota_parser.add_argument("--margin", type=int, default=120)
@@ -98,6 +101,11 @@ def _stop_on_signals():
             signal.signal(signum, handler)
 
 
+def _announce(command):
+    # Flushed before the command starts: a slow command must show what runs while it runs.
+    print("$ " + command, flush=True)
+
+
 def main(argv=None):
     parser = _parser()
     args = parser.parse_args(argv)
@@ -105,12 +113,21 @@ def main(argv=None):
         return wait_for_reset(args.text, args.margin)
     if args.area == "run":
         return run_workflow(args.definition_path, args.arguments)
+    if args.area == "launch-declared":
+        try:
+            return 0 if launch_declared(args.repo) else 3
+        except (RunError, OSError) as error:
+            print(str(error), file=sys.stderr)
+            return 2
     if args.area == "prepare":
         if not math.isfinite(args.timeout) or args.timeout <= 0:
             parser.error("--timeout must be a finite number greater than zero")
         try:
             with _stop_on_signals():
-                for note in prepare_tree(args.run, args.repo, args.tree, args.timeout):
+                for note in prepare_tree(
+                    args.run, args.repo, args.tree, args.timeout,
+                    launch=args.launch, before_command=_announce if args.launch else None,
+                ):
                     print(note)
         except RunError as error:
             print(str(error), file=sys.stderr)
