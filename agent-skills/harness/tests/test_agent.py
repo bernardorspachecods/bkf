@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 from harness import agent
+from hermetic import pin_backend
 from harness.receipt import receipt_path
 
 HARNESS_DIR = pathlib.Path(__file__).resolve().parents[1]
@@ -18,6 +19,7 @@ HARNESS_DIR = pathlib.Path(__file__).resolve().parents[1]
 
 class AgentCliTests(unittest.TestCase):
     def setUp(self):
+        pin_backend(self)
         self.temp = tempfile.TemporaryDirectory()
         self.root = pathlib.Path(self.temp.name)
         self.bin_dir = self.root / "bin"

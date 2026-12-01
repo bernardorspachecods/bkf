@@ -25,6 +25,8 @@ from bkf_comments import (
 )
 
 BOM = b"\xef\xbb\xbf"
+OPENERS = (b":", b"{", b"(", b"[")
+CLOSERS = (b"}", b")", b"]")
 WHITE = b" \t\r\n\x0b\x0c"
 SPACES = (b" ", b"\t")
 JS_LANGUAGES = {"javascript", "typescript", "tsx"}
@@ -230,31 +232,34 @@ def _drop_line(out: bytes, line_start: int, line_end: int) -> bytes:
 
 
 def _join(pre: bytes, post: bytes) -> bytes:
-    at_start = pre.removeprefix(BOM) == b""
-    if at_start:
-        keep = 0
-    else:
-        blank_before = 0
-        for line in reversed(pre.split(b"\n")[:-1]):
-            if line.strip(WHITE) != b"":
-                break
-            blank_before += 1
-        if blank_before >= 2:
-            return pre + post
-        keep = 1 - blank_before
+    lines_before = pre.removeprefix(BOM).split(b"\n")[:-1]
+    blank_before = 0
+    for line in reversed(lines_before):
+        if line.strip(WHITE) != b"":
+            break
+        blank_before += 1
+    cursor = 0
     blank_after = 0
-    index = 0
     while True:
-        newline = post.find(b"\n", index)
-        if newline < 0 or post[index:newline].strip(WHITE) != b"":
+        newline = post.find(b"\n", cursor)
+        if newline < 0 or post[cursor:newline].strip(WHITE) != b"":
             break
         blank_after += 1
-        index = newline + 1
-    drop = max(0, blank_after - keep)
-    cursor = 0
-    for _ in range(drop):
-        cursor = post.index(b"\n", cursor) + 1
-    return pre + post[cursor:]
+        cursor = newline + 1
+    code_line = lines_before[-1 - blank_before].rstrip(WHITE) if blank_before < len(lines_before) else b""
+    if not code_line or (blank_before == 0 and code_line.endswith(OPENERS)):
+        keep = 0
+    else:
+        keep = max(0, 1 - blank_before)
+    following = post[cursor:].lstrip(b" \t")
+    if blank_before == 1 and code_line and following.startswith(CLOSERS):
+        pre = pre[:pre.rindex(b"\n", 0, len(pre) - 1) + 1]
+        keep = 0
+    dropped = max(0, blank_after - keep) if blank_before < 2 else 0
+    index = 0
+    for _ in range(dropped):
+        index = post.index(b"\n", index) + 1
+    return pre + post[index:]
 
 
 def _check_comments(new: bytes, language: str, parsers: dict[str, Any]) -> None:

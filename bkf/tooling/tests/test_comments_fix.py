@@ -28,6 +28,15 @@ class StripSourceTests(unittest.TestCase):
         self.assertEqual(fix(b"# alone\nx = 1\n", "python"), b"x = 1\n")
         self.assertEqual(fix(b"x = 1\n# alone\n", "python"), b"x = 1\n")
 
+    def test_no_blank_line_is_left_at_the_start_or_end_of_a_block(self) -> None:
+        self.assertEqual(fix(b'class A:\n    """d"""\n\n    x = 1\n', "python"), b"class A:\n    x = 1\n")
+        self.assertEqual(fix(b"f(() => {\n  // c\n\n  a;\n});\n", "javascript"), b"f(() => {\n  a;\n});\n")
+        self.assertEqual(fix(b"f(() => {\n  a;\n\n  // c\n});\n", "javascript"), b"f(() => {\n  a;\n});\n")
+        self.assertEqual(fix(b"f(() => {\r\n  a;\r\n\r\n  // c\r\n});\r\n", "javascript"), b"f(() => {\r\n  a;\r\n});\r\n")
+        self.assertEqual(fix(b"a;\n\n// c\n\nb;\n", "javascript"), b"a;\n\nb;\n")
+        self.assertEqual(fix(b"a;\n// c\n\nb;\n", "javascript"), b"a;\n\nb;\n")
+        self.assertEqual(fix(b"a;\n\n\n// c\nb;\n", "javascript"), b"a;\n\n\nb;\n")
+
     def test_trailing_comment_goes_with_the_spaces_before_it_and_keeps_the_line_end(self) -> None:
         self.assertEqual(fix(b"x = 1  # trailing\ny = 2\n", "python"), b"x = 1\ny = 2\n")
         self.assertEqual(fix(b"x = (1,  # c\n     2)\n", "python"), b"x = (1,\n     2)\n")
