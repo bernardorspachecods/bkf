@@ -42,6 +42,7 @@ py-modules = [
     "bkf_upgrade",
     "context_hook",
     "comments_hook",
+    "comments_fix",
     "bkf_sources",
     "bkf_task",
     "generate_inventory",

@@ -262,7 +262,7 @@ git repository or a bad `--map` path. Nothing is changed on exit `2`.
 
 ## bkf comments
 
-`bkf comments [PATH ...] [--summary]` reports every comment in a git
+`bkf comments [PATH ...] [--summary | --fix]` reports every comment in a git
 repository's code that is not on the allowed list. With no `PATH` it checks the
 whole repository of the current folder; a `PATH` (a file or folder inside that
 repository) limits the check.
@@ -312,6 +312,24 @@ findings, `2` for an error (not a repository, bad settings, a `PATH` outside the
 repository or missing, a missing parser package), reported on standard error.
 A missing parser package says to reinstall bkf; the other commands still run.
 
+**Merge driver.** `bkf comments --merge-driver BASE OURS THEIRS PATH MARKER_SIZE`
+is for git, while a repository is being cleaned: it deletes the comments of the
+three versions of a file and then merges them with `git merge-file`, so a branch
+started before the cleaning does not conflict with it. When the language of `PATH`
+is unknown, or one of the three cannot be proven the same program, the three are
+merged as they are. It reads no `skip`: during a merge the working tree may hold
+the old settings, so the attributes choose the files. Set it up in the
+repository's `.git`, shared by its worktrees, and remove it when the last old
+branch has landed:
+
+```sh
+git config merge.bkf-comments.driver 'bkf comments --merge-driver %O %A %B %P %L'
+printf '%s\n' '*.ts merge=bkf-comments' '<skipped glob> merge=text' >> "$(git rev-parse --git-common-dir)/info/attributes"
+```
+
+A later line wins, so the skipped globs come last. Files that only the branch
+changed keep their comments: run `bkf comments --fix` after the merge.
+
 **Enforcement.** `bkf comments --enforce on|off|status` turns on or off the
 check that [`bkf merge verify`](#bkf-merge), the [`comments` hook group](#bkf-hooks) and the `Stop` hook of the [`check` group](#bkf-hooks)
 run, or shows it. The switch is the file `comments-enforced` in
@@ -323,6 +341,47 @@ as if there were no check, also when the parser packages are missing. It needs
 no repository and no parser package, except `on`: when the parser packages
 cannot be imported, `on` exits `2`, leaves the switch unchanged and says to
 reinstall bkf. `--enforce` with a `PATH` or `--summary` is an error (exit `2`).
+
+**Fix.** `bkf comments --fix [PATH ...]` deletes the comments that the same scan
+reports, with the same files, `PATH`s and allowed list, and changes nothing
+else. `--summary` and `--enforce` with it are an error (exit `2`). Each comment
+goes by its place on the line:
+
+- alone on its line or lines: those lines go; no blank line is left in a run of
+  two or more, and none at the start of the file;
+- after code: the comment and the spaces before it go, and the line ending stays;
+- between two pieces of code on one line: one space replaces it, or one line
+  break when a block comment spans lines in JavaScript, TypeScript, TSX or Swift
+  (there a comment with a line break separates statements); in CSS, when neither
+  side has white space (`.a/**/.b`, `1px/**/2px`, `url(/*x*/)`), the file is not
+  fixed, because removing the comment changes the meaning;
+- a JSX `{/* ... */}` holding only comments goes whole, but only when no text
+  beside it would change the rendered text (text with no line break counts);
+  otherwise the file is not fixed;
+- a Python docstring that is the only statement of its body becomes `pass`; one
+  followed by code on its line loses the `;` too.
+
+Before a file is written, the fix proves it: no finding is left; the code has the
+same leaves in the same order (for Python, the same AST with docstrings and the
+added `pass` removed; for TSX, apart from the removed containers); and its parse
+errors are the same, the ERROR and MISSING nodes in the same order with the same
+type and text, without comments and white space. A file that already has parse
+errors is fixed under that rule, and a comment inside an ERROR node is never
+removed. A failed proof, a shell `if` or loop body left empty, or a JSX text that
+would change is left untouched and reported. Bytes outside the removed
+comments are kept (CRLF, BOM, a missing final line break, the file mode). A
+changed file is replaced whole, and a file with nothing to remove is not written;
+a second run changes nothing.
+
+Output: `fixed N comments in M files`; then one line per file left as it was,
+`path: not fixed: <why>`; then one line per JavaScript, TypeScript or TSX block
+that the fix emptied, `path:line: empty block` (the linter may refuse it; the fix
+does not fill it). Exit `0` when the fix leaves nothing, `1` when a file was not
+fixed, `2` for an error, before any write.
+
+The module `comments_fix` exposes `strip_source(source, language, parsers)`, which
+returns the new bytes with the number of comments removed and the empty blocks,
+or raises `Unfixable` with the reason; it reads no file.
 
 The module exposes `find_comments(root, paths)`, which returns the findings and
 raises `CommentsError` instead of printing or exiting.

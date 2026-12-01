@@ -53,6 +53,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [validate_bundle.py](/bkf/tooling/validate_bundle.py) — Checks BKF bundle structure, metadata, maps, and links.
 - [updates.py](/bkf/tooling/updates.py) — Prints the format update documents needed by one or more BKF bundles.
 - [hook_events.py](/bkf/tooling/hook_events.py) — Handles every `bkf hooks run` event; open it to change what a hook does.
+- [comments_fix.py](/bkf/tooling/comments_fix.py) — Implements `bkf comments --fix`: removes the reported comments from one source, proves the result unchanged apart from them, and writes only the proven files.
 - [comments_hook.py](/bkf/tooling/comments_hook.py) — Handles the `comments` hook: after an edit, blocks while the edited files hold comments the rules do not allow, when `bkf comments --enforce on` is set.
 - [session_number.py](/bkf/tooling/session_number.py) — Chooses the `<repo><N>` name (`bkf1`, `bkf2`) that the `tabname` hook gives an interactive Claude session on its first prompt.
 - [task_session.py](/bkf/tooling/task_session.py) — Gives each interactive Claude session its window's task; open it when a session has the wrong task or name.

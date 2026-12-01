@@ -474,6 +474,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="print the number of comments per folder instead of each comment",
     )
     parser.add_argument(
+        "--fix", action="store_true",
+        help="delete the reported comments from the files, each file only when it is proven unchanged apart from them",
+    )
+    parser.add_argument(
+        "--merge-driver", nargs=5, metavar=("BASE", "OURS", "THEIRS", "PATH", "MARKER_SIZE"),
+        help="for git: merge one file after deleting the comments of its three versions",
+    )
+    parser.add_argument(
         "--enforce", choices=("on", "off", "status"),
         help="turn the check of merges and edits on or off, or show it; takes no PATH and no --summary",
     )
@@ -491,6 +499,14 @@ def _enforce(action: str) -> int:
 
 
 def _run(arguments: argparse.Namespace) -> int:
+    if arguments.merge_driver is not None:
+        if arguments.fix or arguments.summary or arguments.enforce is not None or arguments.paths:
+            raise CommentsError("--merge-driver takes no other option and no PATH")
+        from comments_fix import merge_sides
+
+        return merge_sides(*arguments.merge_driver)
+    if arguments.fix and (arguments.summary or arguments.enforce is not None):
+        raise CommentsError("--fix takes no --summary and no --enforce")
     if arguments.enforce is not None:
         if arguments.paths or arguments.summary:
             raise CommentsError("--enforce takes no PATH and no --summary")
@@ -510,6 +526,12 @@ def _run(arguments: argparse.Namespace) -> int:
         if not os.path.lexists(target):
             raise CommentsError(f"no such path: {given}")
         relatives.append(relative)
+    if arguments.fix:
+        from comments_fix import fix_paths
+
+        lines, status = fix_paths(root, relatives or None)
+        sys.stdout.write("\n".join(lines) + "\n")
+        return status
     findings = find_comments(root, relatives or None)
     lines = _summary_lines(findings) if arguments.summary else [
         f"{finding.path}:{finding.line}: {finding.text}" for finding in findings

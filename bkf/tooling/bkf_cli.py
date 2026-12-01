@@ -48,7 +48,7 @@ COMMANDS = {
     ),
     "comments": (
         "bkf_comments",
-        "Report code comments that are not on the allowed list",
+        "Report code comments that are not on the allowed list, or delete them with --fix",
         "after editing code, to find the comments to delete or to replace with code",
         "after editing code",
     ),
