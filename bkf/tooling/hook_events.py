@@ -26,7 +26,9 @@ AUDIT_PREFIX = re.compile(r"^\s*bkf\s*:", re.IGNORECASE)
 REPORT_DIR = Path.home() / ".agent-hooks" / "reports"
 PASTE_TAG = re.compile(r"^[ \t]*</?pasted_content\b[^>\n]*>[ \t]*\n?|</?pasted_content\b[^>\n]*>", re.MULTILINE)
 PATCH_FILE = re.compile(r"^\*\*\* (?:Update|Add|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.MULTILINE)
-EVENTS = {"record", "snapshot", "last", "log", "stop", "guard", "audit", "warnings", "tabname", "sources", "context"}
+EVENTS = {"record", "snapshot", "last", "log", "stop", "guard", "audit", "warnings", "tabname", "sources", "context", "notice"}
+# The UserPromptSubmit handlers here, which a repeat notice (notice_hook) leaves alone; `task` checks it in task_hook.
+PROMPT_EVENTS = {"log", "audit", "warnings", "tabname", "context"}
 TITLE_TAIL_BYTES = 2_000_000
 TAB_NAME_LIMIT = 80
 
@@ -66,6 +68,8 @@ def _probe(event: str) -> None:
         importlib.import_module("source_hooks")
     elif event == "context":
         importlib.import_module("context_hook")
+    elif event == "notice":
+        importlib.import_module("notice_hook")
     elif event == "stop":
         for module in ("generate_inventory", "validate_bundle", "bkf_common", "navigation_map"):
             importlib.import_module(module)
@@ -501,6 +505,13 @@ def main(argv: list[str]) -> int:
             report_failure(event, exc)
         return 0
 
+    if event in PROMPT_EVENTS:
+        try:
+            from notice_hook import is_repeat_quietly
+        except ImportError:  # a stale install must not stop the other hooks
+            is_repeat_quietly = None
+        if is_repeat_quietly and is_repeat_quietly(data):
+            return 0
     kind = _prompt_kind(data.get("prompt")) if event == "log" else None
     try:
         output = None
@@ -535,6 +546,10 @@ def main(argv: list[str]) -> int:
             from context_hook import handle
 
             output = handle(data)
+        elif event == "notice":
+            import notice_hook
+
+            output = notice_hook.handle(data)
         elif event == "guard":
             import git_guard
             import merge_guard

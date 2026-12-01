@@ -18,7 +18,7 @@ import context_hook
 
 
 SCRIPT_NAME = "mode.py"
-HOOK_NAMES = ("modes", "orient", "check", "log", "rules", "task", "guard", "audit", "tabname", "sources", "context")
+HOOK_NAMES = ("modes", "orient", "check", "log", "rules", "task", "guard", "audit", "tabname", "sources", "context", "notices")
 EDIT_TOOLS = "Edit|Write|NotebookEdit|MultiEdit|apply_patch"
 TIMEOUT = 10
 RULES_LIMIT = 4000
@@ -119,6 +119,9 @@ def registrations(home: Path, only: str | None) -> list[Registration]:
     context_owner = re.compile(r"(^|/)bkf hooks run context$")
     for event in ("PostToolUse", "UserPromptSubmit", "SessionStart"):
         wanted.append(Registration("context", event, None, context, context_owner, claude_only=True))
+    notice = f"{bkf_command(home)} hooks run notice"
+    notice_owner = re.compile(r"(^|/)bkf hooks run notice$")
+    wanted.append(Registration("notices", "UserPromptSubmit", None, notice, notice_owner, claude_only=True))
     return [item for item in wanted if only in (None, item.hook)]
 
 
@@ -291,7 +294,7 @@ def _probe_command(command: str, registration: Registration, home: Path) -> str 
             message = None
         return str(message or "systemMessage")
 
-    if registration.hook in {"check", "log", "guard", "audit", "tabname", "sources", "context"}:
+    if registration.hook in {"check", "log", "guard", "audit", "tabname", "sources", "context", "notices"}:
         if result.stdout.strip() != '{"probe":"ok"}':
             return "no probe answer (stale install?)" if not result.stdout.strip() else "unexpected probe answer"
         if result.stderr:

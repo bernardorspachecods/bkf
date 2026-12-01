@@ -15,8 +15,11 @@ from unittest.mock import patch
 
 TOOLING = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLING))
+import context_hook
 import generate_inventory
 import hook_events
+import notice_hook
+import session_number
 import task_hook
 import task_store
 import validate_bundle
@@ -27,6 +30,23 @@ MAP = (
     "<!-- BKF:GENERATED-MEMBER-INVENTORY:END -->\n"
 )
 DOC = "---\nbkf: document\ndescription: A guide.\ntags: [test]\n---\n\n# Guide\n"
+
+
+REPEAT_NOTICE = (
+    "<task-notification>\n<task-id>task-4f2</task-id>\n<status>completed</status>\n"
+    '<summary>Agent "reviewer-7" finished</summary>\n<result>This agent\'s report was delivered to you as a message '
+    'from "reviewer-7" (its SubagentHandback call). Read it there; it is not repeated here.</result>\n'
+    "</task-notification>"
+)
+HAND_BACK_RECORD = {"type": "system", "subtype": "Subagent hand-back", "content": 'agent-message from="reviewer-7" carried a report'}
+# The UserPromptSubmit handlers that a repeat notice leaves alone, with the object and attribute each one calls.
+PROMPT_HANDLERS = {
+    "log": ((hook_events, "log"),),
+    "audit": ((hook_events, "audit"),),
+    "warnings": ((hook_events, "pending_warnings"),),
+    "tabname": ((session_number, "session_name"), (hook_events, "tab_name")),
+    "context": ((context_hook, "handle"),),
+}
 
 
 def run_in_window(task_id: str | None, environ: dict, stream: io.StringIO) -> int:
@@ -580,6 +600,83 @@ class HookEventsTest(unittest.TestCase):
         self.assertEqual(audit_report.classify("D "), ["deleted"])
 
 
+class RepeatNoticeDispatchTest(unittest.TestCase):
+    """A repeat notice reaches no UserPromptSubmit handler; an ordinary prompt reaches each of them."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name).resolve()
+        self.state = self.base / "state"
+        self.transcript = self.base / "session.jsonl"
+        self.transcript.write_text(json.dumps(HAND_BACK_RECORD) + "\n", encoding="utf-8")
+
+    def invoke(self, event: str, prompt: str) -> tuple[int, str, str]:
+        data = {"hook_event_name": "UserPromptSubmit", "session_id": "s", "cwd": str(self.base), "transcript_path": str(self.transcript), "prompt": prompt}
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch.object(hook_events, "STATE_DIR", self.state), contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            stdin, sys.stdin = sys.stdin, io.StringIO(json.dumps(data))
+            try:
+                code = hook_events.main([event])
+            finally:
+                sys.stdin = stdin
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def handler_calls(self, event: str, prompt: str) -> tuple[int, str, list[int]]:
+        patches = [patch.object(owner, name, return_value=None) for owner, name in PROMPT_HANDLERS[event]]
+        mocks = [item.start() for item in patches]
+        try:
+            code, output, _ = self.invoke(event, prompt)
+        finally:
+            for item in patches:
+                item.stop()
+        return code, output, [mock.call_count for mock in mocks]
+
+    def test_repeat_notice_reaches_no_prompt_handler(self) -> None:
+        for event in PROMPT_HANDLERS:
+            with self.subTest(event=event):
+                self.assertEqual(self.handler_calls(event, REPEAT_NOTICE), (0, "", [0] * len(PROMPT_HANDLERS[event])))
+
+    def test_ordinary_prompt_reaches_every_prompt_handler(self) -> None:
+        for event in PROMPT_HANDLERS:
+            with self.subTest(event=event):
+                _, _, counts = self.handler_calls(event, "hello")
+                self.assertEqual(counts, [1] * len(PROMPT_HANDLERS[event]))
+
+    def test_missing_notice_module_leaves_the_other_handlers_working(self) -> None:
+        with patch.dict(sys.modules, {"notice_hook": None}):
+            for event in PROMPT_HANDLERS:
+                with self.subTest(event=event):
+                    _, _, counts = self.handler_calls(event, "hello")
+                    self.assertEqual(counts, [1] * len(PROMPT_HANDLERS[event]))
+
+    def test_repeat_notice_keeps_the_pending_warnings_for_the_next_prompt(self) -> None:
+        pending = self.state / "s.warnings"
+        pending.parent.mkdir(parents=True)
+        pending.write_text(json.dumps(["a warning for a changed file"]) + "\n", encoding="utf-8")
+        self.assertEqual(self.invoke("warnings", REPEAT_NOTICE)[:2], (0, ""))
+        self.assertTrue(pending.exists())
+        self.assertIn("a warning for a changed file", self.invoke("warnings", "hello")[1])
+        self.assertFalse(pending.exists())
+
+    def test_notice_event_blocks_a_repeat_and_passes_other_prompts(self) -> None:
+        code, output, stderr = self.invoke("notice", REPEAT_NOTICE)
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertEqual(json.loads(output), {"decision": "block", "reason": notice_hook.REASON})
+        self.assertEqual(self.invoke("notice", "hello")[:2], (0, ""))
+
+    def test_failed_check_passes_the_prompt_and_is_reported_by_the_notice_hook(self) -> None:
+        pending = self.state / "s.warnings"
+        pending.parent.mkdir(parents=True)
+        pending.write_text(json.dumps(["a warning for a changed file"]) + "\n", encoding="utf-8")
+        with patch.object(notice_hook, "_hand_back_in", side_effect=OSError("transcript is unreadable")):
+            code, output, stderr = self.invoke("notice", REPEAT_NOTICE)
+            self.assertEqual(code, 0)
+            self.assertIn("bkf hook notice failed", json.loads(output)["systemMessage"])
+            self.assertIn("notice", stderr)
+            self.assertIn("a warning for a changed file", self.invoke("warnings", REPEAT_NOTICE)[1])
+
+
 class TabNameTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -873,6 +970,19 @@ class TaskAttentionEventsTest(unittest.TestCase):
             self.fire("Stop", task_id, **fields)
             self.assertEqual(self.note(task_id), self.REPLY, fields)
             self.assertEqual(self.attention(task_id)["reason"], "prompt", fields)
+
+    def test_repeat_notice_prompt_keeps_the_waiting_mark_and_the_default_title(self) -> None:
+        transcript = Path(self.tmp.name) / "session.jsonl"
+        transcript.write_text(json.dumps(HAND_BACK_RECORD) + "\n", encoding="utf-8")
+        task_id = self.make(attention=("prompt", self.REPLY))
+        before = task_store.read(self.store, task_id).to_json()
+        with patch("task_window.read_default_title", return_value="Fix the parser"), patch("task_window.clear_default_title") as clear:
+            code, output = self.fire("UserPromptSubmit", task_id, prompt=REPEAT_NOTICE, transcript_path=str(transcript))
+            self.assertEqual((code, output), (0, ""))
+            self.assertEqual(task_store.read(self.store, task_id).to_json(), before)
+            clear.assert_not_called()
+            self.fire("UserPromptSubmit", task_id, prompt="Parse the config", transcript_path=str(transcript))
+        self.assertIsNone(self.attention(task_id))
 
     def test_stop_with_work_in_flight_after_a_reply_clears_it_then_resumes_on_stop(self) -> None:
         task_id = self.make()

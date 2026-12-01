@@ -28,6 +28,10 @@ Link: [agentic-work](/agent-skills/skills/agentic-work/SKILL.md). Same run. In 6
 
 Link: [codex-launch](/agent-skills/skills/agentic-work/codex-launch.md). Same run, 28010e64. The user asked four times whether anything was running (R58, R63, R68, R71); at R62 the agent said it had reported the run as started without checking, and at R264 it was stopped again.
 
+## 2026-12-01 — a notification clears the prompt mode
+
+Link: [bkf hooks, modes](/bkf/tooling/commands.md#bkf-hooks). Reported by the Haiku implementer of `notice_hook.py`, from the code; not reproduced. `agent_modes.py` deletes the session's mode file on any prompt without a prefix, and Claude Code runs the prompt hooks on notifications too, so a subagent that finishes during a `t:` turn would end the talk mode. A notice that `notices` blocks still reaches this hook.
+
 ## 2026-12-01 — the review sent back the session-review skill, mostly over its own brief
 
 Link: [session-review](/agent-skills/skills/session-review/SKILL.md). Noticed by me, as the reviewer, with Haiku as the implementer. The gate and 37 tests were green. The brief asked to cut a long trail to its start and end: on the costliest real session that kept 13 of the 68 messages the user typed. The brief also set a 40000 character digest, which the Bash tool does not show whole, found only by using the skill. Of the implementer: the largest tool results left the subagents out, and SKILL.md gave no command that runs from another repository. The cause of the first two is the brief, which was never tried on a real record before it was sent.
