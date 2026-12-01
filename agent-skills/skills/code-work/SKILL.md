@@ -10,17 +10,21 @@ description: "Use whenever you write or fix code: the principles for building it
 ### Building
 
 - Small steps, long-term decisions: the smallest version that works end to end, then extend it. No stopgap meant to be replaced later.
+- Integrate a new requirement as if it had been there from the start: ask what you would build from scratch with it, change the design instead of bolting it on, and deliver that in small steps.
+- An operation that changes state ends in the same place however often it runs: derive each step from the state that exists, and ask what happens if it runs twice or the previous run stopped halfway.
 - Reuse before building: an existing pattern, dependency or library before a new abstraction.
 - Avoid these smells (a documented repository standard overrides them):
   - Duplicated logic: extract it into one function.
   - Speculative generality, abstraction or parameters nobody asked for: delete it until a real need shows.
   - Middle man, a function that only passes the call on: call the real target.
   - Shotgun surgery, one change forcing scattered edits: gather what changes together.
-- Comment only the why: a reason, a refused alternative or an accepted limit that the code cannot show and that someone changing it would break. Never what the code does, for the same reason documents do not: names, types and tests say it, and a copy goes stale. When a comment explains what, rename or simplify instead.
+- No comments in code, docstrings and doc comments included: names, types and tests say what it does, and a comment goes stale and gets copied. What you would explain becomes a rename, an extraction, a type or a test; a "do not remove" becomes a check; a refused alternative or an accepted limit goes to the area's document. Only what something outside the repository forces stays, as `ext: <what forces it>`. `bkf comments` lists what must go. Never silence a lint rule that catches real bugs: fix the code.
 
 ### Verifying
 
 - Code decides what code can decide: every required behavior has a test, type check or script. Reading code is not evidence.
 - A check must be able to fail: show it failing once before relying on it. Never weaken an existing one.
+- A test must also survive a change that only touches internals: assert what the code's users can observe, with the expected value taken from the requirement.
+- Explain a number before acting on it. Before measuring, write down the result that would change the decision; after, rule out what else the number could be measuring.
 - What code cannot decide is reported as unverified, not passed. Report what ran and what came out, failures included.
 - Exempt: prototypes, exploration, documentation, visual experiments, trivial config.

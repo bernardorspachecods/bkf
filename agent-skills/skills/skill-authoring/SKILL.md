@@ -23,6 +23,8 @@ Every skill needs a lowercase hyphen-case `name` matching its directory and a co
 
 Keep routing information in the description and execution instructions in the body. Do not use the description as a miniature manual.
 
+The description serves the user's request, not a step inside a run: an agent in the middle of a task rarely loads a skill that nothing named. A step that needs another skill names it in the step.
+
 ### Splitting and routing
 
 Choose the file structure from the work the skill must guide:
@@ -47,6 +49,10 @@ Document how to run it, a brief map of its output, and what the agent does
 afterward. Read [Script-backed skills](references/script-backed-skills.md)
 when authoring or reviewing a skill that includes scripts, before drafting the
 instructions that describe them.
+
+### Changing a skill that misbehaves
+
+Do not edit it in the middle of the task it misbehaved in. Record the problem and fix the skill as its own change, so the edit is reviewed on its own.
 
 ### Before publishing
 

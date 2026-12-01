@@ -23,7 +23,7 @@ At a checkpoint (an escalation, the end, and the start of a plan), stop until th
 ## One unit
 
 1. **Brief.** Write it from the request; when the request already says what is wanted, there is no goal or split to confirm. The brief is all the implementer and the reviewer share, so it stands alone.
-2. **Implementer.** A Haiku subagent, unless the user names another (a Codex agent you launch, you, another model). **The reviewer** is you, unless the user names another: run `check --gate-only` and judge the diff against the brief.
+2. **Implementer.** A Haiku subagent, unless the user names another (a Codex agent you launch, you, another model). **The reviewer** is you, unless the user names another: run `check --gate-only` and judge the diff as the [review guide](roles/agentic-work-review.md) says.
 3. **Run it** as [conversation-run.md](conversation-run.md) says: begin, implement, check, act on the result.
 
 ~~~markdown
@@ -62,7 +62,7 @@ A script driver exists ([script-run.md](script-run.md)); never offer it or read 
 
 ## What the user receives
 
-When the work finishes, or stops on an escalation, report the outcome as it is (what passed, what escalated, what was skipped):
+When the work finishes, or stops on an escalation, report the outcome as it is (what passed, what escalated, what was skipped). Never hand the user a check you could run yourself.
 
 1. **Whether the goal is met:** yes, in part or no, and why, taken from the reviews and the diff.
 2. **Weak points and next step,** including what appeared outside the focus.
