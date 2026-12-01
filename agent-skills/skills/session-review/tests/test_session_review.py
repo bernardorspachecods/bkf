@@ -568,5 +568,95 @@ class TrailTests(Fixture):
         self.assertTrue(section.startswith("- sub:agent-a R1 Bash make 30,000 chars"), section)
 
 
+def one_call_each(calls, start=1):
+    """One request per (tool name, input) pair, numbered from start."""
+    return [turn(start + i, tool("c%d" % (start + i), name, data)) for i, (name, data) in enumerate(calls)]
+
+
+def sleeps(start, n):
+    return one_call_each([("Bash", {"command": "sleep 5"})] * n, start)
+
+
+class WaitTests(Fixture):
+    def signal_of(self, sid, name):
+        return [s for s in sr.signals(self.load(sid)) if s.name == name][0]
+
+    def repeated_in(self, records, subs=None):
+        self.session("s1", records, subs=subs)
+        return int(self.signal_of("s1", "wait-loops").value.split()[0])
+
+    def test_each_kind_of_wait_repeats(self):
+        kinds = [
+            ("Monitor", {"description": "build"}),
+            ("ScheduleWakeup", {"delaySeconds": 60}),
+            ("Bash", {"command": "sleep 5"}),
+            ("Bash", {"command": "pgrep -f server"}),
+            ("Bash", {"command": "kill -0 123"}),
+            ("Bash", {"command": "ps aux | grep node"}),
+            ("Bash", {"command": "ps -ef"}),
+            ("Bash", {"command": "bkf merge wait"}),
+        ]
+        for call in kinds:
+            with self.subTest(call=call):
+                self.assertEqual(self.repeated_in(one_call_each([call] * 3)), 2)
+
+    def test_background_bash_is_not_a_wait(self):
+        background = ("Bash", {"command": "sleep 5", "run_in_background": True})
+        self.assertEqual(self.repeated_in(one_call_each([background, ("Bash", {"command": "make"}), background])), 0)
+
+    def test_a_word_inside_a_longer_word_is_not_a_wait(self):
+        calls = [("Bash", {"command": "echo sleeping"}), ("Bash", {"command": "echo nosleep_x"}), ("Bash", {"command": "echo pgrepped"})]
+        self.assertEqual(self.repeated_in(one_call_each(calls)), 0)
+
+    def test_the_same_command_as_the_previous_request_is_polling(self):
+        make = ("Bash", {"command": "make test"})
+        self.assertEqual(self.repeated_in(one_call_each([make] * 3)), 1)
+
+    def test_alternating_different_commands_are_not_polling(self):
+        calls = [("Bash", {"command": "make test"}), ("Bash", {"command": "make lint"}), ("Bash", {"command": "make test"})]
+        self.assertEqual(self.repeated_in(one_call_each(calls)), 0)
+
+    def test_request_with_a_wait_and_another_call_is_not_a_wait(self):
+        records = [
+            assistant("r1", [tool("a", "Bash", {"command": "sleep 5"}), tool("b", "Read", {"file_path": "/x"})], usage(inp=10, out=1)),
+            turn(2, tool("c", "Bash", {"command": "sleep 5"})),
+        ]
+        self.assertEqual(self.repeated_in(records), 0)
+
+    def test_text_only_request_ends_the_run(self):
+        records = sleeps(1, 3) + [turn(4, text("thinking"))] + sleeps(5, 3)
+        self.assertEqual(self.repeated_in(records), 4)
+
+    def test_runs_in_two_files_are_never_joined(self):
+        self.assertEqual(self.repeated_in(sleeps(1, 2), subs={"agent-a": sleeps(1, 2)}), 2)
+
+    def test_request_in_two_records_is_one_request(self):
+        records = [
+            assistant("r1", [tool("a", "Bash", {"command": "sleep 5"})], usage(inp=10, out=1)),
+            assistant("r1", [tool("b", "Bash", {"command": "pgrep x"})]),
+            turn(2, tool("c", "Bash", {"command": "sleep 5"})),
+        ]
+        self.assertEqual(self.repeated_in(records), 1)
+
+    def test_repeated_waits_show_from_ten(self):
+        self.session("nine", sleeps(1, 10))
+        self.session("ten", sleeps(1, 11))
+        self.assertEqual(self.signal_of("nine", "wait-loops").value.split()[0], "9")
+        self.assertFalse(self.shown("nine", "wait-loops"))
+        self.assertEqual(self.signal_of("ten", "wait-loops").value.split()[0], "10")
+        self.assertTrue(self.shown("ten", "wait-loops"))
+
+    def test_evidence_lists_the_longest_runs_first(self):
+        records = sleeps(1, 3) + [turn(4, text("pause"))] + sleeps(5, 5)
+        self.session("s1", records, subs={"agent-a": sleeps(1, 2)})
+        self.assertEqual(self.signal_of("s1", "wait-loops").evidence, ["R5 x5", "R1 x3", "sub:agent-a R1 x2"])
+
+    def test_rank_summary_gives_wait_shares_over_every_session(self):
+        self.session("waits", sleeps(1, 11))  # 11 requests of weight 15
+        self.session("plain", [turn(1, text("a"))])  # weight 15
+        first = self.cli("rank", "--top", "1").stdout.splitlines()[0]
+        self.assertIn("; waits 91.7% of the weight, repeated waits 83.3%; showing the top 1.", first)
+
+
 if __name__ == "__main__":
     unittest.main()

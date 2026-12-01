@@ -22,6 +22,7 @@ The script [scripts/session_review.py](scripts/session_review.py) is in this ski
 - A session that should have been handed off or compacted earlier.
 - Large output that a filter would have avoided.
 - Subagents that were not worth their cost.
+- A wait that cost a request each time instead of one command that blocks (signal wait-loops).
 - An instruction, skill or document that sent the agent the wrong way.
 - A correction by the user, and what caused it.
 
