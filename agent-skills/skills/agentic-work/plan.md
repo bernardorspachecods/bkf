@@ -14,7 +14,7 @@ Write the goal once, as `align-intent` defines the intent, and have the user con
 
 **Split along the seams of the work** (data, interface, behaviour), not the order of effort.
 
-**Keep units small.** A unit is one change a reviewer can judge in one read. When its Result needs an "and", split it in two. Make mechanical changes (moves, renames, the same edit across many files) units of their own, apart from non-mechanical work. About four non-mechanical files is the ceiling. Units that run in parallel cost tokens, not time.
+**Keep units small.** A unit is one change a reviewer can judge in one read. When its Result needs an "and", split it in two. Make mechanical changes (moves, renames, the same edit or search across many files) units of their own, apart from non-mechanical work, written as batches of about 15 files, each a unit whose Result names its files, launched together. About four non-mechanical files is the ceiling. A unit expected to need more than about 55 requests of an implementer (where a Haiku passes 200k tokens of context) is split before it is launched. Do not split a smaller unit for size: each unit also costs the coordinator about as much as a median Haiku unit, so splitting small work costs more than it saves. Parallel units save time, not tokens, unless the wave is reviewed once.
 
 **When the split depends on something you do not know yet,** run a unit that only reads and reports first.
 
