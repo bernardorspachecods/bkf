@@ -410,6 +410,23 @@ def count_line(findings: list[Finding]) -> str:
     return f"{plural(len(findings), 'comment')} in {plural(len({finding.path for finding in findings}), 'file')}"
 
 
+def listing(findings: list[Finding], per_file: int, total: int | None = None) -> list[str]:
+    grouped: dict[str, list[Finding]] = {}
+    for finding in findings:
+        grouped.setdefault(finding.path, []).append(finding)
+    budget = len(findings) if total is None else total
+    lines: list[str] = []
+    for path in sorted(grouped):
+        items = grouped[path]
+        shown = items[:min(per_file, budget)]
+        budget -= len(shown)
+        lines.append(f"{path}: {plural(len(items), 'comment')}")
+        lines.extend(f"  {finding.line}: {finding.text}" for finding in shown)
+        if len(items) > len(shown):
+            lines.append(f"  ... {len(items) - len(shown)} more")
+    return lines
+
+
 def toplevel(directory: Path) -> Path | None:
     completed = _git(Path(directory), ["rev-parse", "--show-toplevel"])
     if completed.returncode != 0:

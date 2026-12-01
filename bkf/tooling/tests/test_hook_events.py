@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1167,6 +1168,169 @@ class CommentsHookTest(unittest.TestCase):
         code, out, _ = self.run_hook({"hook_event_name": "BKFProbe", "probe": True, "cwd": str(self.repo)})
         self.assertEqual((code, out), (0, '{"probe":"ok"}\n'))
         self.assertTrue(path.exists())
+
+
+class StopCommentsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.base = Path(directory.name).resolve()
+        self.state = self.base / "state"
+        self.home = self.base / "home"
+        self.home.mkdir()
+        patcher = patch.dict(os.environ, {"HOME": str(self.home)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        _git(self.base, "init", "-q")
+        self.root = self.base / "bundle"
+        self.root.mkdir()
+        (self.root / "MAP.md").write_text(MAP)
+        (self.root / "guide.md").write_text(DOC)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(generate_inventory.main([str(self.root), "--write"]), 0)
+        self.commit()
+        bkf_comments.set_enforcement(True)
+
+    def commit(self) -> None:
+        _git(self.base, "add", "-A")
+        _git(self.base, "commit", "-q", "-m", "change")
+
+    def snapshot(self, session: str = "s", cwd: Path | None = None) -> None:
+        hook_events.snapshot({"session_id": session, "cwd": str(cwd or self.base)}, self.state)
+
+    def write(self, name: str, text: str, root: Path | None = None) -> Path:
+        path = (root or self.base) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def stop(self, session: str = "s", cwd: Path | None = None) -> dict | None:
+        return hook_events.stop({"session_id": session, "cwd": str(cwd or self.base)}, self.state)
+
+    def stale_document(self) -> None:
+        (self.root / "new.md").write_text(DOC.replace("A guide.", "A new guide."))
+
+    def test_a_file_written_without_the_edit_tools_is_reported(self) -> None:
+        self.snapshot()
+        self.write("pkg/a.py", "x = 1  # note\n")
+        result = self.stop()
+        self.assertEqual(result["decision"], "block")
+        self.assertIn("pkg/a.py: 1 comment", result["reason"])
+        self.assertIn("  1: # note", result["reason"])
+        self.assertTrue(result["reason"].endswith(bkf_comments.FIX_LINE))
+
+    def test_an_untouched_file_with_comments_is_not_reported(self) -> None:
+        self.write("old.py", "# committed before the session\n")
+        self.commit()
+        self.snapshot()
+        self.write("new.py", "x = 1\n")
+        self.assertIsNone(self.stop())
+
+    def test_a_committed_change_of_the_session_is_reported(self) -> None:
+        self.snapshot()
+        self.write("c.py", "# note\n")
+        self.commit()
+        result = self.stop()
+        self.assertEqual(result["decision"], "block")
+        self.assertIn("c.py: 1 comment", result["reason"])
+
+    def test_a_session_that_changed_only_code_in_a_repository_without_a_bundle_is_checked(self) -> None:
+        plain = self.base / "plain"
+        plain.mkdir()
+        _git(plain, "init", "-q")
+        self.snapshot(session="p", cwd=plain)
+        self.write("x.py", "# note\n", root=plain)
+        result = self.stop(session="p", cwd=plain)
+        self.assertEqual(result["decision"], "block")
+        self.assertIn("x.py: 1 comment", result["reason"])
+
+    def test_a_bundle_problem_and_comments_are_reported_together(self) -> None:
+        self.snapshot()
+        self.stale_document()
+        self.write("a.py", "# note\n")
+        reason = self.stop()["reason"]
+        self.assertIn("bkf inventory", reason)
+        self.assertIn("a.py: 1 comment", reason)
+        self.assertLess(reason.index("bkf inventory"), reason.index("a.py: 1 comment"))
+
+    def test_a_long_bundle_problem_keeps_the_comments_total_and_fix_line(self) -> None:
+        self.snapshot()
+        self.stale_document()
+        self.write("a.py", "# note\n")
+        with patch.object(hook_events, "problems", return_value=["x" * 5000]):
+            reason = self.stop()["reason"]
+        self.assertLessEqual(len(reason), hook_events.REASON_LIMIT)
+        self.assertIn("BKF comments: 1 comment in 1 file", reason)
+        self.assertTrue(reason.endswith(bkf_comments.FIX_LINE))
+
+    def test_at_most_ten_comments_per_file_and_twenty_in_all_are_listed(self) -> None:
+        self.snapshot()
+        for name in ("a.py", "b.py", "c.py"):
+            self.write(name, "".join(f"# n{number}\n" for number in range(1, 13)))
+        reason = self.stop()["reason"]
+        self.assertIn("BKF comments: 36 comments in 3 files", reason)
+        self.assertEqual(len(re.findall(r"^  \d+: ", reason, re.MULTILINE)), 20)
+        self.assertIn("a.py: 12 comments", reason)
+        self.assertIn("  ... 2 more", reason)
+        self.assertIn("c.py: 12 comments\n  ... 12 more", reason)
+
+    def test_the_second_stop_does_not_block_again(self) -> None:
+        self.snapshot()
+        self.write("a.py", "# note\n")
+        self.assertEqual(self.stop()["decision"], "block")
+        self.assertIsNone(self.stop())
+        self.assertFalse((self.state / "s.touched").exists())
+
+    def test_off_reports_no_comments(self) -> None:
+        bkf_comments.set_enforcement(False)
+        self.snapshot()
+        self.write("a.py", "# note\n")
+        self.assertIsNone(self.stop())
+
+    def test_off_with_the_module_missing_reports_only_the_bundle_problems(self) -> None:
+        self.snapshot()
+        self.stale_document()
+        self.write("a.py", "# note\n")
+        with patch.dict(sys.modules, {"bkf_comments": None}):
+            reason = self.stop()["reason"]
+        self.assertIn("bkf inventory", reason)
+        self.assertNotIn("a.py", reason)
+        self.assertNotIn("BKF comments", reason)
+
+    def test_off_with_the_parser_missing_does_not_import_it(self) -> None:
+        bkf_comments.set_enforcement(False)
+        self.snapshot()
+        self.write("a.py", "# note\n")
+        with patch.dict(sys.modules, {"tree_sitter_python": None}):
+            self.assertIsNone(self.stop())
+
+    def test_on_with_bad_settings_still_reports_the_bundle_problem(self) -> None:
+        self.snapshot()
+        self.stale_document()
+        self.write(".plan-run.json", "{not json")
+        reason = self.stop()["reason"]
+        self.assertIn("bkf inventory", reason)
+        self.assertIn("BKF comments were not checked", reason)
+        self.assertIn(".plan-run.json cannot be read as JSON", reason)
+
+    def test_on_with_an_unexpected_scanner_error_still_reports_the_bundle_problem(self) -> None:
+        self.snapshot()
+        self.stale_document()
+        self.write("a.py", "# note\n")
+        with patch.object(bkf_comments, "find_comments", side_effect=RuntimeError("boom")):
+            reason = self.stop()["reason"]
+        self.assertIn("bkf inventory", reason)
+        self.assertIn("BKF comments were not checked: boom", reason)
+
+    def test_on_with_the_parser_missing_still_reports_the_bundle_problem(self) -> None:
+        self.snapshot()
+        self.stale_document()
+        self.write("a.py", "# note\n")
+        with patch.dict(sys.modules, {"tree_sitter_python": None}):
+            reason = self.stop()["reason"]
+        self.assertIn("bkf inventory", reason)
+        self.assertIn("BKF comments were not checked", reason)
+        self.assertIn("not installed", reason)
 
 
 if __name__ == "__main__":

@@ -33,17 +33,10 @@ def _repositories(data: dict) -> dict[Path, list[str]]:
 def handle(data: dict, home: Path | None = None) -> dict | None:
     if not bkf_comments.enforced(home):
         return None
-    grouped: dict[str, list[Finding]] = {}
+    findings: list[Finding] = []
     for root, relatives in _repositories(data).items():
-        for finding in bkf_comments.find_comments(root, relatives):
-            grouped.setdefault(finding.path, []).append(finding)
-    if not grouped:
+        findings.extend(bkf_comments.find_comments(root, relatives))
+    if not findings:
         return None
-    lines = [HEADER, FIX_LINE]
-    for path in sorted(grouped):
-        items = grouped[path]
-        lines.append(f"{path}: {bkf_comments.plural(len(items), 'comment')}")
-        lines.extend(f"  {finding.line}: {finding.text}" for finding in items[:PER_FILE])
-        if len(items) > PER_FILE:
-            lines.append(f"  ... {len(items) - PER_FILE} more")
+    lines = [HEADER, FIX_LINE, *bkf_comments.listing(findings, PER_FILE)]
     return {"decision": "block", "reason": "\n".join(lines)[:REASON_LIMIT]}

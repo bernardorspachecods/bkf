@@ -313,7 +313,7 @@ repository or missing, a missing parser package), reported on standard error.
 A missing parser package says to reinstall bkf; the other commands still run.
 
 **Enforcement.** `bkf comments --enforce on|off|status` turns on or off the
-check that [`bkf merge verify`](#bkf-merge) and the [`comments` hook group](#bkf-hooks)
+check that [`bkf merge verify`](#bkf-merge), the [`comments` hook group](#bkf-hooks) and the `Stop` hook of the [`check` group](#bkf-hooks)
 run, or shows it. The switch is the file `comments-enforced` in
 `~/.agent-hooks/` of the home folder, read at each call. `on` creates the
 folder and the file, `off` removes the file, and each may run twice. Each of the
@@ -551,7 +551,15 @@ group targets Claude Code only. A tool whose folder is missing is skipped.
   that bundle alone is checked with `bkf validate --this-bundle` and `bkf
   inventory --check`. A failing check blocks the stop and gives the agent the
   output, including the `bkf inventory --write` fix for a stale inventory; a
-  warning or an incomplete validation does not block. When the check does not
+  warning or an incomplete validation does not block. While [`bkf comments
+  --enforce`](#bkf-comments) is on, the same stop also runs `bkf comments` on the
+  files it names (the recorded and changed paths inside its repository, so a
+  file written with Bash is checked too, and a session that changed only code in
+  a repository without a bundle is checked); the comments found join the block
+  after the bundle problems, with at most 10 per file and 20 in all, their total
+  and the fix line. A comments check that cannot run (a bad `.plan-run.json`, a
+  missing parser package) is one more line of the block and does not hide the
+  bundle check. With the switch off, the stop checks no comments. When the check does not
   block, the warnings that name a file changed in the session are saved for the
   session; `bkf hooks run warnings`, a `UserPromptSubmit` hook of this group,
   gives them to the agent once as context with the next prompt, and shows the

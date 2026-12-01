@@ -29,6 +29,11 @@ PATCH_FILE = re.compile(r"^\*\*\* (?:Update|Add|Delete) File: (.+)$|^\*\*\* Move
 EVENTS = {"record", "snapshot", "last", "log", "stop", "guard", "audit", "warnings", "tabname", "sources", "context", "comments"}
 TITLE_TAIL_BYTES = 2_000_000
 TAB_NAME_LIMIT = 80
+STOP_HEADER = "BKF check failed for files changed in this session. Fix these before finishing:"
+COMMENTS_PER_FILE = 10
+COMMENTS_TOTAL = 20
+COMMENTS_LIMIT = REASON_LIMIT // 2
+CHECK_ERROR_LIMIT = 300
 
 
 def report_failure(event: str, exc: Exception, fields: dict | None = None) -> None:
@@ -382,6 +387,51 @@ def warnings(roots: list[Path], paths: set[Path], validators: dict[Path, Validat
     return found
 
 
+def _comment_relatives(repo: Path, paths: set[Path]) -> list[str]:
+    relatives: set[str] = set()
+    for path in paths:
+        try:
+            relatives.add(path.relative_to(repo).as_posix())
+        except ValueError:
+            continue
+    return sorted(relatives)
+
+
+def _comments_problem(repo: Path | None, paths: set[Path]) -> str | None:
+    if repo is None:
+        return None
+    try:
+        import bkf_comments
+    except ModuleNotFoundError as exc:
+        if exc.name == "bkf_comments":
+            return None
+        raise
+    if not bkf_comments.enforced():
+        return None
+    relatives = _comment_relatives(repo, paths)
+    if not relatives:
+        return None
+    try:
+        findings = bkf_comments.find_comments(repo, relatives)
+    except Exception as exc:
+        return "BKF comments were not checked: " + " ".join(str(exc).split())[:CHECK_ERROR_LIMIT]
+    if not findings:
+        return None
+    head = f"BKF comments: {bkf_comments.count_line(findings)}"
+    rows = bkf_comments.listing(findings, COMMENTS_PER_FILE, COMMENTS_TOTAL)
+    while rows and len("\n".join([head, *rows, bkf_comments.FIX_LINE])) > COMMENTS_LIMIT:
+        rows.pop()
+    return "\n".join([head, *rows, bkf_comments.FIX_LINE])
+
+
+def _reason(bundle: list[str], comments: str | None) -> str:
+    prefix = STOP_HEADER + "\n\n"
+    tail = comments or ""
+    room = REASON_LIMIT - len(prefix) - (len(tail) + 2 if tail else 0)
+    body = "\n\n".join(bundle)[:max(room, 0)]
+    return prefix + "\n\n".join(part for part in (body, tail) if part)
+
+
 def stop(data: dict, state_dir: Path | None = None) -> dict | None:
     session_id = data.get("session_id", "")
     touched = _state(session_id, "touched", state_dir)
@@ -408,9 +458,10 @@ def stop(data: dict, state_dir: Path | None = None) -> dict | None:
     roots = sorted({root for path in paths if (root := bundle_root_of(path)) is not None})
     validators: dict[Path, Validator] = {}
     found = problems(roots, validators) if roots else []
+    comments = _comments_problem(current_repo, paths)
 
     count = int(blocks.read_text()) if blocks.exists() else 0
-    if not found or count >= MAX_BLOCKS:
+    if (not found and comments is None) or count >= MAX_BLOCKS:
         if current_repo is not None:
             fresh = current if current is not None and current.get("repo") == str(current_repo) else _snapshot(current_repo)
             if fresh is not None:
@@ -437,8 +488,7 @@ def stop(data: dict, state_dir: Path | None = None) -> dict | None:
         return None
 
     blocks.write_text(str(count + 1))
-    reason = "BKF check failed for files changed in this session. Fix these before finishing:\n\n" + "\n\n".join(found)
-    return {"decision": "block", "reason": reason[:REASON_LIMIT]}
+    return {"decision": "block", "reason": _reason(found, comments)}
 
 
 def session_title(transcript: Path) -> str | None:
