@@ -12,7 +12,7 @@ Settings = namedtuple(
 
 
 class RunError(Exception):
-    """An error suitable for display to the user."""
+    pass
 
 
 def valid_name(name):
@@ -29,7 +29,6 @@ def _write_text(path, text):
 
 
 def _settings_text(settings):
-    """The first line keeps the format bash reads; non-default options live on a second line."""
     text = "{0} {1} {2}\n".format(settings.model, settings.effort, settings.review_effort)
     fields = []
     if settings.review_model or settings.review_backend:
@@ -59,8 +58,6 @@ def _read_settings(path):
 
 
 class RunDir:
-    """The persisted state of one workflow run."""
-
     def __init__(self, path, repo, settings, pause):
         self.path = Path(path)
         self.name = self.path.name
@@ -70,7 +67,6 @@ class RunDir:
 
     @property
     def checkout(self):
-        """Where the agents work: the run's own worktree when it has one, else the repository's checkout."""
         tree = self.path / "tree"
         return str(tree) if tree.is_dir() else self.repo
 
@@ -132,7 +128,6 @@ class RunDir:
         return self.checkpoint(step)
 
     def checkpoint(self, step):
-        """Whether the run is set to pause after this step, whether or not it already has."""
         if self.pause == "each":
             return True
         if not self.pause or self.pause == "none":

@@ -1,4 +1,3 @@
-"""Throwaway repository and fake Codex helpers for plan workflow tests."""
 import os
 import subprocess
 import sys

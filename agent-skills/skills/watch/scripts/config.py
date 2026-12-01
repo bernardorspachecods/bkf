@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Shared configuration: literal dotenv values, explicit precedence, atomic writes."""
 from __future__ import annotations
 
 import math
@@ -18,7 +17,7 @@ DEFAULT_GEMINI_MODEL = 'gemini-3.7-flash'
 
 
 class ConfigError(ValueError):
-    """A safe diagnostic that never includes a configuration value."""
+    pass
 
 
 def read_env_text(path: Path) -> str:
@@ -38,7 +37,6 @@ def read_env_text(path: Path) -> str:
 
 
 def parse_env(text: str, path: Path) -> dict[str, str]:
-    """Last assignment wins. No expansion or escape interpretation (Windows paths work)."""
     values = {}
     for number, line in enumerate(text.splitlines(), 1):
         raw = line.strip()
@@ -65,10 +63,9 @@ def read_env_file(path: Path | None = None) -> dict[str, str]:
 
 
 def write_settings(values: dict[str, str], path: Path | None = None) -> None:
-    """Replace all assignments for these keys, preserving other lines and comments."""
     path = CONFIG_FILE if path is None else path
     text = read_env_text(path)
-    parse_env(text, path)  # Never overwrite unreadable or malformed configuration.
+    parse_env(text, path)
     lines = []
     for line in text.splitlines():
         key = line.partition('=')[0].strip()
@@ -110,7 +107,6 @@ def load_api_key(preferred: str | None = None) -> tuple[str | None, str | None]:
 
 
 def load_gemini_key() -> str | None:
-    """Environment, then the user config, then a project .env; never logged."""
     value = os.environ.get('GEMINI_API_KEY', '').strip()
     if not value:
         for path in (CONFIG_FILE, Path.cwd() / '.env'):

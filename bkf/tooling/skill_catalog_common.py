@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-"""Shared discovery, validation, and generation logic for the skill catalog.
-
-This module deliberately uses only the Python standard library.  Its public
-functions are read-only except for ``write_catalog``, which has a narrow,
-explicit output boundary.
-"""
 
 from __future__ import annotations
 
@@ -22,7 +16,6 @@ from urllib.parse import unquote, urlsplit
 SCHEMA_VERSION = "SC1"
 SKILL_ROOT_RELATIVE = Path("agent-skills/skills")
 CATALOG_RELATIVE = Path("agent-skills/skill-architecture.md")
-# Folders under the skill root that an app manages and the catalog does not cover.
 EXCLUDED_PACKAGE_DIRS = frozenset({"synced"})
 FRONTMATTER_START = re.compile(r"^---\s*$")
 KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
@@ -37,11 +30,6 @@ EXTERNAL_SCHEMES = {"http", "https", "mailto", "tel"}
 SUPPORTED_INTERFACE_FIELDS = {"display_name", "short_description"}
 SUPPORTED_POLICY_FIELDS = {"allow_implicit_invocation"}
 DISABLE_MODEL_INVOCATION = "disable-model-invocation"
-# A user-invoked skill sets both markers: DISABLE_MODEL_INVOCATION in SKILL.md (Claude Code) and
-# policy.allow_implicit_invocation: false in agents/openai.yaml (Codex). A skill that a hook or
-# another skill tells an agent to follow stays model-invoked, so it has the Codex marker alone.
-# Each entry names the reference that makes the skill agent-invoked; the check fails when an
-# entry no longer fits (its markers are not the exempt pair).
 AGENT_INVOKED_SKILLS = {
     "git-merge-queue": "the owner's To be merged message in the Agentic app names its steps",
     "git-status-cleanup": "agent-skills/skills/git-worktree-cleanup/SKILL.md runs it as a step",
@@ -57,7 +45,7 @@ class ParsedDocument:
 
 
 class ParseError(ValueError):
-    """Raised when a supported, intentionally small YAML subset is invalid."""
+    pass
 
 
 def display_path(root: Path, path: Path) -> str:
@@ -138,13 +126,6 @@ def _scalar(value: str) -> Any:
 
 
 def parse_mapping(text: str) -> dict[str, Any]:
-    """Parse the mapping subset used by frontmatter and openai.yaml.
-
-    Supported values are scalars, inline lists, and nested mappings.  This is
-    intentionally stricter than silently accepting YAML that the catalog does
-    not know how to interpret.
-    """
-
     root: dict[str, Any] = {}
     stack: list[tuple[int, dict[str, Any]]] = [(-1, root)]
     lines = text.splitlines()
@@ -230,10 +211,6 @@ def discover_packages(root: Path, skill_root: Path | None = None) -> list[Path]:
 
 
 def _git_ignored(root: Path, paths: list[Path]) -> set[Path]:
-    """Return the paths that git ignores, so local-only skills stay out of the catalog.
-
-    Outside a git repository, or without git, nothing is ignored. Tracked paths are never reported.
-    """
     if not paths or shutil.which("git") is None:
         return set()
     names = "".join(f"{path.relative_to(root).as_posix()}\0" for path in paths)
@@ -250,7 +227,6 @@ def _git_ignored(root: Path, paths: list[Path]) -> set[Path]:
         return set()
     if result.returncode != 0:
         return set()
-    # Not resolved: a symlinked package must match its link path, not its target.
     return {root / name for name in result.stdout.split("\0") if name}
 
 
@@ -453,7 +429,6 @@ def _validate_machine_paths(root: Path, package: Path, text: str, relative_file:
 def _validate_invocation_markers(
     root: Path, package: Path, frontmatter: dict[str, Any], implicit: bool | None, issues: list[dict[str, Any]]
 ) -> None:
-    """Keep the Claude Code and Codex markers of a user-invoked skill set together."""
     skill_label = display_path(root, package / "SKILL.md")
     disabled = frontmatter.get(DISABLE_MODEL_INVOCATION)
     if disabled is not None and not isinstance(disabled, bool):

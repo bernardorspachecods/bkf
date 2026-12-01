@@ -1,5 +1,3 @@
-"""Recovery commands for plan integrations."""
-
 import os
 import re
 import shutil
@@ -29,7 +27,6 @@ def _git(repo, args, env=None, text=True, input_data=None):
 
 
 def _step_units(run_path, step):
-    """Return the unit names on step's line in 00-input/order."""
     lines = (Path(run_path) / "00-input" / "order").read_text(encoding="utf-8").splitlines()
     number = int(step)
     return lines[number - 1].split() if 0 < number <= len(lines) else []
@@ -88,7 +85,6 @@ def _write_tree(repo, env, refusal):
 
 
 def _normalize_paths(paths):
-    """Normalize and validate paths using the recovery command's shell rules."""
     normalized = []
     for original in paths:
         path = original[2:] if original.startswith("./") else original
@@ -103,7 +99,6 @@ def _normalize_paths(paths):
 
 
 def _patch_files(patch):
-    """Return the sorted unique a/ and b/ paths named by diff headers."""
     files = set()
     for line in patch.splitlines():
         if not line.startswith("diff --git a/"):

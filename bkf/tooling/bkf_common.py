@@ -1,5 +1,3 @@
-"""Shared YAML, path, and inventory rules for BKF command-line tools."""
-
 from __future__ import annotations
 
 import os
@@ -21,12 +19,10 @@ NOTES_NAME_RE = re.compile(r"notes(?:[2-9]|[1-9][0-9]+)?\.md")
 
 
 def is_notes_file(root: Path, path: Path) -> bool:
-    """Return whether `path` is a notes file: the user's private notes at the bundle root, never a member."""
     return path.parent == root and NOTES_NAME_RE.fullmatch(path.name) is not None
 
 
 def is_root_nonmember(root: Path, path: Path) -> bool:
-    """Return whether `path` is a bundle-root Markdown file that the format excludes from membership."""
     return path == root / README_NAME or is_notes_file(root, path)
 
 
@@ -35,18 +31,16 @@ NAVIGATION_MAP_REVIEW_WORDS = 2_000
 
 
 def body_size(body: str) -> tuple[int, int]:
-    """Return the line and word counts that decide whether a document needs a navigation map."""
     return len(body.splitlines()), len(re.findall(r"\b\w+\b", body))
 
 
 def needs_navigation_map(body: str) -> bool:
-    """Return whether a document body is large enough to need a navigation map."""
     lines, words = body_size(body)
     return lines > NAVIGATION_MAP_REVIEW_LINES or words > NAVIGATION_MAP_REVIEW_WORDS
 
 
 class BKFInputError(ValueError):
-    """Raised when a BKF input cannot be parsed or interpreted safely."""
+    pass
 
 
 @dataclass(frozen=True)
@@ -95,7 +89,6 @@ def parse_markdown(path: Path) -> ParsedMarkdown:
     try:
         values = yaml.load(frontmatter_text)
     except Exception as exc:
-        # YAML value constructors can raise ordinary Python exceptions.
         raise BKFInputError(f"invalid YAML frontmatter: {exc}") from exc
     if not isinstance(values, dict):
         raise BKFInputError("frontmatter must be a YAML mapping")
@@ -107,10 +100,6 @@ def parse_markdown(path: Path) -> ParsedMarkdown:
 
 
 def load_tag_vocabulary(root: Path) -> dict[str, list[str]] | None:
-    """Return the bundle's canonical tags with their synonyms, or None when it has no vocabulary file.
-
-    Raises BKFInputError naming the first problem when the file is unusable.
-    """
     path = root / TAG_VOCABULARY_NAME
     if not path.is_file():
         return None
@@ -145,7 +134,6 @@ def load_tag_vocabulary(root: Path) -> dict[str, list[str]] | None:
 
 
 def canonical_tag(vocabulary: dict[str, list[str]], tag: str) -> str | None:
-    """Return the canonical tag that `tag` names as a synonym (case-insensitive), or None."""
     folded = tag.casefold()
     for key, synonyms in vocabulary.items():
         if any(synonym.casefold() == folded for synonym in synonyms):
@@ -154,7 +142,6 @@ def canonical_tag(vocabulary: dict[str, list[str]], tag: str) -> str | None:
 
 
 def tracking_state(frontmatter: dict[str, object], *, path: str) -> bool:
-    """Return whether a member is tracked, enforcing description presence by profile."""
     if "bkf" not in frontmatter:
         return False
 
@@ -171,7 +158,6 @@ def tracking_state(frontmatter: dict[str, object], *, path: str) -> bool:
 
 
 def is_bundle_root_map(map_path: Path) -> bool:
-    """Return whether this MAP.md declares `bkf_version` in its frontmatter."""
     try:
         return "bkf_version" in parse_markdown(map_path).frontmatter
     except BKFInputError:
@@ -179,11 +165,6 @@ def is_bundle_root_map(map_path: Path) -> bool:
 
 
 def outermost_bundle_root(bundle_root: Path) -> Path:
-    """Return the topmost bundle root at or above `bundle_root`: the one link base every bundle in the chain uses.
-
-    The climb stops at the first directory that holds `.git` (a folder, or a file in a linked worktree), so a
-    worktree inside another checkout never resolves against that checkout's bundle.
-    """
     outermost = bundle_root
     for directory in (bundle_root, *bundle_root.parents):
         map_path = directory / MAP_NAME
@@ -195,7 +176,6 @@ def outermost_bundle_root(bundle_root: Path) -> Path:
 
 
 def find_outermost_bundle_root(cwd: Path) -> Path | None:
-    """Return the outermost bundle root holding cwd, stopping at its nearest git boundary."""
     for directory in (cwd, *cwd.parents):
         if is_bundle_root_map(directory / MAP_NAME):
             return outermost_bundle_root(directory)
@@ -205,12 +185,10 @@ def find_outermost_bundle_root(cwd: Path) -> Path | None:
 
 
 def is_linked_worktree(directory: Path) -> bool:
-    """Return whether `directory` is the root of a linked git worktree (its `.git` is a file)."""
     return (directory / ".git").is_file()
 
 
 def in_linked_worktree(root: Path, path: Path, cache: dict[Path, bool] | None = None) -> bool:
-    """Return whether `path` lies inside a linked git worktree below `root`; `root` itself never counts."""
     cache = {} if cache is None else cache
     try:
         parents = path.relative_to(root).parents
@@ -228,7 +206,6 @@ def in_linked_worktree(root: Path, path: Path, cache: dict[Path, bool] | None = 
 
 
 def nested_bundle_roots(root: Path) -> list[Path]:
-    """Return the outermost nested bundle roots below `root`, never `root` itself."""
     found: list[Path] = []
     for directory, directories, filenames in os.walk(root):
         directories[:] = sorted(name for name in directories if not is_linked_worktree(Path(directory) / name))
@@ -240,7 +217,6 @@ def nested_bundle_roots(root: Path) -> list[Path]:
 
 
 def find_bundles(root: Path, walk_nested: bool = True) -> list[Path]:
-    """Return `root` plus, when requested, every nested bundle at any depth."""
     bundles = [root]
     if walk_nested:
         for nested in nested_bundle_roots(root):
@@ -249,7 +225,6 @@ def find_bundles(root: Path, walk_nested: bool = True) -> list[Path]:
 
 
 def in_nested_bundle(root: Path, path: Path) -> bool:
-    """Return whether `path` lies inside a bundle nested below `root`."""
     try:
         parents = path.relative_to(root).parents
     except ValueError:
@@ -264,7 +239,6 @@ def in_nested_bundle(root: Path, path: Path) -> bool:
 
 
 def rglob_in_bundle(root: Path, base: Path, pattern: str) -> list[Path]:
-    """`base.rglob(pattern)` without anything inside nested bundles or linked git worktrees of `root`."""
     cache: dict[Path, bool] = {}
     return [
         path for path in base.rglob(pattern)

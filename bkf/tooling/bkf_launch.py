@@ -33,7 +33,6 @@ TASKS_DIR_ENV = "BKF_TASKS_DIR"
 DELEGATED_ENV = "BKF_DELEGATED"
 LAUNCHABLE = ("todo", "failed")
 SIZE = re.compile(r"([1-9][0-9]*)x([1-9][0-9]*)")
-# Options that only a launch takes; --session-name refuses each one it is given.
 LAUNCH_ONLY = (
     "agent", "prompt_file", "model", "effort", "reviewer", "name", "permission_mode", "remote_control", "window",
     "delegated", "task", "no_task", "title", "kind", "parent", "no_parent", "body_file", "worktree",
@@ -46,7 +45,7 @@ TASK_ONLY = (
 
 
 class Refusal(Exception):
-    """A refusal before the task exists: one line on standard error, exit 1."""
+    pass
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -96,7 +95,6 @@ def _given(value: Any) -> bool:
 
 
 def _check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    """Usage errors, which exit 2 before anything is read or written."""
     if args.session_name:
         if any(_given(getattr(args, name)) for name in LAUNCH_ONLY):
             parser.error("--session-name takes only --dir")
@@ -141,7 +139,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _launch(args: argparse.Namespace, store: Path) -> int:
-    # Step 1: check the request. Nothing is written before this passes.
     if not os.path.isdir(args.dir):
         raise Refusal(f"--dir is not a folder: {args.dir}")
     directory = os.path.abspath(args.dir)
@@ -158,43 +155,34 @@ def _launch(args: argparse.Namespace, store: Path) -> int:
         if existing.status not in LAUNCHABLE:
             raise Refusal(f"task {existing.id} is {existing.status}; a launch needs a todo or failed task")
 
-    # Step 2: the task.
     card: Task | None = existing
     if card is None and not args.no_task:
         card = _create_task(args, store, directory, prompt_text, body)
 
     worktree: dict[str, Any] | None = None
     try:
-        # Step 3: the worktree.
         mode = args.worktree or ("auto" if card is not None and card.kind == "task" else "none")
         if card is not None and mode == "auto":
             worktree = _worktree(store, card)
         session_dir = worktree["path"] if worktree else directory
 
-        # Step 4: the prompt the window reads.
         prompt_path = _prompt_path(store, card, args, prompt_text)
 
-        # Step 5: the command. A repository that declares a preparation runs it in the window before the agent, and
-        # the agent gets the notice that the preparation leaves when it did not pass.
         prepare = card is not None and worktree is not None and task_prepare.declared(card.repo)
         notice = str(task_prepare.notice_path(store, card.id)) if prepare else None
         claude_session_id = str(uuid.uuid4()) if card is not None and args.agent == "claude" else None
         command = _command(args, prompt_path, session_id=claude_session_id, notice=notice)
         if prepare:
-            # Without the trap, zsh ends the whole list on Ctrl-C and the agent never opens.
             command = f"trap : INT; {_prepare_command(card.id)}; {command}"
-        # A task's window tags itself before the agent starts, so the agent sees the tag.
         if card is not None:
             command = f"{task_window.tag_command(card.id, os.environ)}; {command}"
 
-        # Step 6: the window.
         environment: dict[str, str] = {}
         if os.environ.get(TASKS_DIR_ENV):
             environment[TASKS_DIR_ENV] = os.environ[TASKS_DIR_ENV]
         if args.delegated:
             environment[DELEGATED_ENV] = "1"
         if prepare:
-            # Written before the window opens, so a window killed during the preparation leaves a notice.
             task_prepare.write_pending_notice(store, card)
             if task_prepare.TIMEOUT_VARIABLE in os.environ:
                 environment[task_prepare.TIMEOUT_VARIABLE] = os.environ[task_prepare.TIMEOUT_VARIABLE]
@@ -204,8 +192,6 @@ def _launch(args: argparse.Namespace, store: Path) -> int:
             repo=task_store.repo_identity(directory), size=args.size, attach=not args.no_attach,
         )
 
-        # Step 7: the start transition. The window's tag is already set, so a SessionStart hook may have refreshed the
-        # task before this; the start writes the launch's record, which carries the same session id.
         if card is not None:
             session = {
                 "agent": args.agent, "model": args.model, "effort": args.effort,
@@ -225,7 +211,6 @@ def _launch(args: argparse.Namespace, store: Path) -> int:
             raise Refusal(str(exc)) from None
         return _failed(store, card.id, exc)
 
-    # Step 8: the output.
     if args.json:
         print(json.dumps({
             "task": card.id if card is not None else None,
@@ -310,7 +295,6 @@ def _is_git_repository(path: str) -> bool:
 
 
 def _worktree(store: Path, card: Task) -> dict[str, Any] | None:
-    """The task's worktree: created or reused by task_worktree.prepare; none outside a git repository."""
     if not _is_git_repository(card.repo):
         return None
     prepared = task_worktree.prepare(store, card.id)
@@ -325,7 +309,6 @@ def _prompt_path(store: Path, card: Task | None, args: argparse.Namespace, text:
         return str((store / card.id / PROMPT_NAME).absolute())
     if args.prompt_file != "-":
         return os.path.abspath(args.prompt_file)
-    # Standard input with no task: a temporary copy, kept after the launch.
     descriptor, path = tempfile.mkstemp(prefix="bkf-launch-", suffix=".md")
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
         handle.write(text)
@@ -333,15 +316,12 @@ def _prompt_path(store: Path, card: Task | None, args: argparse.Namespace, text:
 
 
 def _prepare_command(task_id: str) -> str:
-    """The window's preparation, run by this Python from this checkout, so that it imports the code that launched it."""
     cli = str(Path(__file__).resolve().with_name("bkf_cli.py"))
     return " ".join(shlex.quote(word) for word in (sys.executable, cli, "task", "prepare", task_id))
 
 
 def _command(args: argparse.Namespace, prompt_path: str | None, session_id: str | None = None,
              notice: str | None = None) -> str:
-    """The agent's command. With a notice, the window's shell reads the notice when the agent starts: the notice is
-    never part of the command text, so nothing in it is evaluated."""
     quote = shlex.quote
     if args.agent == "claude":
         parts = ["claude"]
@@ -363,7 +343,6 @@ def _command(args: argparse.Namespace, prompt_path: str | None, session_id: str 
             parts += ["-m", quote(args.model)]
         if args.effort is not None:
             parts += ["-c", quote(f'model_reasoning_effort="{args.effort}"')]
-    # The window's shell expands the file: a typed line of tens of KB overflows the terminal.
     if notice is None:
         if prompt_path is not None:
             parts.append(f'"$(cat {quote(prompt_path)})"')
@@ -373,13 +352,11 @@ def _command(args: argparse.Namespace, prompt_path: str | None, session_id: str 
     if prompt_path is None:
         message = f'"$(cat {quote(notice)})"'
     else:
-        # The prompt, a blank line, then the notice: $(...) drops the trailing newlines of each part.
         message = f'"$(cat {quote(prompt_path)})\n\n$(cat {quote(notice)})"'
     return f"if [ -f {quote(notice)} ]; then {agent} {message}; else {plain}; fi"
 
 
 def _failed(store: Path, task_id: str, error: BaseException) -> int:
-    """Record the failure on the task and print it; the task keeps its status."""
     message = " ".join(str(error).split()) or "launch failed"
     try:
         task_store.update(

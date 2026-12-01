@@ -1,5 +1,3 @@
-"""Define the source record schema, identifiers and claim format."""
-
 from __future__ import annotations
 
 import io
@@ -177,7 +175,6 @@ def render_record(metadata: dict, body: str) -> str:
 
 
 def catalog_description(text: str) -> str:
-    # Inventory rows embed descriptions in Markdown. Keep source text literal.
     return re.sub(r"([\\\[<])", r"\\\1", text)
 
 

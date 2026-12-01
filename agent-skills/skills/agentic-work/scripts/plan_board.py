@@ -1,4 +1,3 @@
-"""Board, summary and record helpers for sequential plan runs."""
 import fnmatch
 import os
 import re
@@ -40,7 +39,6 @@ def _round_count(directory):
 
 
 def board_state_row(run_path, kind, label, step, step_done, step_stopped, width):
-    """Render a unit or group integration row for the plan board."""
     if kind == "integration":
         directory = Path(run_path) / "S{0}-integration".format(step)
         step_done = step_done or (Path(run_path) / ".done-S{0}-integration".format(step)).exists()
@@ -106,7 +104,6 @@ def _step_stopped(events, step):
 
 
 def board(run, compact=False):
-    """Return the plan board using only files in the run directory."""
     run_path = Path(run.path)
     order_path = run_path / "00-input" / "order"
     order_text = _read(order_path)
@@ -117,8 +114,6 @@ def board(run, compact=False):
     status_lines = _read(run_path / "status.log").splitlines()
     stamp = status_lines[1].split("\t", 1)[0] if len(status_lines) > 1 and "\t" in status_lines[1] else ""
     start_time = stamp.partition("T")[2][:5] or "--:--"
-    # A plan of one or two single-unit steps fits on screen, so only a longer plan or one with a parallel step
-    # loses its titles and blank lines.
     compact = compact and (len(lines) > 2 or any(len(line) > 1 for line in lines))
     gap = "" if compact else "\n"
     result = "Plano {0} · {1} unidades · início {2} → agora {3}\n{4}".format(
@@ -141,7 +136,6 @@ def board(run, compact=False):
     folded = set()
     pending_group = []
     if compact:
-        # Show only the step in progress; a pending step is never expanded.
         focus = next((step for step in range(1, len(lines) + 1) if step not in finished), None)
         if focus is None:
             folded = set(finished[:-1])
@@ -207,7 +201,6 @@ def board(run, compact=False):
                 )
             continue
         parallel = len(line) > 1
-        # The compact board drops the step title of a single-unit step: the unit name is numbered.
         if parallel or not compact:
             result += "Passo {0}{1}\n".format(step, " (paralelo)" if parallel else "")
         step_done = (run_path / ".done-S{0}".format(step)).exists()
@@ -232,7 +225,6 @@ def _summary_rounds(directory):
         names = sorted(path.name for path in rounds_path.iterdir() if not path.name.startswith("."))
     except OSError:
         names = []
-    # ls | sort -n orders numbered directories numerically and picks the last entry.
     names.sort(key=lambda value: (int(value) if value.isdigit() else 0, value))
     last = names[-1] if names else ""
     verdict = _read(rounds_path / last / "verdict").rstrip("\r\n") if last else "-"

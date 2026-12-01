@@ -1,5 +1,3 @@
-"""Refuse a long-run launcher started in the foreground or backgrounded by hand."""
-
 from __future__ import annotations
 
 import os
@@ -13,7 +11,6 @@ LAUNCHERS = {
 WRAPPERS = {"bash", "sh", "zsh", "env", "nohup", "time", "exec", "command", "setsid"}
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 SEPARATORS = {"&&", "||", ";", "|", "&", "\n"}
-# Words that open a command inside a compound: `do cmd`, `then cmd`, `( cmd`, `{ cmd`.
 OPENERS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "(", "time"}
 LOOPS = {"for", "while", "until", "select"}
 FANOUT = {"xargs", "parallel"}
@@ -31,7 +28,6 @@ HEREDOC = re.compile(r"<<-?\s*(?:'([^']+)'|\"([^\"]+)\"|([A-Za-z_][A-Za-z0-9_]*)
 
 
 def _without_heredoc_bodies(command: str) -> str:
-    """Drop the text a heredoc feeds to a command: it is data, not a command that runs."""
     kept: list[str] = []
     ending: str | None = None
     for line in command.split("\n"):
@@ -47,7 +43,6 @@ def _without_heredoc_bodies(command: str) -> str:
 
 
 def _segments(command: str) -> list[tuple[list[str], str]]:
-    """Split a command into (words, the separator that followed it)."""
     try:
         lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|")
         lexer.whitespace_split = True
@@ -68,7 +63,6 @@ def _segments(command: str) -> list[tuple[list[str], str]]:
 
 
 def _program(words: list[str]) -> tuple[str, list[str]] | None:
-    """The program a segment runs and its arguments, skipping assignments, wrappers and compound openers."""
     rest = list(words)
     while rest:
         head = rest[0]
@@ -89,7 +83,6 @@ def _program(words: list[str]) -> tuple[str, list[str]] | None:
 
 
 def _expand_shell_strings(segments: list[tuple[list[str], str]]) -> list[tuple[list[str], str]]:
-    """Add the commands inside `bash -c '...'` and `eval '...'` as segments, so they are judged too."""
     expanded = list(segments)
     for words, outer in segments:
         for position, word in enumerate(words):
@@ -123,7 +116,6 @@ def _launch(words: list[str]) -> bool:
 
 
 def check(data: dict) -> dict | None:
-    """Return the PreToolUse deny payload for a launcher that is not run in the background."""
     if data.get("tool_name") != "Bash":
         return None
     tool_input = data.get("tool_input")

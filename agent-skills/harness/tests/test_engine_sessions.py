@@ -1,4 +1,3 @@
-"""A unit's agents keep their conversations: later rounds and a resumed run continue them instead of starting over."""
 import json
 import os
 import subprocess

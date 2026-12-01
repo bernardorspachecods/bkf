@@ -1,4 +1,3 @@
-"""Implementation round metrics recorded by workflow runs."""
 import re
 import time
 from pathlib import Path
@@ -8,7 +7,6 @@ _INPUT_TOKENS = re.compile(r'"input_tokens":([0-9]+)')
 
 
 def record_metrics(run_path, unit, round_number, round_dir, start_epoch):
-    """Append one tab-separated summary line for an implementation round."""
     run_path = Path(run_path)
     round_dir = Path(round_dir)
     events_path = round_dir / "implement.events.jsonl"

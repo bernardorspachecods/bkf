@@ -17,7 +17,7 @@ from relink import apply_moves, planned_updates, refresh_inventories
 
 
 class MoveRefused(Exception):
-    """A move that must not happen; nothing has changed when it is raised."""
+    pass
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -48,7 +48,6 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def _missing_parents(root: Path, target: Path) -> list[Path]:
-    """Return the directories the move must create for target, deepest first."""
     missing = []
     parent = target.parent
     while not os.path.lexists(parent):
@@ -60,10 +59,6 @@ def _missing_parents(root: Path, target: Path) -> list[Path]:
 
 
 def _plan(root: Path, cwd: Path, source_arg: str, target_arg: str) -> tuple[str, str, dict[str, str], list[Path]]:
-    """Validate the move and return source, target, its file moves and the directories it must create.
-
-    Raises MoveRefused before anything on disk is changed.
-    """
     source = Path(os.path.normpath(cwd / source_arg))
     target = Path(os.path.normpath(cwd / target_arg))
     source_rel = _relative(root, source, "source")
@@ -132,7 +127,6 @@ def _move(args: argparse.Namespace) -> int:
 
 
 def _remove_dirs(directories: list[Path]) -> None:
-    """Remove directories this move created, deepest first; they are empty when the move failed."""
     for directory in directories:
         with contextlib.suppress(OSError):
             os.rmdir(directory)

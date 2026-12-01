@@ -25,7 +25,6 @@ ID_SHAPE = re.compile(r"t[0-9]{8}-[0-9]{6}-[0-9a-f]{4}")
 
 
 def add_one(store: str, task_id: str, count: int) -> None:
-    """Run in a child process: count times, read the note as an integer and write it plus one."""
     def bump(task: Task) -> None:
         task.note = str(int(task.note or "0") + 1)
 
@@ -232,7 +231,6 @@ class TransitionTests(unittest.TestCase):
         self.assertEqual((task.status, task.attention), ("working", None))
 
     def test_start_from_to_merge_moves_the_task_to_working_without_attention(self) -> None:
-        """The safety net for a task left in to-merge after a land: only the store's transition, no queue check."""
         task = self.task("to-merge")
         set_attention(task, "merge-failed", note="old", now=NOW)
         start(task)
@@ -314,10 +312,7 @@ class TransitionTests(unittest.TestCase):
 
 
 class LegacyStatusTests(TempStore):
-    """The one-time migration: done tasks are deleted, review tasks become working, and it runs once."""
-
     def make_legacy(self, *titles: str) -> dict[str, Task]:
-        """Make tasks as an old store holds them: no marker, so the first read migrates them."""
         tasks = {title: self.make(title) for title in titles}
         (self.store / ".migrated-statuses").unlink(missing_ok=True)
         return tasks

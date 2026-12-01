@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Run the plan workflow through the Python harness engine.
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)

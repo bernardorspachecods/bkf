@@ -1,4 +1,3 @@
-"""The shared-memory check: it reports only when too few segments are free, and never removes any."""
 import unittest
 from unittest.mock import patch
 

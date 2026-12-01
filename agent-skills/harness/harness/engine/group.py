@@ -1,5 +1,3 @@
-"""Prepare and run plan groups in detached git worktrees."""
-
 import os
 import shutil
 import subprocess
@@ -41,7 +39,6 @@ def _free_kb(run, environ=None):
 
 
 def remove_worktrees(run, repo):
-    """Remove all worktrees created for a run and prune their registrations."""
     run_path = Path(run.path if hasattr(run, "path") else run)
     worktrees = run_path / "worktrees"
     if worktrees.is_dir():
@@ -53,11 +50,6 @@ def remove_worktrees(run, repo):
 
 
 def prepare_worktrees(run, repo, step, units, environ=None):
-    """Create missing group worktrees and set each up as the repository declares.
-
-    Returns an empty string or a refusal reason. A copy counts as ready only once its ``.prepared-<unit>``
-    marker exists, so a copy cut but not yet set up (a crash, a failed command) is set up again on resume.
-    """
     run_path = Path(run.path if hasattr(run, "path") else run)
     marker = run_path / ".group-ready-S{0}".format(step)
     if marker.exists():
@@ -126,7 +118,6 @@ def prepare_worktrees(run, repo, step, units, environ=None):
 
 
 def run_group(ctx, step, units, unit_runner, environ=None):
-    """Run unfinished units concurrently and return (passed, reason)."""
     units = list(units)
     ctx.progress("S{0} início · paralelo · {1}".format(step, ", ".join(units)))
     run = ctx.run

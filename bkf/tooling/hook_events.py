@@ -1,5 +1,3 @@
-"""Hook handlers: snapshot and record session changes, then check their bundles at stop."""
-
 from __future__ import annotations
 
 import contextlib
@@ -37,7 +35,6 @@ CHECK_ERROR_LIMIT = 300
 
 
 def report_failure(event: str, exc: Exception, fields: dict | None = None) -> None:
-    """Show a one-line hook failure to the user without blocking the host."""
     detail = " ".join(str(exc).split()) or "no details"
     message = f"bkf hook {event} failed: {type(exc).__name__}: {detail}"
     if len(message) > 300:
@@ -140,7 +137,6 @@ def _snapshot(repo: Path) -> dict | None:
 
 
 def _in_repo(path: Path, repo: Path) -> bool:
-    """True when `path` belongs to the working tree `repo`, not to another worktree or repository."""
     directory = path if path.is_dir() else path.parent
     while not directory.is_dir() and directory != directory.parent:
         directory = directory.parent
@@ -148,7 +144,6 @@ def _in_repo(path: Path, repo: Path) -> bool:
 
 
 def snapshot(data: dict, state_dir: Path | None = None) -> None:
-    """Write the session's initial git snapshot once, when cwd is in a repo."""
     target = _state(data.get("session_id", ""), "base.json", state_dir)
     if target.exists():
         return
@@ -176,7 +171,6 @@ def _baseline_paths(baseline: dict, current: dict, repo: Path) -> set[Path]:
 
 
 def edited_paths(data: dict) -> list[str]:
-    """Return the file paths an editing tool call wrote, as given by the tool."""
     tool_input = data.get("tool_input")
     if not isinstance(tool_input, dict):
         return []
@@ -189,7 +183,7 @@ def edited_paths(data: dict) -> list[str]:
 
 def record(data: dict, state_dir: Path | None = None) -> None:
     if data.get("agent_id"):
-        return  # a subagent's edit: its work is not checked as this session's
+        return
     cwd = Path(data.get("cwd") or ".")
     resolved = [str((cwd / path).resolve()) for path in edited_paths(data)]
     if not resolved:
@@ -209,7 +203,6 @@ def _prune(directory: Path) -> None:
 
 
 def last(data: dict, state_dir: Path | None = None) -> None:
-    """Save the last assistant message for a later logging prompt."""
     message = data.get("last_assistant_message")
     if not isinstance(message, str) or not message.strip():
         return
@@ -220,7 +213,6 @@ def last(data: dict, state_dir: Path | None = None) -> None:
 
 
 def _transcript_message(path: str) -> str | None:
-    """Return the latest assistant transcript record containing text."""
     try:
         lines = Path(path).read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeError):
@@ -255,10 +247,6 @@ def _log_context(data: dict, state_dir: Path | None) -> str | None:
 
 
 def log(data: dict, state_dir: Path | None = None) -> dict | None:
-    """Log an i: idea or f: feedback prompt without involving a model; the prompt never reaches it.
-
-    The i-: and f-: forms log the entry without the agent's last message.
-    """
     prompt = data.get("prompt")
     kind = _prompt_kind(prompt)
     if kind is None:
@@ -277,10 +265,6 @@ def log(data: dict, state_dir: Path | None = None) -> dict | None:
 
 
 def audit(data: dict, report_dir: Path | None = None) -> dict | None:
-    """Answer a `bkf:` prompt with a structure audit of the whole repository.
-
-    The prompt still reaches the model; the audit summary and the path of the full report are added as context.
-    """
     prompt = data.get("prompt")
     match = AUDIT_PREFIX.match(prompt) if isinstance(prompt, str) else None
     if match is None:
@@ -302,7 +286,6 @@ def audit(data: dict, report_dir: Path | None = None) -> dict | None:
 
 
 def pending_warnings(data: dict, state_dir: Path | None = None) -> dict | None:
-    """Give the model the warnings the last Stop found, once, with the next prompt."""
     pending = _state(data.get("session_id", ""), "warnings", state_dir)
     if not pending.exists():
         return None
@@ -322,7 +305,6 @@ def pending_warnings(data: dict, state_dir: Path | None = None) -> dict | None:
 
 
 def bundle_root_of(path: Path) -> Path | None:
-    """Return the nearest enclosing directory whose MAP.md declares `bkf_version`."""
     from bkf_common import MAP_NAME, is_bundle_root_map
 
     for directory in (path, *path.parents):
@@ -342,7 +324,6 @@ def _run(main, argv: list[str]) -> tuple[int, str]:
 
 
 def problems(roots: list[Path], validators: dict[Path, Validator] | None = None) -> list[str]:
-    """Return failed checks; each validator that ran is stored in `validators` for `warnings`."""
     import generate_inventory
     import validate_bundle
 
@@ -369,7 +350,6 @@ def problems(roots: list[Path], validators: dict[Path, Validator] | None = None)
 
 
 def warnings(roots: list[Path], paths: set[Path], validators: dict[Path, Validator] | None = None) -> list[str]:
-    """Return validation warnings for the files this session changed, reusing validators that already ran."""
     from validate_bundle import Validator
 
     changed = {path.resolve() for path in paths}
@@ -492,7 +472,6 @@ def stop(data: dict, state_dir: Path | None = None) -> dict | None:
 
 
 def session_title(transcript: Path) -> str | None:
-    """Return the session's name: the last /rename title, else the last generated title."""
     try:
         with transcript.open("rb") as handle:
             handle.seek(0, os.SEEK_END)
@@ -516,7 +495,6 @@ def session_title(transcript: Path) -> str | None:
 
 
 def tab_name(data: dict) -> None:
-    """Name the tmux window of this session after the session, so tab and chat share one name."""
     pane = os.environ.get("TMUX_PANE")
     transcript = data.get("transcript_path")
     if not pane or not isinstance(transcript, str):
@@ -530,7 +508,6 @@ def tab_name(data: dict) -> None:
 
 
 def main(argv: list[str]) -> int:
-    """Run one hook event from the JSON on stdin. Never fails the host tool."""
     event = argv[0] if argv else ""
     if event not in EVENTS:
         report_failure(event or "unknown", ValueError(f"unknown event {event!r}"))
@@ -597,7 +574,6 @@ def main(argv: list[str]) -> int:
             from launch_guard import check
             from read_guard import guard
 
-            # The merge deny comes before git's ask, so a deny is never hidden by an ask in the same command.
             output = guard(data) or check(data) or merge_guard.check(data) or git_guard.check(data)
     except Exception as exc:
         if event == "stop":

@@ -222,7 +222,6 @@ gamma
         self.assertIn(str(patch_file), again)
         self.assertIn("VERDICT: pass", again)
         self.assertIn(str(problems), again)
-        # The resumed reviewer already has its last review in the conversation.
         self.assertNotIn("Fix this.", again)
         delta = self.write("delta.patch", "coordinator change\n")
         continued = plan_inputs.review_continuation(

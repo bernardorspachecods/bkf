@@ -1,5 +1,3 @@
-"""Load attached-text search configuration and cut sidecars into located passages."""
-
 from __future__ import annotations
 
 import re
@@ -131,7 +129,6 @@ def _locator(value: object) -> Locator:
 
 
 def load_search_config(bundle_root: Path) -> SearchConfig | None:
-    """Load and validate `search.yaml`, returning None when it is absent."""
     path = bundle_root / SEARCH_CONFIG_NAME
     if not path.is_file():
         return None
@@ -164,7 +161,6 @@ def load_search_config(bundle_root: Path) -> SearchConfig | None:
             raise _fail(f"{prefix}.text", "must be relative and contain no `..`")
         if re.search(r"\{(?!stem\})[^{}]*\}", text_path):
             raise _fail(f"{prefix}.text", "may use `{stem}` as its only placeholder")
-        # Reject unmatched or otherwise unsupported braces as well.
         if text_path.replace("{stem}", "").find("{") >= 0 or text_path.replace("{stem}", "").find("}") >= 0:
             raise _fail(f"{prefix}.text", "may use `{stem}` as its only placeholder")
         locator = _locator(item["locator"]) if "locator" in item else None
@@ -196,13 +192,11 @@ def load_search_config(bundle_root: Path) -> SearchConfig | None:
 
 
 def embeddings_config(root: Path) -> EmbeddingsConfig:
-    """Return the configured embeddings model for a bundle, or its defaults."""
     config = load_search_config(root)
     return config.embeddings if config is not None and config.embeddings is not None else EmbeddingsConfig()
 
 
 def _glob_regex(pattern: str) -> re.Pattern[str]:
-    """Translate a slash-separated glob to a full-path regex with segment-aware `**`."""
     segments = pattern.split("/")
     result = "^"
     for index, segment in enumerate(segments):
@@ -231,7 +225,6 @@ def _glob_regex(pattern: str) -> re.Pattern[str]:
 def attached_text_for(
     config: SearchConfig, bundle_root: Path, document: Path
 ) -> tuple[Path, AttachedTextEntry] | None:
-    """Return the first matching document's existing sidecar, if configured."""
     try:
         relative = document.relative_to(bundle_root).as_posix()
     except ValueError:
@@ -245,7 +238,6 @@ def attached_text_for(
 
 
 def read_attached_text(path: Path) -> str:
-    """Read UTF-8 sidecar text while preserving line endings and replacing invalid bytes."""
     with path.open("r", encoding="utf-8", errors="replace", newline="") as source:
         return source.read()
 
@@ -275,7 +267,6 @@ def _cut_segment(text: str, start: int, end: int, entry: AttachedTextEntry, loca
 
 
 def word_window_ranges(count: int, words: int = 220, stride: int = 160) -> list[tuple[int, int]]:
-    """Return word-index windows, dropping short trailing windows after the first."""
     if count <= 0:
         return []
     ranges: list[tuple[int, int]] = []
@@ -288,14 +279,12 @@ def word_window_ranges(count: int, words: int = 220, stride: int = 160) -> list[
 
 
 def word_windows(text: str, words: int = 220, stride: int = 160) -> list[str]:
-    """Split text into normalized word windows using the attached-text rule."""
     matches = list(WORD_TOKEN.finditer(text))
     return [" ".join(text[matches[first].start():matches[last - 1].end()].split())
             for first, last in word_window_ranges(len(matches), words, stride)]
 
 
 def text_passages(text: str, entry: AttachedTextEntry) -> list[TextPassage]:
-    """Split sidecar text at marker lines and return offset-preserving word windows."""
     if entry.locator is None:
         return _cut_segment(text, 0, len(text), entry, None)
     passages: list[TextPassage] = []

@@ -1,5 +1,3 @@
-"""Tests merge_guard: a subagent never runs the merge queue's changing commands; the main agent always may."""
-
 from __future__ import annotations
 
 import contextlib

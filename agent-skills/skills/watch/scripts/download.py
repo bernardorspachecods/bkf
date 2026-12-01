@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Bounded captions and isolated per-run media downloads through yt-dlp."""
 from __future__ import annotations
 
 import json
@@ -37,7 +36,6 @@ def auth_args(cookies_file=None, cookies_from_browser=None) -> list[str]:
 
 
 def _common(directory: Path, auth: list[str]) -> list[str]:
-    # Escape literal percent signs in the directory, while retaining template fields.
     prefix = str(directory.resolve()).replace('%', '%%')
     return ['yt-dlp', '--no-playlist', '--no-simulate', *auth,
             '-o', f'{prefix}/video.%(ext)s',
@@ -55,7 +53,6 @@ def network_diagnostic(stderr: str) -> str:
     elif '429' in lower or 'too many requests' in lower:
         hint = 'The service is rate limiting requests; wait before trying again.'
     elif re.search(r'\b403\b', lower) or 'forbidden' in lower:
-        # Only the latest yt-dlp is supported; sites routinely break older releases with 403s.
         hint = 'No generic fix for a 403; update yt-dlp to its latest release and retry once.'
     elif any(s in lower for s in ('egress denied', 'not in the allowlist', 'blocked by network policy')):
         hint = 'This environment blocks the destination; check its network settings or use an accessible local file.'
@@ -94,7 +91,6 @@ def _summary(raw: dict, url: str) -> dict:
 
 
 def select_caption(info: dict, language: str = 'auto') -> dict | None:
-    """Select at most one track and keep provenance separate from yt-dlp's clean JSON."""
     manual = {k: v for k, v in (info.get('subtitles') or {}).items() if v and k != 'live_chat'}
     automatic = {k: v for k, v in (info.get('automatic_captions') or {}).items() if v and k != 'live_chat'}
     youtube = str(info.get('extractor_key') or info.get('extractor') or '').lower().startswith('youtube')
@@ -106,7 +102,7 @@ def select_caption(info: dict, language: str = 'auto') -> dict | None:
         if language != 'auto':
             return key == target or base == target or ('-' not in language and base.split('-')[0] == target)
         return target and (base == target or base.split('-')[0] == str(target).split('-')[0])
-    def english_first(key):  # Unknown source language: prefer English over alphabetical order.
+    def english_first(key):
         return key.removesuffix('-orig').split('-')[0] != 'en', key
     for kind, tracks in (('manual', manual), ('automatic', automatic)):
         keys = sorted(tracks, key=english_first)
@@ -114,7 +110,6 @@ def select_caption(info: dict, language: str = 'auto') -> dict | None:
             keys = sorted((k for k in keys if matches(k)), key=lambda k: (k != target, k != f'{target}-orig', k))
         if keys:
             key = keys[0]
-            # Auto mode must prefer original ASR to translated/dubbed metadata.
             if kind == 'automatic' and language == 'auto' and originals:
                 key = originals[0]
             base = key.removesuffix('-orig')
@@ -122,7 +117,6 @@ def select_caption(info: dict, language: str = 'auto') -> dict | None:
             if language != 'auto' and original and base.split('-')[0] != original.split('-')[0]:
                 provenance = 'requested translation'
             return {'key': key, 'language': base, 'kind': kind, 'provenance': provenance}
-    # Unknown language evidence: select one available track, visibly labeled unknown.
     if language == 'auto':
         for kind, tracks in (('manual', manual), ('automatic', automatic)):
             if tracks:
@@ -145,7 +139,6 @@ def fetch_captions(url: str, out_dir: Path, *, sub_lang='auto', cookies_file=Non
         if not track:
             return result
         result['caption_track'] = track
-        # --sub-langs accumulates across configs: explicitly clear inherited all.
         _run([*_common(run, auth), '--load-info-json', str(info_path), '--skip-download',
               '--no-write-info-json',
               '--write-subs' if track['kind'] == 'manual' else '--no-write-subs',

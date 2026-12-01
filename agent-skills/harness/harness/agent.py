@@ -1,5 +1,3 @@
-"""Run an agent backend with a prepared prompt and captured output files."""
-
 import json
 import os
 import signal
@@ -17,23 +15,17 @@ from .inject import InjectionError, inject_rules
 
 _LIVE_PROCESSES = set()
 
-# Set in the environment of every agent the harness starts, so a session-start hook can tell a delegated agent from a chat.
 DELEGATED_VARIABLE = "BKF_DELEGATED"
 
-# Removed from the environment of every agent: a delegated agent is never the session of the caller's window, so
-# its hooks and its bkf merge calls cannot reach the caller's task (the tmux window names the task).
 TMUX_VARIABLES = ("TMUX", "TMUX_PANE")
 
-# Returned by run_agent for an agent that wrote nothing for the stall timeout and was ended (the exit code of a timeout).
 STALLED_EXIT = 124
 _DEFAULT_STALL_SECONDS = 1200.0
 
-# Set while a handled signal is cleaning up, so an agent that was starting in a worker thread ends too.
 stopping = threading.Event()
 
 
 def terminate_children(grace=2.0):
-    """Terminate and reap every agent process currently owned by this module."""
     processes = list(_LIVE_PROCESSES)
     for process in processes:
         if process.poll() is None:
@@ -57,7 +49,6 @@ def terminate_children(grace=2.0):
 
 
 def stall_seconds(environ=None):
-    """The silence that ends an agent, from HARNESS_AGENT_STALL_TIMEOUT in seconds; 0 turns it off."""
     environment = os.environ if environ is None else environ
     try:
         value = float(environment.get("HARNESS_AGENT_STALL_TIMEOUT", _DEFAULT_STALL_SECONDS))
@@ -77,13 +68,6 @@ def _activity(paths):
 
 
 def _wait(process, watched, stall):
-    """Wait for the agent; end it when the files it writes stay the same size for `stall` seconds.
-
-    Returns (status, stalled). The size of the events and stderr files is the sign of life: both backends
-    write an event per message or tool call, so a stretch with none is an agent waiting on something that
-    will not come (a login, a dead connection), not one that is slow. A tool the agent started keeps running
-    only until the process ends.
-    """
     if stall <= 0:
         return process.wait(), False
     poll = min(5.0, stall / 2)
@@ -108,8 +92,6 @@ def _wait(process, watched, stall):
 
 
 class Backend:
-    """Base class for agent command argument builders."""
-
     executable = None
 
     def arguments(self, directory, model, effort, sandbox, tier, last_message, web=False,
@@ -117,22 +99,19 @@ class Backend:
         raise NotImplementedError
 
     def session_id(self, events_path) -> Optional[str]:
-        """The id a later run can resume this agent's conversation by, read from its events; None when it has none."""
         return None
 
     def started(self, events_path) -> bool:
-        """Whether the agent began a conversation turn: a resume of a session that does not exist never does."""
         return True
 
     def quota_text(self, events_path) -> Optional[str]:
         return None
 
     def finish(self, events_path, last_message_path):
-        """Called after the agent exits; a backend that does not write the last message itself does it here."""
+        pass
 
 
 def _is_error_event(line):
-    """False for a typed event that is not a failure: the phrase there is quoted text, such as a file the agent printed."""
     try:
         event = json.loads(line)
     except ValueError:
@@ -143,8 +122,6 @@ def _is_error_event(line):
 
 
 class CodexBackend(Backend):
-    """Build the Codex CLI arguments used by scripts/lib.sh."""
-
     executable = "codex"
 
     def arguments(self, directory, model, effort, sandbox, tier, last_message, web=False,
@@ -153,8 +130,6 @@ class CodexBackend(Backend):
         if tier:
             command.extend(["-c", 'service_tier="{0}"'.format(tier)])
         if resume_id:
-            # `codex exec resume` takes neither -C nor -s: the folder is the process's (the caller starts the
-            # agent there) and the sandbox goes through the configuration.
             command.extend(
                 [
                     "resume",
@@ -240,7 +215,6 @@ _CLAUDE_SANDBOX = {"sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True
 
 
 def _user_plugins():
-    """The plugins the user's Claude settings enable; an unreadable settings file enables none."""
     directory = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
     try:
         with open(os.path.join(directory, "settings.json"), "r", encoding="utf-8") as source:
@@ -251,17 +225,6 @@ def _user_plugins():
 
 
 class ClaudeBackend(Backend):
-    """Run `claude -p` with the prompt on stdin and the stream of events on stdout.
-
-    The Codex sandbox names map to permissions: `workspace-write` allows Write and Edit only under the
-    working directory (path rules) and Bash inside Claude's sandbox, which confines its writes to the
-    working directory and the temporary folders (checked with a Haiku model outside /tmp: a redirect
-    to ../ was refused); any other sandbox, `read-only` included, allows only Read, Glob and Grep.
-    A tool outside the list is denied, never asked (`dontAsk`), so a run never waits for an answer.
-    Because no plugin or MCP tool can be on that list, the agent starts without the user's plugins and MCP servers:
-    their tools, skills and session-start context only cost tokens (about 15K per new agent with Vercel on).
-    """
-
     executable = "claude"
 
     def arguments(self, directory, model, effort, sandbox, tier, last_message, web=False,
@@ -312,7 +275,6 @@ class ClaudeBackend(Backend):
             return False
 
     def finish(self, events_path, last_message_path):
-        """Write the text of the final `result` event as the last message."""
         text = None
         try:
             with open(events_path, "r", encoding="utf-8") as events:
@@ -330,7 +292,6 @@ class ClaudeBackend(Backend):
             return
 
     def quota_text(self, events_path) -> Optional[str]:
-        """The reset time of a `rate_limit_event` that is not `allowed`, or the text of a limit error."""
         try:
             with open(events_path, "r", encoding="utf-8") as events:
                 for line in events:
@@ -360,7 +321,6 @@ BACKENDS = {"codex": CodexBackend, "claude": ClaudeBackend}
 
 
 def resolve_backend(name):
-    """The backend named, else HARNESS_BACKEND, else codex."""
     return name or os.environ.get("HARNESS_BACKEND") or "codex"
 
 
@@ -369,8 +329,6 @@ def get_backend(name):
 
 
 def _spawn(command, directory, stdin, stdout, stderr):
-    """Start the backend and register it so a handled signal can end it."""
-
     environment = dict(os.environ, **{DELEGATED_VARIABLE: "1"})
     for name in TMUX_VARIABLES:
         environment.pop(name, None)
@@ -381,16 +339,12 @@ def _spawn(command, directory, stdin, stdout, stderr):
         )
 
     if threading.current_thread() is not threading.main_thread():
-        # Python runs signal handlers only in the main thread: there is nothing to mask here,
-        # and preexec_fn is not safe where other threads run.
         process = popen()
         _LIVE_PROCESSES.add(process)
         if stopping.is_set():
             process.terminate()
         return process
 
-    # A signal between the start and the registration would leave the agent running,
-    # so the handled signals wait until it is registered; the agent itself must not inherit that.
     handled_signals = {signal.SIGTERM, signal.SIGINT, signal.SIGHUP}
     previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, handled_signals)
     try:
@@ -421,14 +375,6 @@ def run_agent(
     resume_id=None,
     track=False,
 ):
-    """Inject prompt rules, run a backend in the foreground, and return its status.
-
-    ``resume_id`` continues that conversation with the prompt as its next message; ``track`` keeps the conversation
-    on disk so a later run can resume it (Codex always does, Claude only when asked).
-
-    With ``bridge_base_file``, ``bridge_receipt_dir`` lets the agent's ``ponte gate`` write the gate receipt there,
-    and ``bridge_gate_brief`` names the brief whose gate fences are the commands that gate runs.
-    """
     backend_class = get_backend(backend)
     if backend_class is None:
         print("backend not implemented: {0}".format(resolve_backend(backend)), file=sys.stderr)

@@ -1,19 +1,13 @@
-"""Interfaces implemented by workflow definitions."""
-
 import sys
 
 
 class Stop(Exception):
-    """A workflow step stopped and can be resumed after its cause is fixed."""
-
     def __init__(self, reason):
         super().__init__(reason)
         self.reason = reason
 
 
 class Step:
-    """One numbered step or the workflow's final review."""
-
     def __init__(self, number, label, runner=None):
         self.number = number
         self.label = label
@@ -26,8 +20,6 @@ class Step:
 
 
 class Context:
-    """The run state and output helpers exposed to a workflow."""
-
     def __init__(self, run, workflow):
         self.run = run
         self.settings = run.settings
@@ -58,8 +50,6 @@ class Context:
 
 
 class Workflow:
-    """Base contract for a workflow definition."""
-
     name = None
     command = None
     usage_start = None
@@ -68,14 +58,13 @@ class Workflow:
     repo_hint = None
 
     def resolve_start_args(self, name, args, repo):
-        """Complete the arguments of ``start`` when the workflow can find them itself (a pending plan)."""
         return args
 
     def validate_start(self, args):
         raise NotImplementedError
 
     def validate_resume(self, run):
-        """Refuse a resume with a RunError before the run is touched; the default accepts every resume."""
+        pass
 
     def start(self, ctx, args):
         raise NotImplementedError
@@ -90,11 +79,9 @@ class Workflow:
         return None
 
     def regression(self, ctx, label):
-        """Run the plan-wide regression check; return the text of the failure, or None when it passes or there is none."""
         return None
 
     def run_state(self, ctx, state, reason=""):
-        """Called when the run changes state: paused, stopped, crashed, ready, resumed or discarded; none by default."""
         return None
 
     def board(self, ctx):

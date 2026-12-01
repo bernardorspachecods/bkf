@@ -1,4 +1,3 @@
-"""Serve the plan runner's narrow command bridge during implementation."""
 import contextlib
 import errno
 import json
@@ -22,7 +21,6 @@ _OUTPUT_LIMIT = 200000
 
 
 def porteiro_ponte_script():
-    """Return the request client used by plan-run.sh, byte for byte."""
     return '''#!/usr/bin/env bash
 # Asks the runner to run an allowed command outside the sandbox. Usage: .plan-porteiro/ponte <command> [args...]
 d=$(cd "$(dirname "$0")" && pwd)
@@ -101,7 +99,6 @@ def _package_script(raw, script):
 
 
 def porteiro_script_allowed(checkout, base_file, script):
-    """Return whether a base-listed pnpm script is unchanged and safe to invoke."""
     if re.fullmatch(r"[A-Za-z0-9:_-]+", script) is None:
         return False, "{0} has characters that are not allowed".format(script)
     patterns, reason = _pnpm_patterns(checkout, base_file)
@@ -129,11 +126,6 @@ def porteiro_script_allowed(checkout, base_file, script):
 
 
 def _gate_hint(gate_commands, argv):
-    """A sentence naming the gate commands a refused request looks like, or "" when it resembles none.
-
-    A request that starts like a gate command but is not equal to it (a test file added, a flag changed) is
-    refused, and the pnpm-script reason alone then blames the wrong thing.
-    """
     start = argv[:2]
     near = [command for command in gate_commands if command.split()[:2] == start]
     if not near:
@@ -142,7 +134,6 @@ def _gate_hint(gate_commands, argv):
 
 
 def porteiro_allowed(checkout, base_file, gate_commands, argv, receipt_dir=None):
-    """Return (mode, reason) using the plan runner's allow rules."""
     argv = list(argv)
     if not argv:
         return None, "empty request"
@@ -226,7 +217,6 @@ def _request_argv(path):
 
 
 def _gate_timeout_value():
-    """The per-command gate timeout, read as plan.py reads PLAN_GATE_TIMEOUT (default 900 seconds)."""
     try:
         timeout = float(os.environ.get("PLAN_GATE_TIMEOUT", "900"))
     except ValueError:
@@ -235,7 +225,6 @@ def _gate_timeout_value():
 
 
 def _run_gate_request(checkout, receipt_dir, gate_commands, response_path):
-    """Run the gate for the agent, write its receipt, publish gate.md and return the exit code (1 when red)."""
     try:
         data = write_receipt(receipt_dir, checkout, gate_commands, _gate_timeout_value())
     except (OSError, RunError, ValueError) as error:
@@ -246,7 +235,6 @@ def _run_gate_request(checkout, receipt_dir, gate_commands, response_path):
 
 
 def porteiro_handle(checkout, unit, base_file, gate_commands, request_file, log_path, receipt_dir=None):
-    """Handle a NUL-delimited request and publish its output and exit code."""
     checkout = pathlib.Path(checkout)
     request_file = pathlib.Path(request_file)
     response_dir = checkout / ".plan-porteiro" / "res"
@@ -325,11 +313,6 @@ def _add_exclude(checkout):
 
 @contextlib.contextmanager
 def porteiro(checkout, unit, base_file, gate_commands, log_path, receipt_dir=None):
-    """Create and serve the plan runner bridge for one implementation round.
-
-    With ``receipt_dir``, the agent's ``ponte gate`` request runs the brief's gate commands and writes the receipt
-    there (see ``harness.receipt``).
-    """
     checkout = pathlib.Path(checkout).resolve()
     if receipt_dir is not None:
         receipt_dir = pathlib.Path(receipt_dir).resolve()

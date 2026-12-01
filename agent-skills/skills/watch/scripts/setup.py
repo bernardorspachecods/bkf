@@ -40,7 +40,6 @@ def _check_binaries():
 
 
 def _check_file_permissions(path: Path) -> None:
-    # Native Windows mode bits do not describe NTFS ACLs. WSL Linux homes do.
     if os.name == 'nt' or platform.system() == 'Windows' or str(path) in _PERM_WARNED:
         return
     try:
@@ -62,7 +61,7 @@ def is_first_run():
 
 def _scaffold_env():
     if CONFIG_FILE.exists():
-        read_env_file(CONFIG_FILE)  # Fail safely before modifying bad config.
+        read_env_file(CONFIG_FILE)
         return False
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     fd = os.open(CONFIG_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -131,7 +130,6 @@ def _whisperx_status(cfg, detailed=False):
     executable = Path(value) if value else None
     ready = bool(executable and executable.is_absolute() and executable.is_file() and sentinel_for(executable).is_file())
     if ready and detailed:
-        # Explicit detailed diagnostics may start the CLI. --check never does.
         try:
             from local_whisperx import child_env
             result = run_text([str(executable), '--help'], timeout=30, env=child_env())
@@ -149,7 +147,7 @@ def _status(detailed=False):
     try:
         engine = resolve_engine(cfg['engine'], gemini_key)
     except ConfigError:
-        engine = 'gemini'  # Explicitly chosen but the key is missing; gemini_key_present reports it.
+        engine = 'gemini'
     binaries_required = engine == 'local'
     has_key, detected = _have_api_key()
     chosen = cfg['whisper_backend']
@@ -183,7 +181,6 @@ def _status(detailed=False):
 
 
 def cmd_check():
-    # Optional credentials and local-model readiness never block base watch.
     status = _status()
     if status['can_proceed']:
         return 0
@@ -250,7 +247,6 @@ def _ensure_uv():
     elif system == 'Windows':
         _install_step(['powershell', '-NoProfile', '-ExecutionPolicy', 'ByPass', '-c', 'irm https://astral.sh/uv/install.ps1 | iex'], 'Install uv')
     elif system == 'Linux':
-        # Fetch first: a failed curl must not be hidden by a successful empty sh.
         with tempfile.TemporaryDirectory(prefix='watch-uv-') as temporary:
             script = Path(temporary) / 'install.sh'
             _install_step(['curl', '-LsSf', 'https://astral.sh/uv/install.sh', '-o', script], 'Download uv installer')
@@ -271,7 +267,6 @@ def install_whisperx():
     if not _which('ffmpeg'):
         raise SystemExit('Install FFmpeg first, then rerun setup.py --install-whisperx.')
     cfg = settings()
-    # Check the existing config before downloading or modifying an environment.
     _scaffold_env()
     uv = _ensure_uv()
     venv = Path.home() / '.cache' / 'watch' / 'whisperx-venv'
@@ -284,14 +279,13 @@ def install_whisperx():
         if venv.is_symlink():
             raise SystemExit('Managed WhisperX venv is a symlink; choose a regular managed directory before installing.')
         if venv.exists():
-            shutil.rmtree(venv)  # Only this fixed, installer-owned environment.
+            shutil.rmtree(venv)
         venv.parent.mkdir(parents=True, exist_ok=True)
         _install_step([uv, 'venv', str(venv), '--python', '3.12'], 'Create WhisperX Python 3.12 environment')
         if platform.system() in ('Linux', 'Windows'):
             _install_step([uv, 'pip', 'install', '--python', python, 'torch==2.8.0', 'torchaudio==2.8.0',
                            '--index-url', 'https://download.pytorch.org/whl/cpu'], 'Install CPU PyTorch wheels')
         _install_step([uv, 'pip', 'install', '--python', python, f'whisperx=={WHISPERX_VERSION}'], 'Install WhisperX')
-    # Invalidate before warm-up: an interrupted repair is always safe to rerun.
     sentinel.unlink(missing_ok=True)
     cfg['whisperx_bin'] = str(executable)
     with tempfile.TemporaryDirectory(prefix='watch-warmup-') as temporary:

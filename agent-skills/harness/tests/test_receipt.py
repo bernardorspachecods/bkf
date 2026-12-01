@@ -23,7 +23,6 @@ class ReceiptTests(unittest.TestCase):
         self.root = Path(self.temp_dir.name)
         self.checkout = self.root / "checkout"
         self.checkout.mkdir()
-        # The unit directory sits outside the checkout, so writing a receipt does not change the tree.
         self.unit = self.root / "unit"
         self.unit.mkdir()
         git_env = os.environ.copy()
@@ -67,7 +66,6 @@ class ReceiptTests(unittest.TestCase):
         self.assertTrue(receipt_passes(self.unit, str(self.checkout), ["true", "true"]))
 
     def test_receipt_tree_is_taken_after_the_gate(self):
-        # The gate writes a file; the receipt must match the tree as it is after the gate, so it still passes.
         self.record_green(("echo made > generated.txt",))
         self.assertTrue((self.checkout / "generated.txt").is_file())
         self.assertTrue(receipt_passes(self.unit, str(self.checkout), ["echo made > generated.txt"]))
@@ -121,7 +119,6 @@ class ReceiptTests(unittest.TestCase):
     def test_write_receipt_removes_old_receipt_before_running_and_leaves_a_red_one(self):
         self.record_green()
         self.assertTrue(receipt_path(self.unit).is_file())
-        # The first command passes only when the old receipt is already gone; the second always fails.
         gone = "test ! -e {0}".format(shlex.quote(str(receipt_path(self.unit))))
         data = write_receipt(self.unit, str(self.checkout), [gone, "false"], 5)
         self.assertEqual(data["red"], 1)

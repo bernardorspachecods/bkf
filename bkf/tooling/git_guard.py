@@ -1,5 +1,3 @@
-"""Ask the user before an agent runs a git command that discards work."""
-
 from __future__ import annotations
 
 from launch_guard import _expand_shell_strings, _program, _segments, _without_heredoc_bodies
@@ -12,7 +10,6 @@ REASON = (
 
 
 def _subcommand(args: list[str]) -> tuple[str, list[str]] | None:
-    """The git subcommand and its arguments, after the global options."""
     rest = list(args)
     while rest and rest[0].startswith("-"):
         rest = rest[2:] if rest[0] in WITH_VALUE else rest[1:]
@@ -20,7 +17,6 @@ def _subcommand(args: list[str]) -> tuple[str, list[str]] | None:
 
 
 def _flags(args: list[str]) -> set[str]:
-    """Option letters and long options in args, so `-fd` counts as `-f` and `-d`."""
     found: set[str] = set()
     for arg in args:
         if arg.startswith("--"):
@@ -53,7 +49,6 @@ def _discards(words: list[str]) -> bool:
 
 
 def check(data: dict) -> dict | None:
-    """Return the PreToolUse ask payload for a git command that discards work."""
     if data.get("tool_name") != "Bash":
         return None
     tool_input = data.get("tool_input")

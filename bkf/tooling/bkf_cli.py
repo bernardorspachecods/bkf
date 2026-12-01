@@ -1,12 +1,9 @@
-"""Dispatch the installed ``bkf`` command to its focused tool modules."""
-
 from __future__ import annotations
 
 import importlib
 import sys
 
 
-# The single source of the real command list: name -> (module, summary, when to use it, help group).
 HELP_GROUPS = (
     "after editing documents",
     "after editing code",

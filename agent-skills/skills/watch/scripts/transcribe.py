@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""WebVTT parsing and shared transcript formatting."""
 from __future__ import annotations
 
 import html
@@ -16,7 +15,6 @@ TAG_RE = re.compile(r'<[^>]*>')
 
 
 class Segments(list):
-    """Internal metadata without changing the public segment dictionaries."""
     def __init__(self, values=(), *, gaps=None, no_speech=False):
         super().__init__(values)
         self.gaps = list(gaps or [])
@@ -69,7 +67,6 @@ def parse_vtt(path: str) -> list[dict]:
         i += 1
         payload = []
         while i < len(lines) and lines[i] != '':
-            # Recover a missing blank separator without losing the next cue.
             if TIMING_RE.match(lines[i]):
                 break
             payload.append(lines[i])
@@ -81,7 +78,6 @@ def parse_vtt(path: str) -> list[dict]:
 
 
 def _dedupe(segments: list[dict]) -> list[dict]:
-    """Collapse only overlapping same-display duplicates; preserve repeated speech."""
     out = []
     for seg in segments:
         if out and seg['start'] < out[-1]['end'] and seg.get('_display') == out[-1].get('_display'):

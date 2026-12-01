@@ -16,7 +16,7 @@ from search_attached import load_search_config
 
 
 class InputError(Exception):
-    """Malformed question or qrels input."""
+    pass
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -123,7 +123,6 @@ def _read_qrels(path: Path) -> dict[str, dict[str, int]]:
 
 
 def ndcg(docs: list[str], relevance: dict[str, int], cutoff: int = 5) -> float:
-    """Compute graded nDCG using exponential gain and log2 discount."""
     def dcg(grades: list[int]) -> float:
         return sum((2 ** grade - 1) / math.log2(index + 2) for index, grade in enumerate(grades[:cutoff]))
 

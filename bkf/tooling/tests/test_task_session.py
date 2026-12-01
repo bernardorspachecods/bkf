@@ -1,5 +1,3 @@
-"""Tests task_session through the task hook, on a throwaway tmux server: the window holds one task through its sessions."""
-
 from __future__ import annotations
 
 import contextlib

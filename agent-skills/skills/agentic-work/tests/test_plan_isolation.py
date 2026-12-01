@@ -1,4 +1,3 @@
-"""A plan run works in a worktree of its own, on its own branch, and leaves the checkout untouched."""
 import contextlib
 import io
 import json

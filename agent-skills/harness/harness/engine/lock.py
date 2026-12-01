@@ -47,8 +47,6 @@ def is_active(run_path, marker):
 
 
 class Lock:
-    """An exclusively created run lock owned by this process."""
-
     def __init__(self, run_path, pid):
         self.run_path = Path(run_path)
         self.pid = pid

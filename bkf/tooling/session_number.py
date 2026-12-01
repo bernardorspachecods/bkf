@@ -1,11 +1,3 @@
-"""Give an interactive Claude session the name <repo><N>, such as bkf1, bkf2.
-
-Claude Code names a session after its folder plus two random characters (bkf-1a). The
-`tabname` hook replaces that derived name on the session's first prompt with the
-repository name and the lowest number no other live session holds. A name the user chose
-(/rename, --name) is never touched.
-"""
-
 from __future__ import annotations
 
 import contextlib
@@ -23,7 +15,6 @@ CLAIM_SECONDS = 60
 
 
 def repo_name(cwd: Path) -> str | None:
-    """Return the repository's name: the folder of its main checkout, also from a worktree."""
     result = subprocess.run(
         ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=cwd, capture_output=True, text=True
     )
@@ -61,7 +52,6 @@ def _registry(sessions_dir: Path) -> list[dict]:
 
 
 def _taken(entries: list[dict], claims: dict, own_session: str, own_pid: object, now: float) -> set[str]:
-    """Names held by live sessions, plus names claimed a moment ago whose session has not registered yet."""
     taken = {e["name"] for e in entries if e.get("sessionId") != own_session and _alive(e.get("pid")) and isinstance(e.get("name"), str)}
     for name, claim in claims.items():
         if isinstance(claim, list) and len(claim) == 2 and claim[0] != own_pid and _alive(claim[0]) and now - claim[1] < CLAIM_SECONDS:
@@ -70,7 +60,6 @@ def _taken(entries: list[dict], claims: dict, own_session: str, own_pid: object,
 
 
 def pick(repo: str, taken: set[str]) -> str:
-    """Return the first <repo><N> from N=1 that is not taken."""
     number = 1
     while f"{repo}{number}" in taken:
         number += 1
@@ -78,7 +67,6 @@ def pick(repo: str, taken: set[str]) -> str:
 
 
 def session_name(data: dict, sessions_dir: Path = SESSIONS_DIR, state_dir: Path = STATE_DIR) -> str | None:
-    """Return the name to give this session, or None when it keeps the one it has."""
     session_id = data.get("session_id")
     if data.get("hook_event_name") != "UserPromptSubmit" or not isinstance(session_id, str):
         return None
@@ -110,7 +98,6 @@ def session_name(data: dict, sessions_dir: Path = SESSIONS_DIR, state_dir: Path 
 
 
 def rename_window(name: str) -> None:
-    """Name the tmux window of this session now, instead of at the next event."""
     pane = os.environ.get("TMUX_PANE")
     if pane:
         with contextlib.suppress(OSError):

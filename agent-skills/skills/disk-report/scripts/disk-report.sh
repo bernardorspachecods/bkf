@@ -1,18 +1,15 @@
 #!/bin/bash
-# Read-only disk report for macOS. Measures known space hogs and prints a
-# markdown table (size, risk, note). It never deletes, moves or writes anything.
-# Usage: disk-report.sh [min_mb]   (default 100: hide items smaller than this)
 
 set -u
 MIN_MB="${1:-100}"
 H="$HOME"
 
-hr() { # KB -> human
+hr() {
   awk -v k="$1" 'BEGIN{ if(k>=1048576) printf "%.1f GB",k/1048576; else printf "%.0f MB",k/1024 }'
 }
 
 rows=""
-add() { # path risk note
+add() {
   local p="$1" risk="$2" note="$3" kb
   [ -e "$p" ] || return 0
   kb=$(du -sk "$p" 2>/dev/null | cut -f1); kb=${kb:-0}
@@ -25,9 +22,6 @@ echo
 df -h / | awk 'NR==2{print "Free: **" $4 "** of " $2 " (volume used " $5 ")"}'
 echo
 
-# Known items: path | risk | note
-# Risk: Nenhum / Baixo = regenerates itself. Médio = loses history. Teu critério /
-# A confirmar = only the user can say.
 add "$H/Library/Developer/Xcode/iOS DeviceSupport" "Nenhum" "Símbolos de iOS; o Xcode regenera ao ligar o iPhone"
 add "$H/Library/Developer/Xcode/DerivedData" "Nenhum" "Builds do Xcode"
 add "$H/Library/Developer/Xcode/Archives" "A confirmar" "Archives de apps; podem ser a única cópia de uma build"
@@ -61,8 +55,8 @@ printf '%s' "$rows" | sort -t'|' -k1,1 -rn | while IFS='|' read -r kb risk path 
 done
 echo
 
-SKIP="/Library$"   # Library has its own sections; measuring it twice is slow
-top() { # title dir count  -> top entries of a directory, unclassified
+SKIP="/Library$"
+top() {
   local title="$1" dir="$2" n="${3:-8}"
   [ -d "$dir" ] || return 0
   echo "### $title"

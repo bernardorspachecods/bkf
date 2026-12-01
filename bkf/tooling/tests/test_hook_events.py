@@ -33,7 +33,6 @@ DOC = "---\nbkf: document\ndescription: A guide.\ntags: [test]\n---\n\n# Guide\n
 
 
 def run_in_window(task_id: str | None, environ: dict, stream: io.StringIO) -> int:
-    """Run the task hook in pane %1 whose window holds task_id (None: a window with no task)."""
     with patch("task_window.current_task", return_value=task_id):
         return task_hook.run(environ=environ, stream=stream)
 
@@ -667,8 +666,6 @@ class TaskHookTest(unittest.TestCase):
 
 
 class TaskTurnHookTest(unittest.TestCase):
-    """The task hook on Stop and UserPromptSubmit: the task waits for the owner, and resumes when they reply."""
-
     NOTE = "waiting for your reply"
 
     def setUp(self) -> None:
@@ -806,8 +803,6 @@ class TaskTurnHookTest(unittest.TestCase):
 
 
 class TaskAttentionEventsTest(unittest.TestCase):
-    """The task hook's own mark follows what the session is doing: Stop, approvals, questions and resumed work."""
-
     REPLY = "waiting for your reply"
     APPROVAL = "waiting for your approval"
     ANSWER = "waiting for your answer"
@@ -1022,7 +1017,6 @@ class TaskAttentionEventsTest(unittest.TestCase):
             def read(self, size: int = -1) -> str:
                 raise AssertionError("the hook read its input without a tmux pane")
 
-        # Outside tmux a session has no window, so there is no task to mark or to create.
         environ = {**self.env, "CLAUDE_CODE_ENTRYPOINT": "cli"}
         environ.pop("TMUX_PANE", None)
         with contextlib.redirect_stdout(io.StringIO()) as output:

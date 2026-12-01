@@ -20,7 +20,6 @@ def skill_text(name: str, extra: str = "") -> str:
 
 class InvocationMarkerTests(unittest.TestCase):
     def check(self, name: str, extra: str = "", metadata: str | None = None) -> list[str]:
-        """Return the invocation-marker codes the catalog reports for one skill in a temporary repository."""
         temp_dir = tempfile.TemporaryDirectory()
         try:
             root = Path(temp_dir.name)

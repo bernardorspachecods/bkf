@@ -5,13 +5,11 @@ from pathlib import Path
 TESTS = Path(__file__).resolve().parent
 PLAN_TESTS = TESTS.parents[1] / "skills" / "agentic-work" / "tests"
 
-# A line that puts a fake executable named codex on disk: the path is built from "codex" and made executable.
 FAKE_CODEX = re.compile(r"""/\s*["']codex["']""")
 EXCLUDED = {"hermetic.py", "test_hermetic.py"}
 
 
 def unpinned_fake_codex_files(folders):
-    """Test files that create a fake codex executable but neither pin the backend nor mention HARNESS_BACKEND."""
     found = []
     for folder in folders:
         for path in sorted(folder.glob("*.py")):

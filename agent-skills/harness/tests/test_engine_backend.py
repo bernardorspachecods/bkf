@@ -1,4 +1,3 @@
-"""The start-up check for the agent backend follows the backend the run will use."""
 import os
 import stat
 import tempfile

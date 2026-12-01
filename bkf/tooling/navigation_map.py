@@ -1,5 +1,3 @@
-"""Parse a document's `## Navigation map` table and check it against the document's sections."""
-
 from __future__ import annotations
 
 import re
@@ -28,7 +26,6 @@ def split_cells(line: str) -> list[str]:
 
 
 def fenced_lines(lines: list[str]):
-    """Yield (line number, line) pairs outside fenced code blocks."""
     fence_char = ""
     fence_size = 0
     for number, line in enumerate(lines, 1):
@@ -102,7 +99,6 @@ def section_range(index: int, headings: list[dict], total_lines: int) -> tuple[i
 
 
 def map_problems(body: str) -> tuple[bool, list[str]]:
-    """Return whether the body has a navigation map and what is wrong with it."""
     lines = body.splitlines()
     if not any(line == MAP_HEADING for _, line in fenced_lines(lines)):
         return False, []

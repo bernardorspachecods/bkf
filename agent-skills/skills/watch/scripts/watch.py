@@ -1,9 +1,4 @@
 #!/usr/bin/env python3
-"""/watch entry point: download video, extract frames, parse transcript.
-
-Prints a markdown report to stdout listing frame paths + transcript. Claude
-then Reads each frame path to see the video.
-"""
 from __future__ import annotations
 
 import argparse
@@ -31,7 +26,6 @@ LOCAL_ONLY_FLAGS = (("--detail", "detail"), ("--fps", "fps"), ("--max-frames", "
 
 
 def run_gemini(args, config, key, start_sec, end_sec, auth) -> int:
-    """Google watches the video. No captions, frames, or Whisper; no fallback on failure."""
     ignored = [flag for flag, name in LOCAL_ONLY_FLAGS if getattr(args, name) is not None]
     ignored += [flag for flag, on in (("--no-whisper", args.no_whisper), ("--no-dedup", args.no_dedup)) if on]
     clip = (start_sec, end_sec) if start_sec is not None or end_sec is not None else None
@@ -60,7 +54,7 @@ def run_gemini(args, config, key, start_sec, end_sec, auth) -> int:
     finally:
         if uploaded:
             warning = gemini.delete_file(uploaded["name"], key)
-        if work:  # Run-owned; holds at most a downloaded copy. A local source file lives elsewhere.
+        if work:
             shutil.rmtree(work, ignore_errors=True)
 
     print()
@@ -158,7 +152,7 @@ def main() -> int:
     backend_choice = "none" if args.no_whisper else args.whisper or config["whisper_backend"]
     cookies_file = args.cookies if args.cookies is not None else (None if args.cookies_from_browser else config["cookies_file"])
     cookies_browser = args.cookies_from_browser if args.cookies_from_browser is not None else (None if args.cookies else config["cookies_from_browser"])
-    auth_args(cookies_file, cookies_browser)  # Validate even before starting network work.
+    auth_args(cookies_file, cookies_browser)
     auth = {"cookies_file": cookies_file, "cookies_from_browser": cookies_browser}
 
     gemini_key = load_gemini_key()
@@ -195,7 +189,6 @@ def main() -> int:
                 errors.append(f"Caption parsing failed: {exc}")
 
     audio_only = detail == "transcript" and not cue_timestamps
-    # Captions are assessed before range filtering: a quiet interval is not a missing track.
     need_media = not (audio_only and (track_available or backend_choice == "none") and url_source)
     if need_media:
         try:

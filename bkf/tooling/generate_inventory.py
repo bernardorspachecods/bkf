@@ -76,7 +76,6 @@ def update_skill_file(skill_path: Path) -> tuple[str, str]:
 
 
 def injected_body(source: Path, skill_path: Path) -> list[str]:
-    """The lines of a file to inject into a skill: no frontmatter, headings one level down, links rebased."""
     try:
         text = read_text_preserving_newlines(source)
     except BKFInputError as exc:
@@ -119,7 +118,6 @@ def injected_body(source: Path, skill_path: Path) -> list[str]:
 
 
 def apply_injections(text: str, skill_path: Path) -> str:
-    """Expand each `<!-- inject: path -->` line into a generated block holding that file's text."""
     newline = "\r\n" if "\r\n" in text else "\n"
     lines = text.splitlines(keepends=True)
     contents = [line.rstrip("\r\n") for line in lines]

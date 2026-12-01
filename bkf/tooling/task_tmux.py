@@ -1,20 +1,3 @@
-"""The tmux layer of `bkf launch`: open a window for a ready shell command in tmux, iTerm2 or Terminal.app.
-
-Inside tmux the window goes into the caller's session, grouped with the windows of the same repository:
-right after the caller's window when the directory is in the caller's repository, else right after the last
-window of its repository, else at the end of the session. It is created with `new-window -d`, so focus stays
-on the caller. When iTerm2 is attached in control mode, the caller's iTerm2 window gets focus until the tab
-appears, and the window focused before gets it back.
-
-Outside tmux the window goes into the session of the repository (`repo_session_name`), created when missing,
-and a terminal attaches to it: iTerm2 gets a window running `tmux -CC attach`, Terminal.app a window running
-`tmux attach`. Anywhere else the caller gets `needs_attach` and a line on standard error with the command.
-
-Every external call goes through `runner`, so tests replace it. Every tmux call is prefixed with
-`-L $BKF_TMUX_SOCKET` when that variable is set: tests use it to run on a throwaway server and never touch
-the user's tmux server.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -28,11 +11,11 @@ from pathlib import Path
 from typing import NamedTuple
 
 
-TMUX_MISSING = 127  # the status default_runner gives when tmux is not on PATH
+TMUX_MISSING = 127
 
 
 class TmuxError(RuntimeError):
-    """A tmux step that failed, with the step and tmux's standard error on one line."""
+    pass
 
 
 class Result(NamedTuple):
@@ -46,9 +29,9 @@ Runner = Callable[[Sequence[str], str | None], Result]
 
 @dataclass(frozen=True)
 class Window:
-    session: str        # tmux session name
-    window_id: str      # tmux window id, for example "@41"
-    needs_attach: bool  # True when no terminal shows the session yet
+    session: str
+    window_id: str
+    needs_attach: bool
 
 
 SESSION_NAME_LIMIT = 48
@@ -90,7 +73,6 @@ end run
 
 
 def default_runner(args: Sequence[str], stdin: str | None = None) -> Result:
-    """Run a program with an argument list (never a shell); a missing program returns status 127."""
     try:
         done = subprocess.run(list(args), input=stdin, capture_output=True, text=True, check=False)
     except FileNotFoundError:
@@ -110,7 +92,6 @@ def open_window(
     environ: Mapping[str, str] = os.environ,
     runner: Runner = default_runner,
 ) -> Window:
-    """Open a window running `command` in `directory`, placed as described in the module docstring."""
     environment = environment or {}
     if environ.get("TMUX") and environ.get("TMUX_PANE"):
         return _open_inside_tmux(
@@ -170,11 +151,9 @@ def _open_outside_tmux(
 ) -> Window:
     session, after, exists = _locate_repo_session(directory, repo=repo, environ=environ, runner=runner)
     if after is not None:
-        # The repository's windows are open in another session: join them after the last one.
         window_id = _new_window(runner, environ, ["-a", "-t", after], directory, command,
                                 window_name, environment)
     elif not exists:
-        # A new session takes the requested window as its first window, so no bare shell remains.
         created = ["new-session", "-d", "-P", "-F", "#{window_id}", "-s", session]
         if size is not None:
             created += ["-x", str(size[0]), "-y", str(size[1])]
@@ -184,7 +163,6 @@ def _open_outside_tmux(
         window_id = _new_window(runner, environ, ["-t", f"={session}:"], directory, command,
                                 window_name, environment)
 
-    # A client that already displays the session shows the new window too: no second terminal.
     clients = _tmux_status(runner, environ, "list-clients", "-t", f"={session}", "-F", "#{client_name}")
     if clients.returncode == 0 and clients.stdout.strip():
         return Window(session=session, window_id=window_id, needs_attach=False)
@@ -199,7 +177,6 @@ def _open_outside_tmux(
 
 
 def _attach(runner: Runner, environ: Mapping[str, str], session: str) -> bool:
-    """Attach a terminal to the session: True when the terminal's AppleScript succeeded."""
     term = environ.get("TERM_PROGRAM")
     if term == "iTerm.app":
         script, control = ITERM_NEW_WINDOW_SCRIPT, True
@@ -228,7 +205,6 @@ def _new_window(
 
 def _window_arguments(directory: str, window_name: str | None, environment: dict[str, str],
                       command: str) -> list[str]:
-    """The name, directory, environment and command of a window, in the order tmux takes them."""
     args = ["-n", window_name] if window_name else []
     args += ["-c", directory]
     for key in sorted(environment):
@@ -237,12 +213,10 @@ def _window_arguments(directory: str, window_name: str | None, environment: dict
 
 
 def repo_key(path: str) -> str:
-    """The repository of a directory: the folder holding its git common dir; outside git, the directory itself."""
     return _repo_key(path, default_runner)
 
 
 def repo_session_name(repo: str) -> str:
-    """The tmux session of a repository: its folder name as a slug, then the first 6 hex characters of the SHA-1 of its path."""
     folder = Path(repo).name
     slug = re.sub(r"[^a-z0-9]+", "-", folder.lower()).strip("-")
     slug = slug[: SESSION_NAME_LIMIT - 7].rstrip("-") or "repo"
@@ -250,7 +224,6 @@ def repo_session_name(repo: str) -> str:
     return f"{slug}-{digest}"
 
 
-# A session name other parts of the system accept; a session with another name is never joined.
 SESSION_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
 WINDOW_ID = re.compile(r"@[0-9]+")
 PANE_FORMAT = "#{session_name}\t#{session_attached}\t#{window_id}\t#{window_index}\t#{pane_current_path}"
@@ -259,7 +232,6 @@ PANE_FORMAT = "#{session_name}\t#{session_attached}\t#{window_id}\t#{window_inde
 def resolve_repo_session(
     directory: str, *, repo: str, environ: Mapping[str, str] = os.environ, runner: Runner = default_runner,
 ) -> tuple[str, str | None]:
-    """The session a launch from outside tmux goes into, and the window to place the new one after (None: at the end)."""
     session, after, _ = _locate_repo_session(directory, repo=repo, environ=environ, runner=runner)
     return session, after
 
@@ -267,16 +239,14 @@ def resolve_repo_session(
 def _locate_repo_session(
     directory: str, *, repo: str, environ: Mapping[str, str], runner: Runner,
 ) -> tuple[str, str | None, bool]:
-    """Return (session, window to place after or None, whether the repository's own session exists)."""
     canonical = repo_session_name(repo)
     if _tmux_status(runner, environ, "has-session", "-t", f"={canonical}").returncode == 0:
         return canonical, None, True
     listing = _tmux_status(runner, environ, "list-panes", "-a", "-F", PANE_FORMAT)
-    if listing.returncode != 0:  # no server is running
+    if listing.returncode != 0:
         return canonical, None, False
     target = _repo_key(directory, runner)
     keys: dict[str, str] = {}
-    # session name -> (attached clients, window id -> highest window index of the repository's panes)
     sessions: dict[str, tuple[int, dict[str, int]]] = {}
     for line in listing.stdout.splitlines():
         fields = line.split("\t", 4)
@@ -309,7 +279,6 @@ def _repo_key(path: str, runner: Runner) -> str:
 
 
 def tmux_argv(environ: Mapping[str, str], args: Sequence[str]) -> list[str]:
-    """The tmux command line for args, with the throwaway socket of BKF_TMUX_SOCKET when it is set."""
     socket = environ.get("BKF_TMUX_SOCKET")
     return ["tmux", *(["-L", socket] if socket else []), *args]
 
@@ -319,7 +288,6 @@ def _tmux_status(runner: Runner, environ: Mapping[str, str], *args: str) -> Resu
 
 
 def _tmux(runner: Runner, environ: Mapping[str, str], step: str, *args: str) -> str:
-    """Run one tmux call and return its standard output; a failing call raises TmuxError."""
     result = _tmux_status(runner, environ, *args)
     if result.returncode != 0:
         detail = " ".join(result.stderr.split()) or "no error text"
@@ -335,13 +303,12 @@ def _osascript(runner: Runner, script: str, *argv: str) -> Result:
     return runner(["osascript", "-", *argv], script)
 
 
-# A session or window name tmux may take as a target: no leading dash, no colon, no spaces or line breaks.
 TARGET_NAME = re.compile(r"[A-Za-z0-9@%_][A-Za-z0-9@%_.-]{0,127}")
 CAPTURE_LINES_LIMIT = 5000
 
 
 class TargetRefused(ValueError):
-    """A session or window name, or a history size, refused before any tmux process starts."""
+    pass
 
 
 def capture_pane(
@@ -352,7 +319,6 @@ def capture_pane(
     environ: Mapping[str, str] = os.environ,
     runner: Runner | None = None,
 ) -> Result:
-    """Run `tmux capture-pane -p` on session:window; with history, also read that many lines above the screen."""
     if not TARGET_NAME.fullmatch(session) or not TARGET_NAME.fullmatch(window):
         raise TargetRefused(f"not a tmux session and window name: {session!r} {window!r}")
     if history is not None and not 1 <= history <= CAPTURE_LINES_LIMIT:
@@ -370,7 +336,6 @@ def window_alive(
     environ: Mapping[str, str] = os.environ,
     runner: Runner | None = None,
 ) -> bool | None:
-    """Return True when tmux lists the window id, False when it does not (or no server runs), None without tmux."""
     result = _tmux_status(runner or default_runner, environ, "list-windows", "-a", "-F", "#{window_id}")
     if result.returncode == TMUX_MISSING:
         return None
@@ -380,8 +345,8 @@ def window_alive(
 
 
 class WindowList(NamedTuple):
-    windows: frozenset[tuple[str, str]]  # (session name, window id) of every window tmux lists
-    server_start: int | None             # epoch seconds the tmux server started; None when no server runs
+    windows: frozenset[tuple[str, str]]
+    server_start: int | None
 
 
 NO_SERVER = re.compile(r"no server running|error connecting to .*(no such file or directory|connection refused)", re.I)
@@ -392,11 +357,6 @@ def list_windows(
     environ: Mapping[str, str] = os.environ,
     runner: Runner | None = None,
 ) -> WindowList | None:
-    """Return every window tmux lists, or None when that cannot be told.
-
-    No server running is an answer: no window exists, so the list is empty. A missing tmux, or any other failure
-    (a refused socket, an unreadable answer), is not: it returns None, so nobody treats a window as gone.
-    """
     result = _tmux_status(runner or default_runner, environ, "list-windows", "-a", "-F",
                           "#{session_name}\t#{window_id}\t#{start_time}")
     if result.returncode == TMUX_MISSING:
@@ -415,7 +375,7 @@ def list_windows(
 
 
 SEND_TEXT_LIMIT = 10000
-CONTROL_CHARACTER = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")  # every control character but tab and line feed
+CONTROL_CHARACTER = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
 def send_keys(
@@ -427,12 +387,6 @@ def send_keys(
     environ: Mapping[str, str] = os.environ,
     runner: Runner | None = None,
 ) -> Result:
-    """Type text into session:window as if the user typed it, without a shell.
-
-    Each line goes in as literal characters, with an Enter key between lines; with enter, one more Enter
-    follows the last line. Every line is checked before tmux runs. The first failing tmux call stops the
-    typing and its result is returned; otherwise the result of the last call is returned.
-    """
     if not TARGET_NAME.fullmatch(session) or not TARGET_NAME.fullmatch(window):
         raise TargetRefused(f"not a tmux session and window name: {session!r} {window!r}")
     if not text:
@@ -443,7 +397,7 @@ def send_keys(
     if CONTROL_CHARACTER.search(message):
         raise TargetRefused("the message holds a control character other than tab or line feed")
     if message.endswith("\n"):
-        message = message[:-1]  # the final line feed is the Enter that submits the last line
+        message = message[:-1]
     steps: list[list[str]] = []
     for index, line in enumerate(message.split("\n")):
         if index:

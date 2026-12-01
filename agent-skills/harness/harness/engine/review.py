@@ -1,5 +1,3 @@
-"""Run and validate one review of a round."""
-
 import os
 import shutil
 from typing import NamedTuple, Optional
@@ -29,7 +27,6 @@ def run_review(
     build_continuation=None,
     backend=None,
 ):
-    """Run up to three reviewer attempts and persist a usable review."""
     round_path = os.fspath(round_dir)
     message_path = os.path.join(round_path, "review.last-message.md")
     prompt_path = os.path.join(round_path, "review-prompt.md")

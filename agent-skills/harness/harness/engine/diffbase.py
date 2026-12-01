@@ -1,4 +1,3 @@
-"""Checkout tree snapshots and patches for workflow runs."""
 import os
 import subprocess
 import tempfile
@@ -19,7 +18,6 @@ def _git(checkout, args, env, output=None):
 
 
 def snapshot_tree(checkout):
-    """Return a tree id for tracked and untracked, non-ignored checkout files."""
     env = os.environ.copy()
     try:
         root_result = _git(checkout, ["rev-parse", "--show-toplevel"], env)
@@ -72,7 +70,6 @@ def snapshot_tree(checkout):
 
 
 def snapshot_commit(checkout):
-    """Return a commit on HEAD containing a snapshot of the checkout tree."""
     try:
         tree = snapshot_tree(checkout)
         env = os.environ.copy()
@@ -96,7 +93,6 @@ def snapshot_commit(checkout):
 
 
 def snapshot_base(directory, checkout):
-    """Write the tree id and its format marker to a round directory."""
     try:
         write_base(directory, snapshot_tree(checkout))
     except (OSError, RunError) as error:
@@ -104,14 +100,12 @@ def snapshot_base(directory, checkout):
 
 
 def write_base(directory, tree):
-    """Save an already captured tree as the base for review patches."""
     directory = Path(directory)
     (directory / "base").write_text("{0}\n".format(tree), encoding="utf-8")
     (directory / "base-format").write_text("tree\n", encoding="utf-8")
 
 
 def make_patch(base_dir, out_file, checkout):
-    """Write a tree-to-tree diff, including creating an empty output file."""
     base_dir = Path(base_dir)
     out_file = Path(out_file)
     try:

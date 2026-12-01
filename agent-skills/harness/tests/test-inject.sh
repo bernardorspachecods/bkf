@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Tests harness injection (the text a role guide asks the script to add to a brief) and its use by agent_run, with a fake
-# `codex`, in a throwaway folder: no model is called.
-# Usage: test-inject.sh        (exit 0 when every case passes)
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -22,7 +19,6 @@ printf '# Bad\n\n<!-- inject: ../modules/missing.md -->\n' >"$work/lib/roles/bad
 
 prompt() { printf '# Brief\n\nDo it.\n\n## Role\nOpen and follow the role guide: %s/%s (read-only). You are not the author.\n' "$work/lib/roles" "$1" >"$work/p.md"; }
 
-# A guide without a directive, and a brief without a guide, are left byte for byte as they were.
 prompt plain.md; cp "$work/p.md" "$work/p.orig"
 inject_rules "$work/p.md"
 check "no directive: the brief is unchanged" 'cmp -s "$work/p.md" "$work/p.orig"'
@@ -30,7 +26,6 @@ printf '# Brief\n\nNo guide named.\n' >"$work/p.md"; cp "$work/p.md" "$work/p.or
 inject_rules "$work/p.md"
 check "no guide in the brief: unchanged" 'cmp -s "$work/p.md" "$work/p.orig"'
 
-# One directive adds the body of the file, without its frontmatter, after the original text.
 prompt one.md; cp "$work/p.md" "$work/p.orig"
 inject_rules "$work/p.md"; code=$?
 check "one directive: succeeds" '[ $code -eq 0 ]'
@@ -39,31 +34,26 @@ check "one directive: the rule text is in the brief" 'grep -q "^- Always do the 
 check "one directive: the frontmatter is not" '! grep -q "^description:" "$work/p.md" && ! grep -q "^bkf: document" "$work/p.md"'
 check "one directive: the brief says where the text came from" 'grep -q "modules/rule.md" "$work/p.md"'
 
-# Running it again does not add the text twice (a retried agent reuses its brief).
 cp "$work/p.md" "$work/p.once"
 inject_rules "$work/p.md"
 check "second run: the brief is unchanged" 'cmp -s "$work/p.md" "$work/p.once"'
 
-# Two directives add both, in order.
 prompt two.md
 inject_rules "$work/p.md"
 check "two directives: both texts, in order" '[ "$(grep -n "Always do the thing\|Other thing" "$work/p.md" | cut -d: -f2 | tr "\n" "|")" = "- Always do the thing.|- Other thing.|" ]'
 
-# A file that does not exist fails and leaves the brief alone.
 prompt bad.md; cp "$work/p.md" "$work/p.orig"
 inject_rules "$work/p.md" 2>"$work/err.txt"; code=$?
 check "missing file: fails" '[ $code -ne 0 ]'
 check "missing file: the message names the file" 'grep -q "missing.md" "$work/err.txt"'
 check "missing file: the brief is unchanged" 'cmp -s "$work/p.md" "$work/p.orig"'
 
-# A directive may not leave the folder tree by naming something that is not a Markdown file.
 printf '# Odd\n\n<!-- inject: ../modules/rule.md.sh -->\n' >"$work/lib/roles/odd.md"
 touch "$work/lib/modules/rule.md.sh"
 prompt odd.md
 inject_rules "$work/p.md" 2>/dev/null; code=$?
 check "not a .md file: fails" '[ $code -ne 0 ]'
 
-# agent_run injects before the agent starts: what the agent reads on stdin holds the rule.
 cat >"$work/bin/codex" <<'EOF'
 #!/usr/bin/env bash
 out=""
@@ -82,7 +72,6 @@ prompt bad.md
 model=m effort=e FAKE_STDIN="$work/stdin2.md" PATH="$work/bin:$PATH" agent_run "$work/agent" "$work/p.md" "$work/agent/run2" workspace-write 2>/dev/null; code=$?
 check "agent_run: a failed injection stops the agent from starting" '[ $code -ne 0 ] && [ ! -e "$work/stdin2.md" ]'
 
-# Every directive in the real guides names a file that exists.
 bad=""
 while IFS= read -r g; do
   d=$(dirname "$g")

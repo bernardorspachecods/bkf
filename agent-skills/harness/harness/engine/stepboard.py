@@ -1,12 +1,3 @@
-"""Render a shell-compatible board from a run directory.
-
-    render_steps(run_dir, specs, title="Run", now=None)
-
-``specs`` contains ``<id>|<label>|<directory>|<agent folders>|<agent output file>``
-strings. ``now`` is an optional ``HH:MM`` value for deterministic comparisons.
-The returned text follows the shell step-board format.
-"""
-
 import os
 from datetime import datetime
 from pathlib import Path
@@ -40,7 +31,6 @@ def _event_state(status_path):
 
 
 def render_steps(run_dir, specs, title="Run", now=None):
-    """Return the board text for a run directory and shell-format step specs."""
     run_path = Path(run_dir)
     run_name = run_path.name
     status_path = run_path / "status.log"

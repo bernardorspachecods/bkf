@@ -1,8 +1,4 @@
-"""Read verdicts and check review notes in the reports of a run."""
-
-
 def read_verdict(path):
-    """Return the verdict on the last non-empty line, or None if invalid."""
     try:
         with open(path, "r", encoding="utf-8", newline="") as source:
             last = None
@@ -24,7 +20,6 @@ def read_verdict(path):
 
 
 def read_blocked(path):
-    """Return the reason on a last non-empty BLOCKED line, or None."""
     try:
         with open(path, "r", encoding="utf-8", newline="") as source:
             last = None
@@ -58,7 +53,6 @@ def _checked_ok(path, minimum):
 
 
 def checked_ok(path, minimum):
-    """Return whether the checked section contains at least minimum content lines."""
     try:
         return _checked_ok(path, minimum)
     except OSError:

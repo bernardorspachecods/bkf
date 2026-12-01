@@ -1,5 +1,3 @@
-"""Run one agent step or a parallel group of agents."""
-
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -21,13 +19,10 @@ def tier_from_environment(environ=None):
     return environment["HARNESS_CODEX_TIER"] or None
 
 
-# A resume that fails before the agent starts is tried this many times before a new conversation replaces it, so a
-# transient failure does not silently cost the agent its context.
 RESUME_ATTEMPTS = 2
 
 
 def _load_session(path, backend, directory):
-    """The saved conversation id, when it is for this backend and folder; None otherwise."""
     try:
         with open(path, "r", encoding="utf-8") as source:
             data = json.load(source)
@@ -69,9 +64,6 @@ def run_agent_step(
     session=None,
     continuation=None,
 ):
-    """Run one agent. With ``session`` (a file) the agent's conversation is kept there across runs: when the file holds
-    a conversation for this backend and folder and ``continuation`` (a prompt file) is given, the agent resumes it with
-    that prompt instead of starting over with ``prompt_file``; a conversation that cannot be resumed is started anew."""
     events_path = out_prefix + ".events.jsonl"
     backend_class = agent.get_backend(backend)
     status = None

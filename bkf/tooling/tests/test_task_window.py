@@ -1,5 +1,3 @@
-"""Tests task_window: the window option that names a task, read and written by pane, never without one."""
-
 from __future__ import annotations
 
 import shutil
@@ -13,8 +11,6 @@ from throwaway_tmux import ThrowawayTmux
 
 
 class Recorder:
-    """A runner that records every call and answers with a fixed result."""
-
     def __init__(self, result: Result = Result(0, "", "")) -> None:
         self.calls: list[list[str]] = []
         self.result = result

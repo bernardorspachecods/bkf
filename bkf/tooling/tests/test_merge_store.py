@@ -1,5 +1,3 @@
-"""The merge queue's file rules, turn rules and recovery, without git: a fake probe answers the outside questions."""
-
 from __future__ import annotations
 
 import copy

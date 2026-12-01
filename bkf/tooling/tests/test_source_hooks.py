@@ -140,7 +140,6 @@ class SourceHooksTest(unittest.TestCase):
             clock.time.return_value = 1000
             self.assertEqual(main(["sources", "complete", source_id, "--why", "Read it again"]), 0)
             expiry = datetime.fromtimestamp(1000 + WINDOW_SECONDS).strftime("%H:%M")
-            # This call never reports back: the user denied the prompt or an interrupt stopped it.
             self.assertIn("refresh", self.context(self.web("PreToolUse", "WebFetch", URL, tool_use_id="lost")[0]))
             clock.time.return_value = 1100
             decision, _ = self.web("PreToolUse", "WebFetch", URL, tool_use_id="next")

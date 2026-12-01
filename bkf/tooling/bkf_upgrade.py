@@ -37,14 +37,14 @@ _VERSION_LINE = re.compile(
 
 
 class UpgradeError(Exception):
-    """A bundle that cannot be upgraded; nothing has been written when it is raised."""
+    pass
 
 
 @dataclass(frozen=True)
 class _Plan:
     bundle: Path
     top: Path
-    edits: list[tuple[Path, str, int]]  # file, new text, link count
+    edits: list[tuple[Path, str, int]]
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -78,7 +78,6 @@ def _exists_under(root: Path):
 
 
 def _with_version(text: str, map_path: Path) -> str:
-    """Return text with the bkf_version value of its frontmatter replaced, every other byte kept."""
     lines = text.splitlines(keepends=True)
     closing = next((i for i, line in enumerate(lines[1:], 1) if line.rstrip("\r\n") == "---"), None)
     for index in range(1, closing or 0):
@@ -91,7 +90,6 @@ def _with_version(text: str, map_path: Path) -> str:
 
 
 def _plan_bundle(bundle: Path, top: Path) -> _Plan | None:
-    """Return the edits that bring bundle to TARGET_VERSION, or None when it is already current."""
     if _declared_version(bundle) >= TARGET_VERSION:
         return None
 
@@ -118,7 +116,6 @@ def _plan_bundle(bundle: Path, top: Path) -> _Plan | None:
 
 
 def _bundles_under(path: Path) -> list[Path]:
-    """Return the bundle roots at or inside path, skipping node_modules and linked worktrees."""
     found = []
     for bundle in find_bundles(path):
         if not is_bundle_root_map(bundle / MAP_NAME):

@@ -1,14 +1,4 @@
 #!/usr/bin/env python3
-"""Prompt-prefix modes for Claude Code and Codex hooks.
-
-  w: <prompt>  implement right away
-  t: <prompt>  talk / brainstorm only (mutating tools are blocked)
-  g: <prompt>  do the work in a separate git worktree (nothing is blocked)
-  (no prefix)  free
-
-Same script handles UserPromptSubmit (detect prefix, inject instruction, save
-mode per session) and PreToolUse (deny mutating tools while mode is talk).
-"""
 import json
 import re
 import shlex
@@ -43,16 +33,12 @@ INSTRUCTIONS = {
 }
 
 READONLY_CMDS = {
-    # inspect
     "ls", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg", "fd", "find", "tree",
     "file", "stat", "du", "df", "less", "more", "nl", "od", "xxd", "strings", "column",
     "base64", "shasum", "md5", "md5sum", "sha256sum", "diff", "cmp", "jq", "yq", "awk",
-    # path / text helpers
     "pwd", "basename", "dirname", "realpath", "readlink", "sort", "uniq", "cut", "tr",
     "echo", "printf", "true", "false", "date", "env", "printenv",
-    # lookup
     "which", "type", "command", "whoami", "id", "hostname", "uname", "ps", "lsof",
-    # navigation / conditions
     "cd", "pushd", "popd", "test", "[", "[[",
 }
 READONLY_GIT = {
@@ -60,7 +46,6 @@ READONLY_GIT = {
     "describe", "ls-tree", "cat-file", "shortlog", "reflog", "rev-list", "merge-base",
     "grep", "name-rev", "for-each-ref",
 }
-# git subcommands that only read when given one of these first arguments or flags
 GIT_READ_ONLY_WHEN = {
     "branch": {"--list", "-l", "-a", "-r", "--all", "--remotes", "--show-current", "--contains", "--merged", "--no-merged", "-v", "-vv"},
     "tag": {"--list", "-l", "--contains", "--points-at"},
@@ -88,7 +73,6 @@ def state_file(session_id):
 
 
 def gh_api_is_readonly(args):
-    """gh api reads unless it sets a non-GET method or sends a body (-f/-F/--input make it POST)."""
     for i, arg in enumerate(args):
         if arg in ("-f", "-F", "--field", "--raw-field", "--input") or arg.startswith(("-f", "-F", "--field=", "--raw-field=", "--input=")):
             return False
@@ -120,10 +104,6 @@ def psql_sql_is_readonly(sql):
 
 
 def psql_is_readonly(args):
-    """psql reads when every -c is a single SELECT/SHOW/EXPLAIN or a \\d-style meta-command.
-
-    Anything that reads stdin or a file, writes an output file, or has no -c is not read-only.
-    """
     commands = []
     i = 0
     while i < len(args):
@@ -157,7 +137,6 @@ def segment_is_readonly(words):
     name = words[0].rsplit("/", 1)[-1]
     rest = words[1:]
     if name == "git":
-        # skip global options such as -C <dir> / -c k=v before the subcommand
         i = 0
         while i < len(rest) and rest[i].startswith("-"):
             i += 2 if rest[i] in ("-C", "-c") else 1
@@ -191,7 +170,6 @@ def segment_is_readonly(words):
 
 
 def _substitution_end(command, start):
-    """Return the closing parenthesis for a command substitution, if present."""
     frames = [{"depth": 1, "quote": None}]
     index = start + 2
     while index < len(command):
@@ -250,7 +228,6 @@ def _substitution_end(command, start):
 
 
 def _backtick_end(command, start):
-    """Return the next unescaped backtick, if present."""
     escaped = False
     for index in range(start, len(command)):
         if escaped:
@@ -263,7 +240,6 @@ def _backtick_end(command, start):
 
 
 def _shell_segments(command):
-    """Split shell commands outside quotes and check substitutions recursively."""
     segments = []
     current = []
     writes = []
@@ -383,7 +359,6 @@ def bash_is_readonly(command):
 
 
 def git_stash_writes(command):
-    """True if the command runs git stash other than `list` or `show`."""
     segments = _shell_segments(HEREDOC.sub(r"\3\n", command))
     if segments is None:
         return bool(re.search(r"\bgit\b[^;&|\n]*\bstash\b(?!\s+(list|show)\b)", command))

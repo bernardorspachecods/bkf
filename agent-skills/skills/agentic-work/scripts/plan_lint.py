@@ -1,13 +1,3 @@
-"""Heuristic lint for plan briefs.
-
-The checks can misread prose that mentions handoffs or file boundaries, miss
-commands hidden behind shell wrappers or variables, and warn about files that
-another command creates earlier in the same gate, unless a unit declares it
-under Creates. Python options with separate
-values are recognized for -W and -X; other options that take separate values
-can still be mistaken for the script path. They are hints for a coordinator,
-not proof that a brief is valid.
-"""
 import json
 import re
 import shlex
@@ -45,7 +35,6 @@ def _sections(text):
 
 
 def declared_paths(text, section):
-    """Return the backticked paths listed in a brief section."""
     paths = []
     for name, lines in _sections(text):
         if name == section:
@@ -66,7 +55,6 @@ def _covers(entries, path):
 
 
 def apply_declarations(gone, made, text):
-    """Return (gone, made) after a brief's Removes and Creates."""
     removes = declared_paths(text, "removes")
     creates = declared_paths(text, "creates")
     gone = frozenset(path for path in gone if path not in creates) | frozenset(removes)
@@ -183,11 +171,6 @@ def _gate_problems(command, repo, scripts, gone, made):
 
 
 def lint_brief(path, repo, gone=frozenset(), made=frozenset()):
-    """Return heuristic (level, message) diagnostics for a plan brief.
-
-    gone and made are the paths that earlier steps of the plan removed and
-    created; the brief's own Removes and Creates apply before its gate is read.
-    """
     text = Path(path).read_text(encoding="utf-8")
     diagnostics = []
     changed_paths = set()

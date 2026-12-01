@@ -73,7 +73,6 @@ def main(argv: list[str] | None = None) -> int:
         if cwd.is_relative_to(root):
             directories.append(cwd)
         map_paths = [directory / MAP_NAME for directory in directories if (directory / MAP_NAME).is_file()]
-        # Each map lists the members of its own bundle; links are shown from the outermost root.
         entries_by_map = [
             inventory_entries(_nearest_bundle_root(map_path.parent, is_bundle_root_map), map_path)
             for map_path in map_paths

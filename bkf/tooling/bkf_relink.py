@@ -28,7 +28,7 @@ from relink import apply_moves, bundle_files, markdown_link_paths, refresh_inven
 
 
 class RelinkError(Exception):
-    """A run that cannot continue; nothing has changed when it is raised."""
+    pass
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -50,7 +50,6 @@ def _git(root: Path, *args: str, env: dict[str, str] | None = None) -> subproces
 
 
 def _repository(root: Path) -> str:
-    """Return the prefix of the bundle root inside its git repository ("" or "dir/"), refusing without git."""
     top = _git(root, "rev-parse", "--show-toplevel")
     if top.returncode != 0:
         raise RelinkError(f"not inside a git repository: {root}")
@@ -62,10 +61,6 @@ def _repository(root: Path) -> str:
 
 
 def _staged_entries(root: Path, since: str) -> list[tuple[str, list[str]]]:
-    """Return (status, paths) of the working tree compared with since, paths relative to the repository.
-
-    The working tree is staged into a copy of the index, which the real index never sees.
-    """
     index = _git(root, "rev-parse", "--git-path", "index").stdout.strip()
     real_index = os.path.join(root, index)
     with tempfile.TemporaryDirectory() as scratch:
@@ -94,14 +89,12 @@ def _staged_entries(root: Path, since: str) -> list[tuple[str, list[str]]]:
 
 
 def _top_path(path: str, prefix: str) -> str | None:
-    """Return path (repository-relative) relative to the run root, or None when it is outside the root."""
     if not prefix:
         return path
     return path[len(prefix):] if path.startswith(prefix) else None
 
 
 def _detected(prefix: str, entries: list[tuple[str, list[str]]]) -> tuple[dict[str, str], set[str]]:
-    """Return the moves found by rename detection and the paths that were added, relative to the run root."""
     moves = {}
     added = set()
     for status, paths in entries:
@@ -117,7 +110,6 @@ def _detected(prefix: str, entries: list[tuple[str, list[str]]]) -> tuple[dict[s
 
 
 def _top_relative(root: Path, value: str) -> str:
-    """Return value (relative to the root) normalized, refusing a path outside the root."""
     target = os.path.normpath(os.path.join(root, value))
     try:
         rel = Path(target).relative_to(root).as_posix()
@@ -152,16 +144,11 @@ def _exists_in_bundle(root: Path, path: str) -> bool:
 
 
 def _candidates(top: Path, name: str, pool: set[str]) -> list[str]:
-    """Return the files under top that are new in this run and share the basename of name."""
     base = posixpath.basename(name)
     return sorted(rel for rel in bundle_files(top) if rel in pool and posixpath.basename(rel) == base)
 
 
 def _unresolved(top: Path, moves: dict[str, str], pool: set[str]) -> dict[str, list[str]]:
-    """Return each Markdown link target still missing after the moves, in top coordinates, with its candidates.
-
-    Call it before the links are rewritten: a link to a moved file's old path is not missing.
-    """
     unresolved = {}
     for rel in bundle_files(top):
         if not rel.endswith(".md"):

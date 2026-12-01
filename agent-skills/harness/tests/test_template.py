@@ -1,4 +1,3 @@
-"""Brief templates: placeholders are replaced once, and a mismatch with the values fails."""
 import tempfile
 import unittest
 from pathlib import Path

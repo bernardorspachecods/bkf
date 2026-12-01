@@ -1,5 +1,3 @@
-"""Tests for session_review.py. All records are made up and written to a temporary folder."""
-
 import importlib.util
 import json
 import os
@@ -255,7 +253,6 @@ class SignalThresholdTests(Fixture):
 
     def test_rereads_need_the_minimum_count(self):
         reads = lambda n: [turn(i + 1, tool("r%d" % i, "Read", {"file_path": "/a"})) for i in range(n)]
-        # n reads of one file give n - 1 rereads.
         self.session("under", reads(sr.REREADS_MIN))
         self.session("at", reads(sr.REREADS_MIN + 1))
         self.assertFalse(self.shown("under", "rereads"))
@@ -447,7 +444,6 @@ def trail_of(fx, sid, budget):
 
 
 def exact_size(events, lines, levels, upto):
-    """Output size when every line of priority up to `upto` is kept, markers included."""
     keep = [level <= upto for level in levels]
     return sr._size(sr._render(events, lines, keep))
 

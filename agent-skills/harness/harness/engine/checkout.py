@@ -1,8 +1,3 @@
-"""A run's own working tree: a git worktree on a branch of its own, so the repository's checkout stays untouched.
-
-The tree lives in ``<run>/tree`` and its branch name in ``<run>/branch``. A run without ``tree`` works in the
-repository's checkout, as every run did before.
-"""
 import json
 import os
 import shutil
@@ -21,11 +16,6 @@ def _git(directory, args, **options):
 
 
 def main_repo():
-    """The root of the main checkout of the repository the command runs in, even from inside one of its worktrees.
-
-    ``git rev-parse --show-toplevel`` gives the worktree's own root there, which would put the runs folder and the
-    kept records in the worktree. None outside a repository.
-    """
     try:
         result = subprocess.run(
             ["git", "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"],
@@ -45,7 +35,6 @@ def tree_path(run_path):
 
 
 def uncommitted(repo):
-    """The lines ``git status`` shows for the checkout: changed, staged and untracked files that are not ignored."""
     result = _git(repo, ["status", "--porcelain"])
     if result.returncode != 0:
         raise RunError("cannot read the status of {0}".format(repo))
@@ -53,7 +42,6 @@ def uncommitted(repo):
 
 
 def create_tree(run_path, repo, branch=None, commit="HEAD"):
-    """Add the run's worktree at ``commit``: on a new ``branch``, or detached when no branch is given."""
     run_path = Path(run_path)
     tree = tree_path(run_path)
     add_worktree(repo, tree, branch, commit)
@@ -63,7 +51,6 @@ def create_tree(run_path, repo, branch=None, commit="HEAD"):
 
 
 def add_worktree(repo, tree, branch=None, commit="HEAD"):
-    """Add a worktree at the given path."""
     command = ["worktree", "add", "-b", branch] if branch else ["worktree", "add", "--detach"]
     result = _git(repo, command + [os.fspath(tree), commit])
     if result.returncode != 0:
@@ -71,14 +58,12 @@ def add_worktree(repo, tree, branch=None, commit="HEAD"):
 
 
 def remove_worktree(repo, tree):
-    """Remove the worktree and its Git registration, or report Git's error."""
     result = _git(repo, ["worktree", "remove", "--force", os.fspath(tree)])
     if result.returncode != 0:
         raise RunError("cannot remove the worktree {0}: {1}".format(tree, result.stderr.strip()))
 
 
 def remove_tree(run_path, repo, delete_branch=False):
-    """Remove the run's worktree, and its branch when asked. Does nothing for a run without one."""
     run_path = Path(run_path)
     tree = tree_path(run_path)
     branch_file = run_path / "branch"
@@ -93,11 +78,6 @@ def remove_tree(run_path, repo, delete_branch=False):
 
 
 def _declared(repo, strict=False):
-    """What the repository's committed ``.plan-run.json`` says to set up in a new worktree: copy, prepare, launch.
-
-    Everything is read from HEAD. Without ``strict`` a git failure reads as nothing declared; with it, only a file
-    absent at HEAD is nothing declared, and a git failure raises RunError.
-    """
     if strict:
         listed = _git(repo, ["ls-tree", "HEAD", "--", ".plan-run.json"])
         if listed.returncode != 0:
@@ -118,29 +98,17 @@ def _declared(repo, strict=False):
     if not (isinstance(copy, list) and isinstance(prepare, list)
             and all(isinstance(item, str) for item in copy + prepare)):
         raise RunError(".plan-run.json: worktree.copy and worktree.prepare must be lists of strings")
-    # A bool is an int in Python, and 1 or "true" would otherwise pass for true.
     if not isinstance(launch, bool):
         raise RunError(".plan-run.json: worktree.launch must be true or false")
     return copy, prepare, launch
 
 
 def launch_declared(repo):
-    """Whether the committed ``.plan-run.json`` sets ``worktree.launch`` to true and lists some ``prepare`` commands."""
     _copy, prepare, launch = _declared(repo, strict=True)
     return launch and bool(prepare)
 
 
 def prepare_tree(run_path, repo, tree, timeout, label=None, launch=False, before_command=None):
-    """Copy the files and run the commands the repository declares, so gates can pass in the new worktree.
-
-    Every worktree a run makes goes through here, the run's own tree and each copy of a parallel group.
-    ``label`` names the copy, so each keeps its own gate output in ``<run>/prepare-<label>``.
-    Returns notes for the status log. The commands run outside any agent and a failing one raises RunError.
-
-    ``launch`` is for ``bkf launch``: it runs only the ``prepare`` commands, never ``copy``, and only when the
-    repository declares ``worktree.launch`` true, so nothing else happens otherwise. ``before_command`` is called
-    with each command before it starts.
-    """
     copy, prepare, declared_launch = _declared(repo, strict=launch)
     if launch:
         if not declared_launch:
@@ -171,7 +139,6 @@ def prepare_tree(run_path, repo, tree, timeout, label=None, launch=False, before
 
 
 def commit_all(tree, message):
-    """Commit everything in the worktree as a checkpoint. Returns True when a commit was made."""
     added = _git(tree, ["add", "-A"])
     if added.returncode != 0:
         raise RunError("cannot stage the worktree: {0}".format(added.stderr.strip()))

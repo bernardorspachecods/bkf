@@ -1,5 +1,3 @@
-"""Look up and capture sources during Claude Code web tool calls."""
-
 from __future__ import annotations
 
 import hashlib

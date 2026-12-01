@@ -1,5 +1,3 @@
-"""Manage the machine-wide BKF bundle of source records."""
-
 from __future__ import annotations
 
 import json
@@ -47,7 +45,7 @@ FetchIdentity = tuple[str, str | None, str]
 
 
 class StoreError(ValueError):
-    """An invalid source or store operation."""
+    pass
 
 
 @dataclass(frozen=True)
@@ -102,7 +100,6 @@ def _require_store(directory: str | Path | None) -> Path:
 
 
 def _git(root: Path, *args: str) -> str:
-    # A caller can be inside another repository or running in one of its Git hooks.
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     env["LC_ALL"] = "C"
     command = ["git", "-C", str(root), "-c", "user.name=BKF Sources",
@@ -133,7 +130,6 @@ def commit_files(
     root: Path, message: str, *files: Path, removed: Path | None = None, skip_unchanged: bool = False,
 ) -> None:
     try:
-        # An earlier add may have saved the record without committing it.
         if removed is not None and _git(root, "ls-files", "--with-tree=HEAD", "--", removed.as_posix()):
             files += (removed,)
         if skip_unchanged and not _git(
@@ -158,7 +154,6 @@ def _commit_record(
 
 
 def _schema_upgrade(root: Path) -> tuple[str, dict | None]:
-    # Extend existing stores in place, preserving any other schema rules.
     path = root / SCHEMA
     try:
         original = read_text_preserving_newlines(path)
@@ -193,7 +188,6 @@ def _extend_schema(root: Path, *, rollback: ExitStack | None = None) -> bool:
 
 @contextmanager
 def store_lock(root: Path, *, shared: bool = False) -> Iterator[None]:
-    # Use the stable .git directory inode so lookups never create lock files.
     descriptor = os.open(root / ".git", os.O_RDONLY)
     try:
         flock(descriptor, LOCK_SH if shared else LOCK_EX)
@@ -222,8 +216,6 @@ def init_store(directory: str | Path | None = None) -> Path:
     if root.exists() and (not root.is_dir() or any(root.iterdir())):
         raise StoreError(f"refusing to initialize non-empty directory or file: {root}")
     root.parent.mkdir(parents=True, exist_ok=True)
-    # Publish the initialized, committed bundle in one rename. The destination
-    # must still be absent or empty, so concurrent writers cannot be overwritten.
     with tempfile.TemporaryDirectory(prefix=".bkf-sources-", dir=root.parent) as temporary:
         staging = Path(temporary) / "store"
         (staging / "records").mkdir(parents=True)
@@ -285,8 +277,6 @@ def _find_url(root: Path, keys: set[str]) -> Path | None:
         if not isinstance(ext, dict) or ext.get("type") != "source":
             continue
         urls = [ext.get("url")]
-        # Older registrations included the unrelated destination itself in
-        # aliases. A redirect recorded during refresh leaves prior aliases intact.
         aliases, redirect = ext.get("aliases"), ext.get("redirected_to")
         if isinstance(aliases, list) and (not redirect or redirect not in aliases):
             urls.extend(aliases)
@@ -312,7 +302,6 @@ def _has_snapshot(path: Path) -> bool:
 
 
 def lookup_url(url: str, *, directory: str | Path | None = None) -> SourceMatch | None:
-    """Find a canonical URL or alias, with the record path and snapshot availability."""
     url = encode_url(url)
     if url == UNKNOWN:
         return None
@@ -410,7 +399,6 @@ def register(
     kind: str | None = None, via: str = "user", fetch: Callable[[str], FetchedPage] | None = None,
     session_id: str | None = None, agent_id: str | None = None,
 ) -> Registration:
-    """Register a source and indicate whether the URL was already in the store."""
     root = _require_store(directory)
     url = encode_url(url or "")
     if kind is not None and kind not in KINDS:
@@ -456,8 +444,6 @@ def register(
     with store_lock(root):
         if existing := _find_url(root, keys):
             return Registration(existing.stem, already_registered=True)
-        # A successful WebFetch already read the source. A raw 404/410 from a
-        # different client only explains why we could not save its snapshot.
         dead = result.dead and session_id is None
         author, person = details.author, details.person
         if not manual and author == UNKNOWN:
@@ -526,7 +512,6 @@ def add(
     title: str | None = None, author: str | None = None, published: str | None = None,
     kind: str | None = None, via: str = "user", fetch: Callable[[str], FetchedPage] | None = None,
 ) -> str:
-    """Register a source with an optional fetch replacement, returning its current id."""
     return register(url, directory=directory, manual=manual, title=title, author=author,
                     published=published, kind=kind, via=via, fetch=fetch).id
 
@@ -611,7 +596,6 @@ def rename(
     directory: str | Path, old_id: str, new_id: str, *,
     _update: Callable[[ParsedMarkdown], None] | None = None,
 ) -> str:
-    """Move a pending source to a new id."""
     root = _require_store(directory)
     with store_lock(root):
         old = _path_for_id(root, old_id)
@@ -723,12 +707,10 @@ def _completion_window(root: Path, source_id: str) -> dict | None:
         window = json.loads(_window_path(root, source_id).read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
-    # Previous versions recorded only the expiration time.
     return window if isinstance(window, dict) else {"expires": float(window)}
 
 
 def grant_state(root: Path, source_id: str) -> tuple[str, str] | None:
-    """Describe an unexpired completion grant as (open, reserved or used) and its local HH:MM expiry."""
     window = _completion_window(root, source_id)
     if window is None or time.time() >= window["expires"]:
         return None
@@ -737,7 +719,6 @@ def grant_state(root: Path, source_id: str) -> tuple[str, str] | None:
 
 
 def reserve_completion(root: Path, source_id: str, identity: FetchIdentity | None) -> bool | None:
-    """Reserve an active grant under the store lock, or return None outside its window."""
     window = _completion_window(root, source_id)
     now = time.time()
     if window is None or now >= window["expires"]:
@@ -752,7 +733,6 @@ def reserve_completion(root: Path, source_id: str, identity: FetchIdentity | Non
 def settle_completion(
     root: Path, source_id: str, identity: FetchIdentity | None, *, succeeded: bool,
 ) -> bool | None:
-    """Consume or release the matching reservation under the store lock."""
     window = _completion_window(root, source_id)
     if window is None:
         return None
@@ -813,7 +793,6 @@ def refresh(root: Path, source_id: str, url: str, *, fetch: Callable[[str], Fetc
         if redirected_to is not None:
             previous = ext.get("redirected_to")
             if previous != redirected_to:
-                # Avoid reactivating aliases copied from a legacy redirect destination.
                 aliases = ext.get("aliases")
                 if previous and isinstance(aliases, list) and previous in aliases:
                     ext["aliases"] = []
@@ -835,7 +814,6 @@ def refresh(root: Path, source_id: str, url: str, *, fetch: Callable[[str], Fetc
                 ext["published_from"] = details.published_from
         if _record_consultation(ext):
             changed.append("consulted")
-        # A redirect landing is another page: it never replaces text already saved.
         keep = redirected_to is not None and _has_snapshot(path)
         if details.snapshot:
             rejection = _snapshot_rejection(path, parsed, details.snapshot, kind="web")

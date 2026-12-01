@@ -1,14 +1,4 @@
 #!/usr/bin/env bash
-# Run one Codex agent task in a prepared git worktree and record the results.
-# Usage: [DELEGATE_IN_PLACE=1] delegate-run.sh <name> <brief-file> [base-ref] [model] [effort]
-# DELEGATE_IN_PLACE=1 runs in the main checkout instead of a new worktree.
-# Without DELEGATE_IN_PLACE the agent works in <run>/worktree, on a new branch delegate/<name> made from the base.
-# The run folder goes in ${DELEGATE_RUNS_DIR:-$HOME/.delegate-runs}/<main repository name>/<name>/ and is the record: base, diffstat.txt, last-message.md and exit (the agent's exit status).
-# DELEGATE_RERUN=1 relaunches an existing run folder; the worktree is reused when it is there.
-# DELEGATE_UNIT_DIR=<unit folder> lets `ponte gate` write the receipt there.
-# New worktrees run the repository's committed .plan-run.json setup; its bridge can run allowed pnpm scripts.
-# Codex only: a Claude implementer is a subagent (git tag agentic-work-claude-launcher has the launcher with a Claude backend).
-# Without a model and effort: gpt-6-luna and high.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -37,7 +27,6 @@ fi
 
 mkdir -p "$runs"
 cp "$brief" "$runs/brief.md"
-# Every implementer works under the implementation guide; the harness injects the modules it names.
 roles=$(cd "$here/../roles" && pwd)
 cat >>"$runs/brief.md" <<ROLE
 
@@ -47,7 +36,6 @@ Open and follow the role guide: $roles/agentic-work-implementation.md (read-only
 ROLE
 
 if [ -n "${DELEGATE_IN_PLACE:-}" ]; then
-  # Run in the main checkout; snapshot its current state (tracked files) as the diff base.
   worktree="$repo"
   base=$(git -C "$repo" stash create || true)
   base=${base:-$(git -C "$repo" rev-parse HEAD)}
@@ -86,7 +74,6 @@ if git -C "$repo" cat-file -e "$base:.plan-run.json" 2>/dev/null && \
   git -C "$repo" show "$base:.plan-run.json" 2>/dev/null | python3 -c 'import json,sys; value=json.load(sys.stdin); sys.exit(0 if isinstance(value,dict) and isinstance(value.get("bridge"),dict) else 1)' 2>/dev/null; then
   pnpm_bridge=1
 fi
-# With a unit folder, the agent's `ponte gate` writes the gate receipt there, so the loop can skip a gate that already passed.
 gate_receipt=
 if [ -n "${DELEGATE_UNIT_DIR:-}" ] && PYTHONPATH="$here/../../../harness" python3 -c 'import sys; from harness.gate import gate_commands; sys.exit(0 if gate_commands([sys.argv[1]]) else 1)' "$runs/brief.md"; then
   gate_receipt=1

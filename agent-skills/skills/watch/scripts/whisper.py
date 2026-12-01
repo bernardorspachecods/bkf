@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""Transcribe a video via local WhisperX or the Groq/OpenAI Whisper APIs.
-
-Strategy: extract audio (mono 16kHz mp3, tiny payload), upload to whichever
-API has a key. Returns segments in the same shape as transcribe.parse_vtt so
-the rest of the pipeline (filter_range, format_transcript) doesn't care where
-the transcript came from.
-
-Pure stdlib — no `pip install groq` or `pip install openai` needed.
-"""
 from __future__ import annotations
 
 import io
@@ -34,8 +25,6 @@ GROQ_MODEL = "whisper-large-v3"
 OPENAI_ENDPOINT = "https://api.openai.com/v1/audio/transcriptions"
 OPENAI_MODEL = "whisper-1"
 
-# Both Groq's free tier and OpenAI whisper-1 cap uploads at 25 MB. We target a
-# margin under that so multipart framing overhead never pushes a chunk over.
 MAX_UPLOAD_BYTES = 24_000_000
 MAX_MULTIPART_BYTES = 25_000_000
 
@@ -45,12 +34,6 @@ def plan_chunks(
     total_bytes: int,
     max_bytes: int = MAX_UPLOAD_BYTES,
 ) -> list[tuple[float, float]]:
-    """Split a duration into contiguous (offset, duration) chunks under max_bytes.
-
-    Size scales linearly with duration (constant-bitrate mono mp3), so an even
-    time split yields evenly-sized chunks. Returns a single full-length chunk
-    when the audio already fits.
-    """
     if not math.isfinite(total_seconds) or total_seconds < 0 or max_bytes <= 0 or total_bytes < 0:
         raise SystemExit("Invalid audio chunk duration or byte budget")
     if total_bytes > max_bytes and total_seconds <= 0:
@@ -63,14 +46,12 @@ def plan_chunks(
     plan: list[tuple[float, float]] = []
     for i in range(n):
         offset = i * chunk
-        # The last chunk absorbs any rounding remainder so durations sum exactly.
         duration = (total_seconds - offset) if i == n - 1 else chunk
         plan.append((round(offset, 3), round(duration, 3)))
     return plan
 
 
 def extract_audio(video_path: str, out_path: Path) -> Path:
-    """Extract mono 16kHz 64kbps mp3 — ~480 kB/min, fits any Whisper limit."""
     if shutil.which("ffmpeg") is None:
         raise SystemExit("ffmpeg is not installed. Install with: brew install ffmpeg")
 
@@ -106,11 +87,6 @@ def split_audio(
     work_dir: Path,
     plan: list[tuple[float, float]],
 ) -> list[tuple[Path, float]]:
-    """Slice full_audio into per-plan chunk files, returning (path, offset) pairs.
-
-    Uses stream copy (`-c copy`) so there is no re-encode and no quality loss;
-    mp3 frame boundaries are close enough for transcription's purposes.
-    """
     if shutil.which("ffmpeg") is None:
         raise SystemExit("ffmpeg is not installed. Install with: brew install ffmpeg")
 
@@ -139,11 +115,6 @@ def split_audio(
 
 
 def _build_multipart(fields: dict[str, str], file_path: Path) -> tuple[bytes, str]:
-    """Assemble a multipart/form-data body the Whisper APIs accept.
-
-    Whisper's multipart upload is small and predictable — doing it by hand
-    keeps us on pure stdlib instead of pulling requests/groq/openai SDKs.
-    """
     boundary = f"----WatchBoundary{uuid.uuid4().hex}"
     eol = b"\r\n"
     buf = io.BytesIO()
@@ -169,7 +140,7 @@ def _build_multipart(fields: dict[str, str], file_path: Path) -> tuple[bytes, st
     return buf.getvalue(), boundary
 
 
-MAX_ATTEMPTS = 4       # initial + 3 retries
+MAX_ATTEMPTS = 4
 MAX_429_RETRIES = 2
 RETRY_BASE_DELAY = 2.0
 
@@ -188,9 +159,6 @@ def _post_whisper(endpoint: str, api_key: str, model: str, audio_path: Path) -> 
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": f"multipart/form-data; boundary={boundary}",
-        # Groq sits behind Cloudflare — the default `Python-urllib/3.x` UA
-        # trips WAF rule 1010 (403) before auth even runs. Any non-default
-        # UA clears it; we identify honestly.
         "User-Agent": "watch-skill/1.0 (+claude-code; python-urllib)",
     }
 
@@ -208,7 +176,6 @@ def _post_whisper(endpoint: str, api_key: str, model: str, audio_path: Path) -> 
             detail = _read_error_body(exc)
             last_exc, last_detail = exc, detail
 
-            # 4xx other than 429 are client errors — no retry will fix them.
             if 400 <= exc.code < 500 and exc.code != 429:
                 raise SystemExit(f"Whisper request failed: {exc}{detail}")
 
@@ -274,11 +241,6 @@ def _retry_after(exc: urllib.error.HTTPError) -> float | None:
 
 
 def shift_segments(segments: list[dict], offset_seconds: float) -> list[dict]:
-    """Return a copy of segments with start/end shifted by offset_seconds.
-
-    Each chunk is transcribed in isolation, so Whisper returns 0-based timestamps
-    per chunk; shifting by the chunk's offset stitches them into source time.
-    """
     if offset_seconds == 0:
         return segments
     return [
@@ -302,11 +264,6 @@ def transcribe_chunks(
     chunks: list[tuple[Path, float]],
     transcribe_one,
 ) -> list[dict]:
-    """Transcribe each chunk, shift its segments by the chunk offset, concatenate.
-
-    A chunk that fails after its own retries is logged and skipped so one bad
-    slice doesn't discard the whole transcript. Raises only if every chunk fails.
-    """
     segments = Segments()
     failures = 0
     for index, (path, offset) in enumerate(chunks):
@@ -334,7 +291,6 @@ def transcribe_chunks(
 
 
 def _transcribe_file(backend: str, api_key: str, audio_path: Path) -> list[dict]:
-    """Upload one audio file and return its 0-based segments."""
     if backend == "groq":
         response = _post_whisper(GROQ_ENDPOINT, api_key, GROQ_MODEL, audio_path)
     elif backend == "openai":
@@ -350,10 +306,6 @@ def transcribe_video(
     backend: str | None = None,
     api_key: str | None = None,
 ) -> tuple[list[dict], str]:
-    """Run the full flow: extract audio → upload → parse segments.
-
-    Returns (segments, backend_used). Raises SystemExit on any failure.
-    """
     if api_key is not None and backend is None:
         raise SystemExit("An API key requires an explicit groq or openai backend.")
     if backend == "whisperx":

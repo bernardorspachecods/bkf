@@ -53,7 +53,6 @@ def write_map(path: Path, front: str) -> None:
 
 
 def build(root: Path) -> None:
-    """Outer bundle at root and a nested 0.1 bundle at root/bkf, cross-linking with own-root links."""
     nested = root / "bkf"
     write_map(root / "MAP.md", ROOT_FRONT)
     write_map(nested / "MAP.md", CHILD_FRONT)

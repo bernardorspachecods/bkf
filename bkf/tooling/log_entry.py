@@ -33,7 +33,6 @@ def _git_root(cwd: Path) -> Path | None:
 
 
 def display_path(path: Path, cwd: Path) -> str:
-    """Render a path relative to git, or home-relative when there is no repo."""
     root = _git_root(cwd)
     if root is not None:
         try:
@@ -134,7 +133,6 @@ def _working_folder(cwd: Path) -> str:
 
 
 def write_entry(kind: str, text: str, cwd: Path | str, context: str | None = None) -> Path:
-    """Insert one user idea or feedback entry and return its file path."""
     if kind not in TARGETS:
         raise ValueError("kind must be 'idea' or 'feedback'")
     text = text.strip()
@@ -187,7 +185,6 @@ def _same_file_version(first: os.stat_result, second: os.stat_result) -> bool:
 
 
 def _insert_entry(content: str, body: str) -> str:
-    """Place a new entry before the first heading, or after an introduction."""
     content = content.replace("\r\n", "\n").replace("\r", "\n")
     lines = content.splitlines(keepends=True)
     offset = 0

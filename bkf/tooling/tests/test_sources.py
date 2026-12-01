@@ -376,7 +376,6 @@ class SourcesTests(unittest.TestCase):
             self.assertEqual(snapshot.read_bytes(), original)
             self.assertEqual(self.ext(source_id)["snapshot"], "web")
 
-            # A refresh that lands on the same page clears the redirect, and its text is the page's again.
             changes = source_store.refresh(self.root, source_id, url,
                                            fetch=lambda _: FetchedPage(url, "<p>Same page text.</p>"))
         self.assertIn("redirected_to", changes)

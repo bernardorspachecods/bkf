@@ -37,7 +37,6 @@ def run(script: Path, *args: object) -> subprocess.CompletedProcess[str]:
 
 
 def build(root: Path, *, inner_body: str = "# Inner\n", outer_body: str = "# Outer\n") -> Path:
-    """Create an outer bundle with a nested bundle in `inner/`; return the nested root."""
     inner = root / "inner"
     inner.mkdir()
     (root / "MAP.md").write_text(MAP_TEXT.format(front=ROOT_FRONT), encoding="utf-8")
@@ -277,8 +276,6 @@ class NestedBundleTests(unittest.TestCase):
 
 
 class NestedLinkRootTests(unittest.TestCase):
-    """Every link resolves from the outermost bundle root, including links written in a nested bundle."""
-
     def test_nested_link_from_outermost_root_passes(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -297,7 +294,7 @@ class NestedLinkRootTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             inner = build(root, inner_body="# Inner\n\n[old](/manual/x.md)\n")
-            (inner / "manual").mkdir()  # the file exists only under the nested root, so the outer-root form misses it
+            (inner / "manual").mkdir()
             (inner / "manual" / "x.md").write_text(document("Nested manual."), encoding="utf-8")
             self.assertEqual(run(INVENTORY, "--write", root).returncode, 0)
             self.assertEqual(run(INVENTORY, "--write", root).returncode, 0)
@@ -401,9 +398,9 @@ class NestedLinkRootTests(unittest.TestCase):
             (one / "MAP.md").write_text(MAP_TEXT.format(front=CHILD_FRONT), encoding="utf-8")
             (two / "MAP.md").write_text(MAP_TEXT.format(front=CHILD_FRONT), encoding="utf-8")
 
-            self.assertEqual(outermost_bundle_root(alone), alone)  # no bundle root above it
-            self.assertEqual(outermost_bundle_root(one), outer)  # one level above
-            self.assertEqual(outermost_bundle_root(two), outer)  # two levels above
+            self.assertEqual(outermost_bundle_root(alone), alone)
+            self.assertEqual(outermost_bundle_root(one), outer)
+            self.assertEqual(outermost_bundle_root(two), outer)
             self.assertEqual(outermost_bundle_root(outer), outer)
 
 

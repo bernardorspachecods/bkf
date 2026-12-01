@@ -1,4 +1,3 @@
-"""Run a plan's gate commands as an informational rehearsal."""
 import os
 import subprocess
 import sys
@@ -31,7 +30,6 @@ def _repository_root():
 
 
 def rehearse_command(args):
-    """Run each unit's gates and report their results without deciding the plan."""
     if len(args) != 1:
         print("Error: {0}".format(_USAGE), file=sys.stderr)
         return 2
@@ -49,8 +47,6 @@ def rehearse_command(args):
             )
 
     if entries:
-        # Identical commands (such as the repository-wide check repeated in every
-        # unit) run once: the checkout is the same for all of them.
         commands = list(dict.fromkeys(command for _, command in entries))
         timeout = float(os.environ.get("PLAN_GATE_TIMEOUT", "900"))
         with tempfile.TemporaryDirectory(prefix="plan-rehearse-") as output:

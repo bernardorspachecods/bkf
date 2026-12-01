@@ -107,7 +107,6 @@ class PreviewTests(unittest.TestCase):
             for n in range(1, 6)
         ]
         hits = search._search(sections, ["needle"], 5)
-        # bm25 ranks shorter bodies first; the fixture's order is fixed by length.
         self.assertEqual([hit.path for hit, _ in hits], ["/1.md", "/2.md", "/3.md", "/4.md", "/5.md"])
         for hit, _ in hits:
             self.assertLessEqual(len(hit.preview), search.PREVIEW_LENGTH)

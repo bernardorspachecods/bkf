@@ -78,8 +78,6 @@ class DocumentHit:
 
 
 class _RankedDocuments(list[DocumentHit]):
-    """List result carrying source passage ranks for the multi-query caller."""
-
     def __init__(self, hits: list[DocumentHit], passage_ranks: dict[tuple, int]) -> None:
         super().__init__(hits)
         self.passage_ranks = passage_ranks
@@ -120,7 +118,6 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _sections(body: str, path: str, description: str, tags: tuple[str, ...] = ()) -> list[Section]:
-    """Split Markdown into heading sections, ignoring headings inside fences."""
     lines = body.splitlines()
     heading_rows: list[tuple[int, int, str]] = []
     fence_char: str | None = None
@@ -237,7 +234,6 @@ def _collect_document_sections(
     vocabularies: dict[Path, dict[str, list[str]]], required_tags: set[str],
     search_config, on_document_error: Callable[[str], None] | None = None,
 ) -> tuple[bool, list[Section]]:
-    """Parse one candidate document, preserving the collector's membership and passage rules."""
     from bkf_common import BKFInputError, parse_markdown, tracking_state
     from search_attached import attached_text_for, read_attached_text, text_passages
 
@@ -286,7 +282,6 @@ def _collect_document_sections(
 
 
 def _resolve_required_tags(tags: list[str], vocabulary: dict[str, list[str]] | None, canonical_tag) -> set[str]:
-    """Fold the requested tags; with a vocabulary, a synonym resolves to its canonical tag."""
     resolved: set[str] = set()
     for tag in tags:
         canonical = canonical_tag(vocabulary, tag) if vocabulary else None
@@ -299,7 +294,6 @@ def _query_terms(question: str) -> list[str]:
 
 
 def _expansions(question: str, vocabularies: dict[Path, dict[str, list[str]]]) -> list[str]:
-    """Return the canonical tags and synonyms to add as phrases when the question names a tag or a synonym."""
     words = WORD.findall(question.lower())
     phrases: list[str] = []
     for vocabulary in vocabularies.values():
@@ -328,8 +322,6 @@ def _search(
         connection.execute(
             "CREATE VIRTUAL TABLE sections USING fts5(path UNINDEXED, heading, description, body, tokenize='porter unicode61')"
         )
-        # Tags sit in their own index: bm25 length normalization counts every column of a row,
-        # so a tags column in `sections` would shift the ranking of queries that match no tag.
         connection.execute("CREATE VIRTUAL TABLE section_tags USING fts5(tags, tokenize='porter unicode61')")
         connection.executemany(
             "INSERT INTO sections(path, heading, description, body) VALUES (?, ?, ?, ?)",
@@ -381,7 +373,6 @@ def _start_of(body: str) -> str:
 
 
 def _preview(connection: sqlite3.Connection, rowid: int, query: str, body: str) -> str:
-    """Return the passage of the body that matches the query, or the start of the body without a match."""
     for tokens in range(SNIPPET_TOKENS, 0, -1):
         row = connection.execute(
             "SELECT snippet(sections, 3, ?, ?, '…', ?) FROM sections WHERE sections MATCH ? AND rowid = ?",
@@ -403,7 +394,6 @@ def _cache_directory() -> Path:
 
 
 def _candidate_documents(root: Path, find_bundles, is_bundle_root_map, in_nested_bundle):
-    """Return possible member documents without parsing their frontmatter."""
     from bkf_common import is_root_nonmember
 
     for bundle in find_bundles(root):
@@ -512,7 +502,6 @@ def _persistent_search(
     *, unique_paths: bool = False, passages: str = "all", on_document_error=None,
     include_previews: bool = True, heading_weight: float = 20.0,
 ) -> list[tuple[Section, float]] | None:
-    """Refresh changed documents and search the persistent index; None requests memory fallback."""
     global _CACHE_NOTICE
     _CACHE_NOTICE = None
     from bkf_common import find_bundles, in_nested_bundle, is_bundle_root_map
@@ -716,7 +705,6 @@ def rank_passages(
     on_document_error=None, heading_weight: float = 20.0, mode: str = "lexical",
     rrf_k: float = 60.0, mode_depth: int = 150,
 ) -> list[RankedPassage]:
-    """Every matching passage (or the best depth), best first, filters applied, synonym expansion included."""
     if passages not in {"all", "sections", "text"}:
         raise ValueError("passages must be all, sections, or text")
     if mode not in {"lexical", "vector", "hybrid"}:
@@ -764,7 +752,6 @@ def _reciprocal_rank_fusion(
     lexical: list[RankedPassage], vector: list[RankedPassage], *, depth: int = 150,
     result_depth: int | None = None, rrf_k: float = 60.0,
 ) -> list[RankedPassage]:
-    """Fuse two ranked passage lists with zero-based RRF; lexical order breaks ties."""
     fused: dict[tuple, list] = {}
     for order, ranking in enumerate((lexical, vector)):
         for rank, hit in enumerate(ranking[:depth]):
@@ -780,7 +767,6 @@ def _reciprocal_rank_fusion(
 
 
 def _embedder(model: str):
-    """Create fastembed lazily, keeping model files beside the search cache."""
     from bkf_common import BKFInputError
 
     try:
@@ -848,7 +834,6 @@ def vector_rank(
     tags: list[str] | None = None, passages: str = "all", depth: int | None = None,
     on_document_error=None,
 ) -> list[RankedPassage]:
-    """Rank filtered passages by cosine similarity, computing and caching missing vectors."""
     if passages not in {"all", "sections", "text"}:
         raise ValueError("passages must be all, sections, or text")
     from bkf_common import BKFInputError, find_bundles, in_nested_bundle, is_bundle_root_map
@@ -857,7 +842,6 @@ def vector_rank(
     bundles = list(find_bundles(root))
     if not bundles:
         raise BKFInputError(f"no BKF bundle contains {root}")
-    # The caller supplies the outermost bundle root; its config owns the model.
     config = embeddings_config(root)
     embedder = _embedder(config.model)
     vocabularies = _vocabularies(root, find_bundles)
@@ -930,7 +914,6 @@ def vector_rank(
 
 
 def group_documents(ranked: list[RankedPassage], *, limit: int, per_document: int = 2) -> list[DocumentHit]:
-    """Group ranked passages, skipping overlapping text passages from the same document."""
     grouped: dict[str, list[RankedPassage]] = {}
     for hit in ranked:
         path = hit.section.path
@@ -978,7 +961,6 @@ def rank_documents(
     depth: int = 150, rrf_k: float = 60.0, per_document: int = 2,
     on_document_error: Callable[[str], None] | None = None,
 ) -> list[DocumentHit]:
-    """Rank documents using passage grouping or document-level hybrid fusion."""
     if mode not in {"lexical", "vector", "hybrid"}:
         raise ValueError("mode must be lexical, vector, or hybrid")
     if fusion not in {"passage", "document"}:
@@ -1021,7 +1003,6 @@ def fuse_document_rankings(
     rankings: list[tuple[str, list[DocumentHit], dict[tuple, int]]], *, limit: int,
     rrf_k: float = 60.0, per_document: int = 2,
 ) -> list[DocumentHit]:
-    """Fuse query document rankings and select their best distinct passages."""
     documents: dict[str, list] = {}
     for query_index, (question, hits, passage_ranks) in enumerate(rankings):
         for rank, hit in enumerate(hits):
@@ -1060,7 +1041,6 @@ def fuse_document_rankings(
 def _preview_sections(
     sections: list[Section], question: str, phrases: list[str] | None = None,
 ) -> list[Section]:
-    """Compute previews for an already selected set of passages."""
     if not sections:
         return []
     terms = _query_terms(question)
@@ -1088,7 +1068,6 @@ def _preview_sections(
 def prepare_previews(
     hits: list[DocumentHit], question: str, *, phrases: list[str] | None = None,
 ) -> list[DocumentHit]:
-    """Fill previews after document grouping, so only output passages incur snippet work."""
     flattened = [passage.section for hit in hits for passage in hit.passages]
     previewed = iter(_preview_sections(flattened, question, phrases))
     return [replace(hit, passages=tuple(

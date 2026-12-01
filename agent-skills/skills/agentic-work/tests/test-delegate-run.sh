@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Tests delegate-run.sh with a fake `codex`, in a throwaway repository: no model is called.
-# Usage: test-delegate-run.sh        (exit 0 when every case passes)
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -12,7 +10,6 @@ fail=0
 check() { if eval "$2"; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
 
 mkdir -p "$work/bin" "$work/repo" "$work/runs"
-# The fake Codex writes a file in the directory it is given (-C) and records the model (-m) it got.
 cat >"$work/bin/codex" <<'F'
 #!/usr/bin/env bash
 dir="" out="" model=""
@@ -56,7 +53,7 @@ git -C "$work/repo" add file.txt
 git -C "$work/repo" commit -qm base
 printf '# Brief\n\nMake made.txt.\n' >"$work/brief.md"
 
-run() { # <name> [env assignments...]; runs the script inside the repo, with the brief in $BRIEF_FILE (default $work/brief.md)
+run() {
   local name=$1; shift
   local brief=${BRIEF_FILE:-$work/brief.md}
   local repo=${RUN_REPO:-$work/repo}
@@ -77,7 +74,6 @@ plan_unit() (
     "$command" "$work/brief.md" --dir "$work/units" "$@"
 )
 
-# In place: the agent works in the checkout; the run folder holds the base, the status files and the exit status.
 plan_unit begin >"$work/begin.log" 2>&1 || { cat "$work/begin.log"; exit 1; }
 unit_dir="$work/units/brief"
 run inplace DELEGATE_IN_PLACE=1 DELEGATE_UNIT_DIR="$unit_dir"; code=$?
@@ -93,7 +89,6 @@ check "in place: the script prints the run folder" '[ "$(tail -1 "$work/out.txt"
 check "role: the agent's prompt points to the implementation guide" 'grep -q "role guide: .*/roles/agentic-work-implementation.md" "$work/inplace.prompt"'
 rm "$work/repo/made.txt"
 
-# In-place from a linked worktree: the run folder uses the main repository name, while the agent stays in the linked worktree.
 mkdir -p "$work/linked-tree"
 git -C "$work/repo" worktree add --detach "$work/linked-tree/worktree" HEAD >/dev/null
 linked_repo=$work/linked-tree/worktree
@@ -105,7 +100,6 @@ check "linked worktree in place: the agent works in the linked worktree" '[ -f "
 check "linked worktree in place: the run folder records its exit" '[ "$(cat "$linked_runs/exit")" = 0 ]'
 rm "$linked_repo/made.txt"
 
-# A second launch with the same name is refused until DELEGATE_RERUN=1.
 run inplace DELEGATE_IN_PLACE=1; code=$?
 check "rerun: refused without DELEGATE_RERUN" '[ $code -ne 0 ] && grep -q DELEGATE_RERUN "$work/err.txt"'
 for round in 2 3; do
@@ -121,7 +115,6 @@ run inplace DELEGATE_IN_PLACE=1 DELEGATE_RERUN=1 DELEGATE_UNIT_DIR="$unit_dir"; 
 check "rerun after a pass: the agent runs again" '[ $code -eq 0 ] && [ "$(cat "$runs/exit")" = 0 ]'
 rm -f "$work/repo/made.txt"
 
-# Worktree: the agent works in <run>/worktree on its own branch and the checkout stays clean.
 run isolated; code=$?
 wt=$work/runs/repo/isolated/worktree
 check "worktree: exits 0" '[ $code -eq 0 ]'
@@ -132,7 +125,6 @@ check "worktree: the diffstat names the file" 'grep -q made.txt "$work/runs/repo
 check "worktree: the run folder records exit 0" '[ "$(cat "$work/runs/repo/isolated/exit")" = 0 ]'
 check "worktree without bridge: delegated brief has no ponte section" '! grep -q "Command bridge" "$work/runs/repo/isolated/brief.md"'
 
-# A newly created worktree is prepared from the committed declaration before the fake agent starts.
 cat >"$work/repo/.plan-run.json" <<'JSON'
 {"worktree":{"prepare":["echo prepared > prepared.txt"]}}
 JSON
@@ -145,7 +137,6 @@ check "prepare: command ran before the agent" '[ "$(cat "$work/prepared.prepared
 check "prepare: output is recorded" 'grep -q "worktree.prepare: 1 command(s) passed" "$work/runs/repo/prepared/prepare.log"'
 check "prepare: base exists before agent launch" '[ -s "$work/runs/repo/prepared/base" ] && [ -f "$work/prepared.base.seen" ]'
 
-# A rerun of a failed run reuses its worktree without running preparation again.
 run prepared-failed FAKE_EXIT=3; code=$?
 failed_wt=$work/runs/repo/prepared-failed/worktree
 rm "$failed_wt/prepared.txt"
@@ -153,7 +144,6 @@ run prepared-failed DELEGATE_RERUN=1; code=$?
 check "rerun of a failed run: the worktree is reused and not prepared again" \
   '[ $code -eq 0 ] && [ "$(cat "$work/prepared-failed.prepared")" = no ] && [ ! -e "$failed_wt/prepared.txt" ] && [ -d "$failed_wt" ]'
 
-# A failing preparation never launches an agent.
 cat >"$work/repo/.plan-run.json" <<'JSON'
 {"worktree":{"prepare":["exit 7"]}}
 JSON
@@ -163,7 +153,6 @@ run prepare-fail; code=$?
 check "prepare failure: no agent is launched" '[ $code -ne 0 ] && [ ! -e "$work/prepare-fail.agent-ran" ]'
 check "prepare failure: reports its log and run folder" 'grep -q prepare.log "$work/err.txt" && [ "$(tail -1 "$work/out.txt")" = "$work/runs/repo/prepare-fail" ]'
 
-# A failing agent records its exit status in the run folder; a rerun of that run works again.
 run failing DELEGATE_IN_PLACE=1 FAKE_EXIT=3; code=$?
 check "agent failure: exits with the agent's status" '[ $code -eq 3 ]'
 check "agent failure: the run folder records exit 3" '[ "$(cat "$work/runs/repo/failing/exit")" = 3 ]'
@@ -171,7 +160,6 @@ run failing DELEGATE_IN_PLACE=1 DELEGATE_RERUN=1; code=$?
 check "rerun of a failed run: the run folder is reused" '[ $code -eq 0 ] && [ -s "$work/runs/repo/failing/base" ]'
 check "rerun of a failed run: the agent ran and the exit status is replaced" '[ -f "$work/failing.agent-ran" ] && [ "$(cat "$work/runs/repo/failing/exit")" = 0 ]'
 
-# The base-listed bridge is described to the agent and the run-base file is already present.
 cat >"$work/repo/.plan-run.json" <<'JSON'
 {"worktree":{"prepare":["echo prepared > prepared.txt"]},"bridge":{"pnpmScripts":["^test$"]}}
 JSON
@@ -181,7 +169,6 @@ run bridged; code=$?
 check "bridge: delegated brief explains ponte" '[ $code -eq 0 ] && grep -q "Command bridge" "$work/runs/repo/bridged/brief.md" && grep -q "ponte pnpm" "$work/runs/repo/bridged/brief.md"'
 check "bridge: base file exists at launch" '[ -s "$work/runs/repo/bridged/base" ] && [ -f "$work/bridged.base.seen" ]'
 
-# In-place mode never applies the worktree preparation commands.
 cat >"$work/repo/.plan-run.json" <<'JSON'
 {"worktree":{"prepare":["echo should-not-exist > in-place-prepared.txt"]}}
 JSON
@@ -190,7 +177,6 @@ git -C "$work/repo" commit -qm 'declare in-place setup'
 run inplace-prepare DELEGATE_IN_PLACE=1; code=$?
 check "in place: does not run worktree prepare" '[ $code -eq 0 ] && [ ! -e "$work/repo/in-place-prepared.txt" ] && [ ! -e "$work/runs/repo/inplace-prepare/prepare.log" ]'
 
-# A gate in the brief and a unit folder: the agent's `ponte gate` writes the receipt there, though .plan-run.json has no bridge.
 printf '# Brief\n\nMake made.txt.\n\n```gate\ntest -f made.txt\n```\n' >"$work/gate-brief.md"
 rm -rf "$work/unit"; mkdir -p "$work/unit"
 BRIEF_FILE="$work/gate-brief.md" run gated DELEGATE_UNIT_DIR="$work/unit" FAKE_PONTE_GATE="$work/gated.ponte"; code=$?
@@ -200,7 +186,6 @@ check "receipt: the bridge is on without a bridge in .plan-run.json" '! grep -q 
 check "receipt: ponte gate wrote the receipt in the unit folder" '[ -f "$work/unit/receipt/receipt.json" ] && grep -q "\"red\": 0" "$work/unit/receipt/receipt.json"'
 check "receipt: ponte gate printed the gate report to the agent" 'grep -q "test -f made.txt" "$work/gated.ponte"'
 
-# Launched through a symlinked skills folder (as ~/.claude/skills is), the script still finds the harness: the gate receipt is enabled.
 mkdir -p "$work/linked" "$work/linked-unit"
 ln -sfn "$here/../.." "$work/linked/skills"
 script=$work/linked/skills/agentic-work/scripts/delegate-run.sh
@@ -210,7 +195,6 @@ check "symlink: exits 0" '[ $code -eq 0 ]'
 check "symlink: the brief names the gate receipt section" 'grep -q "^## Gate receipt" "$work/runs/repo/linked/brief.md"'
 check "symlink: ponte gate wrote the receipt in the unit folder" '[ -f "$work/linked-unit/receipt/receipt.json" ]'
 
-# Without DELEGATE_UNIT_DIR the brief has no receipt section, no bridge runs and nothing is written.
 BRIEF_FILE="$work/gate-brief.md" run gatedoff FAKE_PONTE_GATE="$work/gatedoff.ponte"; code=$?
 check "no unit folder: exits 0" '[ $code -eq 0 ]'
 check "no unit folder: the brief has no gate receipt section" '! grep -q "Gate receipt" "$work/runs/repo/gatedoff/brief.md"'

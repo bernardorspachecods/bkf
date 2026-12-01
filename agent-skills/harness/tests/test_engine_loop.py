@@ -354,7 +354,6 @@ class UnitLoopTests(unittest.TestCase):
         ])
 
     def write_receipt_after_implement(self, commands, then=None):
-        """Once the implementer is done, record a green receipt for the tree, then run `then` (if given)."""
         def write():
             receipt_path(self.unit_dir).parent.mkdir(parents=True, exist_ok=True)
             receipt_path(self.unit_dir).write_text(json.dumps({
@@ -501,7 +500,6 @@ class UnitLoopTests(unittest.TestCase):
     def test_different_review_files_do_not_stop_as_repeated(self):
         os.environ["FAKE_VERDICTS"] = "back,back,back"
         os.environ["FAKE_PROBLEM_FILES"] = "- Fix `src/a.py`"
-        # The fake reviewer changes the file on each call when requested.
         self.fake.write_text(self.fake.read_text().replace(
             "os.environ.get('FAKE_PROBLEM_FILES', 'none')",
             "os.environ.get('FAKE_PROBLEM_FILES', 'none').replace('src/a.py', 'src/' + str(n) + '.py')"

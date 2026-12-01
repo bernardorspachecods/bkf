@@ -1,9 +1,3 @@
-"""Checks of system resources that a run can leave exhausted, so a unit does not fail later with a misleading error.
-
-On macOS the System V shared-memory segments are limited (``kern.sysv.shmmni``, 32 by default). Test databases that
-are killed before their teardown leave segments behind, and when none is free ``initdb`` fails with
-``No space left on device``, which reads like a full disk.
-"""
 import os
 import platform
 import subprocess
@@ -16,7 +10,6 @@ def _limit():
 
 
 def _segments():
-    """The shared-memory segments as (id, attached processes) pairs, or None when they cannot be listed."""
     result = subprocess.run(["ipcs", "-m", "-a"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                             universal_newlines=True, check=False)
     if result.returncode != 0:
@@ -35,11 +28,6 @@ def min_free_segments(environ=None):
 
 
 def shm_problem(min_free=None):
-    """A sentence saying what to do when too few shared-memory segments are free, or None when enough are.
-
-    Only macOS is checked; elsewhere, and when the limit is 0 or the segments cannot be read, nothing is reported.
-    The segments are never removed here: whether one still belongs to a running database is the owner's call.
-    """
     min_free = min_free_segments() if min_free is None else min_free
     if min_free <= 0 or platform.system() != "Darwin":
         return None

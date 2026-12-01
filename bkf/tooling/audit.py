@@ -1,5 +1,3 @@
-"""Build the whole-repository structure report behind the `bkf:` prompt prefix."""
-
 from __future__ import annotations
 
 import os
@@ -50,7 +48,6 @@ def _git(repo: Path, *args: str) -> str | None:
 
 
 def classify(code: str) -> list[str]:
-    """Map a porcelain XY code to the states it represents; one path can hold several."""
     if code == "??":
         return ["untracked"]
     states = []
@@ -109,7 +106,6 @@ def audit_bundle(root: Path) -> BundleAudit:
 
 
 def run(cwd: Path) -> Audit | None:
-    """Audit the git repository containing `cwd`; return None outside one."""
     top = _git(cwd, "rev-parse", "--show-toplevel")
     if not top:
         return None
@@ -121,7 +117,6 @@ def run(cwd: Path) -> Audit | None:
 
 
 def _area(repo: Path, audit: Audit, change: Change) -> str:
-    """Name the deepest bundle that holds the change, or `(outside any bundle)`."""
     target = repo / change.path
     best = None
     for bundle in audit.bundles:

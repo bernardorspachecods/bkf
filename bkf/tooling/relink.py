@@ -1,10 +1,3 @@
-"""Rewrite outermost-root-absolute Markdown link destinations after a file move.
-
-rewrite_markdown and rewrite_html are pure text functions. apply_moves and
-planned_updates read and write every file under the outermost bundle root, in
-its one coordinate system.
-"""
-
 import contextlib
 import io
 import os
@@ -25,27 +18,18 @@ from bkf_common import (
     read_text_preserving_newlines,
 )
 
-# A NUL marks characters that sit inside inline code, so no link pattern matches them.
 _MASK = "\x00"
-# Container prefix before a fence: indentation, blockquote markers and list markers.
 _FENCE_PREFIX = r"[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+[ \t>]*)*"
 _FENCE_OPEN = re.compile(r"^" + _FENCE_PREFIX + r"(`{3,}|~{3,})")
 _FENCE_CLOSE = re.compile(r"^" + _FENCE_PREFIX + r"(`{3,}|~{3,})[ \t]*$")
 _CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
-# Inline link or image: the destination follows "](" and ends at whitespace or ")".
 _INLINE_DEST = re.compile(r"\]\([ \t]*(<[^<>\n\x00]*>|[^\s)\x00]*)")
-# Reference definition at the start of a line: "[label]: destination".
 _REF_DEST = re.compile(r"^ {0,3}\[[^\]\n\x00]+\]:[ \t]*(<[^<>\n\x00]*>|\S+)")
 
 
 def _markdown_lines(text: str) -> list[tuple[str, str, list[tuple[int, int]]]]:
-    """Return (line, body, destination spans) for each line of text.
-
-    body is the line without its line break. Fenced code has no destination
-    spans; inline code is masked before the link patterns are matched.
-    """
     lines = []
-    fence = None  # (marker character, length) of the open fenced code block
+    fence = None
     for line in text.splitlines(keepends=True):
         body = line.rstrip("\r\n")
         if fence:
@@ -73,41 +57,22 @@ def _destination_spans(body: str) -> list[tuple[int, int]]:
 
 
 def rewrite_markdown(text: str, moves: dict[str, str]) -> str:
-    """Return text with link destinations that point to a key of moves replaced.
-
-    moves maps an old bundle-root-relative file path to its new path. Only
-    destinations starting with "/" are candidates; fragments and titles are kept.
-    """
     return _transform_destinations(text, lambda dest: _retarget(dest, moves))[0]
 
 
 def prefix_markdown_links(text: str, prefix: str, exists: Callable[[str], bool]) -> str:
-    """Return text with every root-absolute link destination written from the outermost bundle root.
-
-    prefix is the nested bundle's path from the outermost root, without slashes ("bkf", "a/b").
-    A destination that already starts with "<prefix>/" is left alone when exists, given the
-    percent-decoded path after that prefix (read from the nested bundle root), is false: it was
-    already written from the outermost root. External links and "#" links do not start with "/",
-    so they are never candidates; a protocol-relative "//host" link is skipped too.
-    """
     return prefix_markdown_links_counted(text, prefix, exists)[0]
 
 
 def prefix_markdown_links_counted(
     text: str, prefix: str, exists: Callable[[str], bool]
 ) -> tuple[str, int]:
-    """Return prefix_markdown_links' text and the number of destinations it changed."""
     return _transform_destinations(
         text, lambda dest: _prefix_destination(dest, prefix, exists)
     )
 
 
 def _transform_destinations(text: str, transform: Callable[[str], str]) -> tuple[str, int]:
-    """Apply transform to every link destination outside code; return the text and the changed count.
-
-    transform receives a destination as written (angle brackets included) and returns its new form.
-    Each line keeps its line break, so only the destinations change.
-    """
     parts = []
     changed = 0
     for line, body, spans in _markdown_lines(text):
@@ -118,10 +83,6 @@ def _transform_destinations(text: str, transform: Callable[[str], str]) -> tuple
 
 
 def markdown_link_paths(text: str) -> list[str]:
-    """Return the percent-decoded bundle-root-relative paths of the absolute link destinations in text.
-
-    Fragments are dropped. Links inside code spans and fenced code are not returned.
-    """
     paths = []
     for _line, body, spans in _markdown_lines(text):
         for start, end in spans:
@@ -137,7 +98,6 @@ def _rewrite_line(
 ) -> tuple[str, int]:
     result = body
     count = 0
-    # Replace from the end so earlier offsets stay valid.
     for start, end in sorted(spans, reverse=True):
         dest = body[start:end]
         new = transform(dest)
@@ -174,7 +134,6 @@ def _retarget(dest: str, moves: dict[str, str]) -> str:
     return f"<{new}>" if angled else new
 
 
-# Markup that is not a link: comments, and tags whose attributes are scanned.
 _HTML_TAG = re.compile(
     r"<!--.*?-->"
     r"|<[A-Za-z][^\s/>]*(?:\s+[^\s\"'>/=]+(?:\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s\"'=<>`]+))?)*\s*/?>",
@@ -191,13 +150,6 @@ _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:")
 
 
 def rewrite_html(text: str, old_path: str, new_path: str, moves: dict[str, str]) -> str:
-    """Return HTML text with relative href/src values recomputed after a move.
-
-    text is the content of the file that lived at old_path and now lives at
-    new_path. Links to moved files are retargeted, and links from a moved file
-    are re-based on its new directory. Script and style content and comments
-    are left alone.
-    """
     out = []
     last = 0
     pos = 0
@@ -214,7 +166,6 @@ def rewrite_html(text: str, old_path: str, new_path: str, moves: dict[str, str])
         out.append(_rewrite_tag(markup, old_path, new_path, moves))
         last = match.end()
         if name in _RAW_TEXT_END and not markup.endswith("/>"):
-            # The raw content up to the closing tag is copied verbatim.
             end = _RAW_TEXT_END[name].search(text, pos)
             pos = end.start() if end else len(text)
     out.append(text[last:])
@@ -265,10 +216,6 @@ _SKIPPED_DIRECTORIES = {".git", "node_modules"}
 
 
 def bundle_files(top: Path) -> list[str]:
-    """Return the top-relative paths of every Markdown and HTML file under top, nested bundles included.
-
-    Linked git worktrees under top are skipped: they hold their own copies of the documents.
-    """
     found = []
     for directory, directories, filenames in os.walk(top):
         directories[:] = [
@@ -282,10 +229,6 @@ def bundle_files(top: Path) -> list[str]:
 
 
 def _rewritten_texts(texts: dict[str, str], moves: dict[str, str]) -> dict[str, str]:
-    """Return the new text of each file whose links change, keyed by its current path.
-
-    texts maps each file's current (post-move) top-relative path to its content.
-    """
     previous = {new: old for old, new in moves.items()}
     changed = {}
     for current, text in texts.items():
@@ -301,10 +244,6 @@ def _rewritten_texts(texts: dict[str, str], moves: dict[str, str]) -> dict[str, 
 
 
 def planned_updates(top: Path, moves: dict[str, str]) -> list[str]:
-    """Return the sorted top-relative paths of the files that apply_moves would change, without writing.
-
-    moves maps old to new paths relative to top. Call it while the files are still at their old paths.
-    """
     texts = {
         moves.get(rel, rel): read_text_preserving_newlines(top / rel) for rel in bundle_files(top)
     }
@@ -312,11 +251,6 @@ def planned_updates(top: Path, moves: dict[str, str]) -> list[str]:
 
 
 def apply_moves(top: Path, moves: dict[str, str], write: bool) -> list[str]:
-    """Rewrite links in every Markdown and HTML file under top after files were moved on disk.
-
-    moves maps each old top-relative file path to its new path, and the files must already be at
-    their new paths. Return the sorted paths of the files that changed, or would change when write is false.
-    """
     texts = {rel: read_text_preserving_newlines(top / rel) for rel in bundle_files(top)}
     changed = _rewritten_texts(texts, moves)
     if write:
@@ -327,7 +261,6 @@ def apply_moves(top: Path, moves: dict[str, str], write: bool) -> list[str]:
 
 
 def refresh_inventories(top: Path) -> int:
-    """Regenerate the map inventories of every bundle under top; return the worst exit status."""
     status = 0
     with contextlib.redirect_stdout(io.StringIO()):
         for bundle in find_bundles(top):

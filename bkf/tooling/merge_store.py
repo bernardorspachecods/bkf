@@ -1,12 +1,3 @@
-"""The merge queue of one repository: its file, the turn rules and the recovery of a stale turn.
-
-One queue file per repository lives under the task store's `.merge` folder. Every change of it happens under
-the store's lock and bumps the store generation. The head entry in the turn state is the lock: only the head
-may land. A holder that lost its tmux window, its task or its lease, and a waiter that stopped polling, are
-recovered by `recover`, which the mutating commands run first. This module changes no git state and no task;
-`bkf_merge` applies what `recover` reports.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -29,10 +20,8 @@ QUEUE_FILE = "queue.json"
 EVENTS_LIMIT = 50
 LEASE_ENV = "BKF_MERGE_LEASE_MINUTES"
 LEASE_DEFAULT_MINUTES = 60
-# The task hook renews the holder's lease at most this often, so a busy session does not write on every tool call.
 TOUCH_EVERY = timedelta(seconds=60)
 DORMANT_AFTER = timedelta(minutes=3)
-# The attention note a task gets when its place in the queue is lost.
 LOST_PLACE = "lost its place in the merge queue: {}"
 ENTRY_KEYS = (
     "task", "branch", "worktree", "entered", "seen", "state", "turn_since", "lease_until", "phase", "verified",
@@ -43,13 +32,11 @@ PHASES = ("testing", "landing")
 
 
 class MergeError(Exception):
-    """A queue that cannot be read or a setting that cannot be used."""
+    pass
 
 
 @dataclass(frozen=True)
 class Recovery:
-    """One entry the recovery removed: the event it recorded, the reason, and the task note (None: none)."""
-
     task: str
     event: str
     reason: str
@@ -57,8 +44,6 @@ class Recovery:
 
 
 class Probe(Protocol):
-    """What recovery and status ask about the outside world; the real one reads tasks, tmux and git."""
-
     def task_exists(self, task: str) -> bool: ...
 
     def window_alive(self, task: str) -> bool | None: ...
@@ -92,7 +77,6 @@ def parse(text: str) -> datetime:
 
 
 def repo_key(repo: str) -> str:
-    """Return the folder name of a repository's queue: its identity as a slug, with a hash so two paths never share one."""
     slug = re.sub(r"[^A-Za-z0-9]+", "-", repo).strip("-")[:100] or "repo"
     return f"{slug}-{hashlib.sha256(repo.encode('utf-8')).hexdigest()[:8]}"
 
@@ -102,7 +86,6 @@ def queue_path(store: Path, repo: str) -> Path:
 
 
 def queue_paths(store: Path) -> list[Path]:
-    """Every queue file of the store, sorted by path."""
     folder = Path(store) / QUEUE_FOLDER
     if not folder.is_dir():
         return []
@@ -114,7 +97,6 @@ def new_queue(repo: str, target: str) -> dict[str, Any]:
 
 
 def load(path: Path) -> dict[str, Any] | None:
-    """Return the queue in path, or None when it has none yet. A file that is not a schema 1 queue is refused."""
     try:
         text = Path(path).read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -132,7 +114,6 @@ def load(path: Path) -> dict[str, Any] | None:
 
 
 def save(store: Path, path: Path, queue: dict[str, Any]) -> None:
-    """Write the queue atomically and bump the store generation; the caller holds the store lock."""
     text = json.dumps(queue, indent=2, ensure_ascii=False) + "\n"
     with task_store.locked(store):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -141,7 +122,6 @@ def save(store: Path, path: Path, queue: dict[str, Any]) -> None:
 
 
 def holder(queue: dict[str, Any]) -> dict[str, Any] | None:
-    """The entry holding the turn: the head, when its state is turn. That entry is the lock."""
     entries = queue["entries"]
     return entries[0] if entries and entries[0]["state"] == "turn" else None
 
@@ -154,23 +134,17 @@ def find(queue: dict[str, Any], task: str) -> int | None:
 
 
 def holding_queue(store: Path, task: str) -> tuple[Path, dict[str, Any]] | None:
-    """The queue that holds the task's entry, with its file path; None when no queue holds it.
-
-    A task holds at most one entry across all the store's queues, so this is the one place that says where a task
-    waits. Every lookup of a task's queue goes through it, never through the task's repository.
-    """
     for path in queue_paths(store):
         try:
             queue = load(path)
         except MergeError:
-            continue  # another repository's broken file does not stop this task; its own commands report it
+            continue
         if queue is not None and find(queue, task) is not None:
             return path, queue
     return None
 
 
 def queued(store: Path, task: str) -> bool:
-    """True when some queue holds the task's entry."""
     return holding_queue(store, task) is not None
 
 
@@ -180,7 +154,6 @@ def log(queue: dict[str, Any], now: datetime, task: str, event: str, reason: str
 
 
 def add(queue: dict[str, Any], task: str, branch: str, worktree: str | None, now: datetime) -> dict[str, Any]:
-    """Append a waiting entry at the back of the queue and log it."""
     entry = {
         "task": task, "branch": branch, "worktree": worktree, "entered": stamp(now), "seen": stamp(now),
         "state": "waiting", "turn_since": None, "lease_until": None, "phase": None, "verified": None,
@@ -198,7 +171,6 @@ def remove(queue: dict[str, Any], task: str) -> dict[str, Any]:
 
 
 def promote(queue: dict[str, Any], now: datetime, lease: timedelta) -> dict[str, Any] | None:
-    """Give the turn to the head when nobody holds it. Return the new holder, or None when nothing changed."""
     if not queue["entries"] or holder(queue) is not None:
         return None
     head = queue["entries"][0]
@@ -213,7 +185,6 @@ def renew(
     queue: dict[str, Any], now: datetime, lease: timedelta,
     *, task: str | None = None, minimum_age: timedelta = timedelta(0),
 ) -> bool:
-    """Extend the holder's lease when its last sign of life is at least minimum_age old. Return True if it did."""
     head = holder(queue)
     if head is None or (task is not None and head["task"] != task):
         return False
@@ -229,7 +200,6 @@ def _minutes(lease: timedelta) -> int:
 
 
 def holder_problem(entry: dict[str, Any], now: datetime, lease: timedelta, probe: Probe) -> str | None:
-    """Why the turn holder cannot keep the turn, or None when it may."""
     if not probe.task_exists(entry["task"]):
         return "its task is gone"
     if probe.window_alive(entry["task"]) is False:
@@ -240,7 +210,6 @@ def holder_problem(entry: dict[str, Any], now: datetime, lease: timedelta, probe
 
 
 def waiter_problem(entry: dict[str, Any], now: datetime, probe: Probe) -> str | None:
-    """Why a waiting entry is dropped, or None when it may stay."""
     if not probe.task_exists(entry["task"]):
         return "its task is gone"
     if now - parse(entry["seen"]) > DORMANT_AFTER:
@@ -249,12 +218,6 @@ def waiter_problem(entry: dict[str, Any], now: datetime, probe: Probe) -> str | 
 
 
 def recover(queue: dict[str, Any], now: datetime, lease: timedelta, probe: Probe) -> list[Recovery]:
-    """Remove the entries that cannot stay, log why, and give the turn to the next. Mutates the queue.
-
-    A holder whose recorded land is in phase landing is settled by its branch: an ancestor of the target means
-    the land finished before it was written down; otherwise the land failed. Any other stale holder loses its
-    place, and so does a waiter that stopped polling or whose task is gone.
-    """
     found: list[Recovery] = []
     head = holder(queue)
     if head is not None:
@@ -286,7 +249,6 @@ def recover(queue: dict[str, Any], now: datetime, lease: timedelta, probe: Probe
 
 
 def stale_map(queue: dict[str, Any], now: datetime, lease: timedelta, probe: Probe) -> dict[str, bool]:
-    """Return {task: stale} for each entry without changing the queue: what recover would remove."""
     result: dict[str, bool] = {}
     head = holder(queue)
     for entry in queue["entries"]:
@@ -299,10 +261,6 @@ def stale_map(queue: dict[str, Any], now: datetime, lease: timedelta, probe: Pro
 
 
 def touch_from_hook(store: Path, task: str, environ: Mapping[str, str] = os.environ) -> None:
-    """Renew the lease of a task that holds the turn of the queue that holds it, at most once a minute.
-
-    Other tasks change nothing. The unlocked read only skips the lock on the common path; the locked read decides.
-    """
     held = holding_queue(store, task)
     if held is None or holder(held[1]) is None or holder(held[1])["task"] != task:
         return

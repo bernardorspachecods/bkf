@@ -80,8 +80,6 @@ TEST_FILE_RE = re.compile(r"\.(?:test|spec)\.[^.]+$|^test_[^.]*\.[^.]+$|_test\.[
 
 
 class _HTMLIds(HTMLParser):
-    """Collect the `id` of any element and the `name` of an `<a>`."""
-
     def __init__(self) -> None:
         super().__init__()
         self.ids: set[str] = set()
@@ -101,7 +99,6 @@ def _github_slug(text: str) -> str:
 
 
 def _anchor_names(body: str) -> set[str]:
-    """Every fragment a link to this body may name: bkf slugs, GitHub slugs and HTML ids."""
     tokens = list(Validator._flatten(MARKDOWN.parse(body)))
     names = {heading["slug"] for heading in bkf_headings(body.splitlines())}
 
@@ -140,7 +137,6 @@ class Finding:
 class Validator:
     def __init__(self, root: Path, link_root: Path | None = None) -> None:
         self.root = root
-        # Every link resolves from the outermost bundle root, so a nested bundle's links match its enclosing bundle's.
         self.link_root = link_root if link_root is not None else outermost_bundle_root(root)
         self.findings: list[Finding] = []
         self.member_documents: dict[Path, ParsedMarkdown] = {}
@@ -453,7 +449,7 @@ class Validator:
             missing_path = message.partition(": ")[0]
             reported = {f.path for f in self.findings if f.severity == "ERROR"}
             if missing_path in reported:
-                return  # the document's own error already explains this
+                return
             if "map needs a non-empty string `description`" in message:
                 self.error(
                     "MAP_DESCRIPTION_MISSING",
@@ -477,15 +473,14 @@ class Validator:
                 self._validate_artifact_references(path, body, section_start, self._next_heading_start(headings, section_start, len(lines)))
 
     def _validate_map_size(self, path: Path, root_map: Path) -> None:
-        """Warn when a non-root map covers too few items to earn its own navigation purpose."""
         if path == root_map or is_bundle_root_map(path):
             return
         try:
             entries = inventory_entries(self.root, path)
             body = self._map_body(path, root_map)
         except (BKFInputError, OSError, UnicodeError):
-            return  # the map's own errors already explain this
-        size = len(entries)  # tracked documents and child maps in scope
+            return
+        size = len(entries)
 
         lines = body.splitlines()
         headings = self._section_headings(body)
@@ -496,7 +491,7 @@ class Validator:
                 size += sum(1 for token in tokens if token.type == "list_item_open")
             elif title == "Task routes":
                 rows = [line for line in lines[end:section_end] if line.strip().startswith("|")]
-                size += max(len(rows) - 2, 0)  # the header and separator rows are not routes
+                size += max(len(rows) - 2, 0)
 
         if size <= MAP_SIZE_LIMIT:
             self.warning(
@@ -605,7 +600,6 @@ class Validator:
         )
 
     def _warn_artifact_references(self, path: Path, code: str, destinations: list[str], problem: str) -> None:
-        """Report one finding per map, so a map that lists every file does not bury the others."""
         if not destinations:
             return
         noun = "artifact reference" if len(destinations) == 1 else "artifact references"
@@ -763,14 +757,13 @@ class Validator:
                 self._navigation_sources.add(path.resolve())
 
     def _validate_agent_instructions_size(self) -> None:
-        """Warn when an AGENTS.md or CLAUDE.md body is long enough to crowd every session's context."""
         for path in self.markdown_files:
             if path.name not in AGENT_INSTRUCTION_NAMES:
                 continue
             try:
                 body = parse_markdown(path).body
             except (BKFInputError, OSError, UnicodeError):
-                continue  # the file's own errors are reported by document validation
+                continue
             _, words = body_size(body)
             if words > AGENT_INSTRUCTION_WORD_LIMIT:
                 self.warning(
@@ -829,7 +822,6 @@ class Validator:
             self.error("EXT_INVALID", path, f"`{location}`: {error.message}")
 
     def _load_ext_validator(self, path: Path) -> Draft202012Validator | None:
-        """Load the bundle's ext schema once; report why it is unusable once."""
         if self._ext_validator is not None:
             return self._ext_validator
         if self._ext_schema_reported:
@@ -867,11 +859,6 @@ class Validator:
 
     @staticmethod
     def _neutralize_navigation_links(markdown: str) -> str:
-        """Empty the fragment of each fragment-only link in the second cell of a navigation map row.
-
-        Such a link keeps only its NAVIGATION_MAP_STALE warning.
-        """
-
         def blank(match: re.Match[str]) -> str:
             if not match.group(2).startswith("#"):
                 return match.group(0)
@@ -946,12 +933,11 @@ class Validator:
         )
 
     def _anchors(self, target: Path) -> frozenset[str] | None:
-        """The fragments the target names, parsed once per Validator; None when the file cannot be read."""
         if target not in self._anchor_cache:
             try:
                 body = parse_markdown(target).body
             except BKFInputError:
-                try:  # a broken frontmatter block is not the body: match the whole text
+                try:
                     body = read_text_preserving_newlines(target)
                 except BKFInputError:
                     body = None
@@ -994,7 +980,6 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def validate_one(root: Path, validator: Validator | None = None) -> int:
-    """Print the findings for one bundle; pass a validator that already ran to reuse its findings."""
     if validator is None:
         validator = Validator(root)
         validator.validate()

@@ -1,4 +1,3 @@
-"""Where runs and pending plans live, and how an old flat run is still found."""
 import tempfile
 import unittest
 import unittest.mock

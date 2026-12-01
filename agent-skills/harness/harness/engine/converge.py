@@ -1,14 +1,3 @@
-"""Small heuristics for recognizing repeated gate and review failures.
-
-Gate signatures compare failed commands in order and normalized output lines
-containing common failure markers. They cannot identify semantic equivalence:
-different wording, omitted output, marker-free failures, or a genuinely distinct
-failure with the same normalized text may compare incorrectly. Normalization
-removes digits, temporary paths and durations, which can also hide meaningful
-differences. Review file extraction only sees backticked file-looking tokens
-inside the first ``## Problems`` section; it does not resolve paths or infer
-files described in prose.
-"""
 import re
 
 
@@ -26,7 +15,6 @@ def _normalize(text):
 
 
 def gate_signature(gate_text):
-    """Return (ordered failed commands, distinct normalized failure lines)."""
     sections = re.split(r"(?m)^### `(.*)`\s*$", gate_text)
     failed = []
     output_lines = set()
@@ -45,7 +33,6 @@ def gate_signature(gate_text):
 
 
 def problem_files(problems_text):
-    """Return backticked file-like tokens in the first ``## Problems`` section."""
     match = re.search(r"(?m)^## Problems\s*$", problems_text)
     if not match:
         return set()

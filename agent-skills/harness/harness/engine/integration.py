@@ -1,5 +1,3 @@
-"""Apply a parallel group's patches and review their combined result."""
-
 import os
 import shutil
 import subprocess
@@ -51,7 +49,6 @@ def run_integration(
     run, repo, step, units, *, hooks, settings, tier, limits, goal_path,
     brief_check, brief_differs, gate_differs,
 ):
-    """Run the integration rounds for a parallel group."""
     units = list(units)
     label = "S{0}-integration".format(step)
     directory = Path(run.path) / label

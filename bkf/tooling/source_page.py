@@ -1,5 +1,3 @@
-"""Fetch public web pages and extract source metadata and readable text."""
-
 from __future__ import annotations
 
 import codecs
@@ -32,7 +30,6 @@ HTTP_REDIRECTS = {301, 302, 303, 307, 308}
 _T = TypeVar("_T")
 KINDS = ("docs", "article", "talk", "package", "standard", "repo", "paper", "thread")
 TRACKING_KEYS = {"fbclid", "gclid"}
-# Common country-code namespaces and hosted sites where tenants own their URLs.
 COUNTRY_NAMESPACES = {"ac", "co", "com", "edu", "gov", "net", "org"}
 HOSTED_SUFFIXES = {"appspot.com", "blogspot.com", "github.io", "gitlab.io", "pages.dev",
                    "readthedocs.io", "vercel.app", "wordpress.com"}
@@ -68,7 +65,6 @@ SNAPSHOT_HEADER = "<!-- BKF:SNAPSHOT:1 -->"
 SNAPSHOT_HEADING = "## "
 HTML_WHITESPACE = "\t\n\f\r "
 HTML_SPACE_RUN = re.compile(rf"[{HTML_WHITESPACE}]+")
-# WHATWG labels grouped by the Python codec used to decode them.
 # https://encoding.spec.whatwg.org/encodings.json
 HTML_ENCODINGS = {
     label: codec
@@ -136,7 +132,6 @@ def clean_heading(value: str) -> str:
 
 
 def encode_snapshot(lines: Iterable[tuple[str, bool]], *, marked: bool = False) -> str:
-    """Serialize lines with a flag for each extracted heading, always marked when `marked`."""
     encoded = []
     escaped = marked
     for line, heading in lines:
@@ -155,7 +150,6 @@ URL_ESCAPES = {ord(char): f"%{ord(char):02X}" for char in ' "<>`{}|^'}
 
 
 def encode_url(url: str) -> str:
-    """Strip a URL and percent-encode the characters a browser encodes after its authority."""
     url = url.strip()
     match = re.match(r"[A-Za-z][A-Za-z0-9+.-]*://[^/?#]*", url)
     if match is None:
@@ -164,7 +158,6 @@ def encode_url(url: str) -> str:
 
 
 def normalize_url(url: str) -> str:
-    """Return the store's identity key for an HTTP(S) URL."""
     if re.search(rf"[{INVALID_URL_CHARS}]", url):
         raise ValueError("URL contains a character that must be percent-encoded")
     parts = urlsplit(url)
@@ -246,7 +239,7 @@ class FetchedPage:
 
 
 class FetchError(OSError):
-    """The raw page could not be fetched within the network boundary or limits."""
+    pass
 
 
 class FetchBudget:
@@ -266,8 +259,6 @@ class FetchBudget:
         connection.settimeout(min(SOCKET_TIMEOUT, self.remaining()))
 
     def run(self, work: Callable[[], _T]) -> _T:
-        # DNS and buffered HTTP reads can block beyond a socket inactivity
-        # timeout. Return on the absolute deadline and interrupt the active I/O.
         result: Future[_T] = Future()
 
         def execute() -> None:
@@ -316,8 +307,6 @@ def _connect(host: str, port: int, budget: FetchBudget) -> socket.socket:
         connection = socket.socket(family, socktype, protocol)
         try:
             budget.track_socket(connection)
-            # Use the checked numeric endpoint. The HTTP Host header and TLS
-            # certificate still use the original hostname.
             connection.connect(endpoint)
         except OSError as exc:
             connection.close()
@@ -399,7 +388,6 @@ def _fetch_http(url: str, budget: FetchBudget) -> FetchedPage:
                 budget.track_socket(connection.sock)
                 connection.sock.do_handshake()
             budget.track_socket(connection.sock)
-            # The socket must always be the one installed above.
             connection.auto_open = False
             authority = f"[{host}]" if ":" in host else host
             if port != (443 if secure else 80):
@@ -534,7 +522,6 @@ class PageParser(HTMLParser):
                 if self._script_type == "application/ld+json":
                     self.json_ld.append(script)
                 else:
-                    # Recognize a standalone literal redirect without interpreting JavaScript.
                     for pattern in SCRIPT_REDIRECTS:
                         if match := pattern.fullmatch(script):
                             self.redirects.append(match["url"][1:-1])
@@ -609,7 +596,6 @@ def _page_nodes(parser: PageParser) -> tuple[list[dict], list[dict]]:
             nodes.extend(_nodes(json.loads(raw)))
         except (ValueError, RecursionError):
             continue
-    # Site, breadcrumb and author nodes often precede the main article in an @graph.
     context_types = {"breadcrumblist", "organization", "person", "website", "imageobject",
                      "corporation", "publisher"}
     content = [node for node in nodes if set(_types(node)).isdisjoint(context_types)]

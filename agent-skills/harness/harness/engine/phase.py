@@ -1,31 +1,3 @@
-"""Run or resume a parallel review phase.
-
-    run_phase(run, phase_dir, agents, model, effort, tier=None, outfile="output.md",
-              max_rounds=0, min_checked=0, backend=None, web=False)
-    join_phase(phase_dir)
-    clean_phase(phase_dir)
-
-``agents`` is an iterable of ``(name, agent_brief, review_brief)`` triples.
-Each phase agent folder contains copied ``agent-brief.md`` and
-``review-brief.md`` inputs. ``work/`` holds the agent's result files and
-``review/`` holds snapshots of those files supplied to the reviewer, plus
-``previous-problems.md`` when another round follows a back verdict.
-``rounds/<n>/agent-prompt.md`` and ``rounds/<n>/review-prompt.md`` are the
-exact prompts used for that round; ``rounds/<n>/problems.md`` records the
-review problems, and ``rounds/<n>/verdict`` records the review decision.
-Each round folder also holds the agent and reviewer execution files. The
-agent folder's ``status`` records its current state (``working round N``,
-``reviewing round N``, ``passed``, ``escalated`` or ``failed: <reason>``).
-Prompts preserve the brief text and append the shell runner's instruction
-text. At phase level, ``log.tsv`` records timestamped events,
-``names`` lists the agents, ``outfile`` names their result file, and
-``settings`` preserves phase configuration. When all agents pass,
-``join_phase(phase_dir)`` writes ``joined.md`` with one heading and result per
-agent.
-
-The returned ``StepResult`` has ``ok``, ``reason`` and ``quota`` fields.
-"""
-
 import os
 import re
 import shutil
@@ -150,7 +122,6 @@ def _agent(run, phase_path, name, agent_brief, review_brief, model, effort, tier
 
 def run_phase(run, phase_dir, agents, model, effort, tier=None, outfile="output.md",
               max_rounds=0, min_checked=0, backend=None, web=False):
-    """Run a named parallel phase, resuming agents whose status is not passed."""
     agents = list(agents)
     names = [item[0] for item in agents]
     if len(set(names)) != len(names) or any(
@@ -182,7 +153,6 @@ def run_phase(run, phase_dir, agents, model, effort, tier=None, outfile="output.
 
 
 def join_phase(phase_dir):
-    """Write and return ``joined.md`` after every named agent passed."""
     phase_path = Path(phase_dir)
     names = (phase_path / "names").read_text(encoding="utf-8").splitlines()
     outfile = (phase_path / "outfile").read_text(encoding="utf-8").strip()
@@ -200,7 +170,6 @@ def join_phase(phase_dir):
 
 
 def clean_phase(phase_dir):
-    """Remove a phase directory that contains its ``names`` marker."""
     phase_path = Path(phase_dir)
     if not (phase_path / "names").is_file():
         raise ValueError("not a phase run: {0}".format(phase_path))

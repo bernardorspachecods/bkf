@@ -1,10 +1,3 @@
-"""Where a workflow keeps its runs and its plans that are ready but not started.
-
-By default a run lives in ``~/.<workflow>-runs/<repo>/<run>`` and a pending plan in
-``~/.<workflow>-runs-pending/<repo>/<plan>``, ``<repo>`` being the name of the repository's folder. Runs
-made before that layout lived in ``~/.<workflow>-runs/<run>`` and are still found there. An explicit
-``HARNESS_RUNS_DIR`` or ``<WORKFLOW>_RUNS_DIR`` names the folder that holds the runs themselves.
-"""
 import os
 from pathlib import Path
 
@@ -20,7 +13,6 @@ def _environ(environ):
 
 
 def repo_slug(repo):
-    """The folder name of a repository, the part of a path that tells repositories apart."""
     return Path(str(repo)).name
 
 
@@ -34,7 +26,6 @@ def _explicit_root(workflow_name, environ):
 
 
 def new_run_parent(workflow_name, repo, environ=None):
-    """The folder in which a new run of ``repo`` is created."""
     environ = _environ(environ)
     explicit = _explicit_root(workflow_name, environ)
     if explicit is not None:
@@ -50,12 +41,6 @@ def _repo_of(run_path):
 
 
 def find_run(workflow_name, name, repo=None, environ=None):
-    """The folder of the run called ``name``, or where it would be when it does not exist.
-
-    With a repository the run is looked up for it: first in its own folder, then in the old flat folder
-    when that run belongs to the same repository. Without one (a command run outside any repository) it
-    is looked up under every repository, and two runs with the same name are an error.
-    """
     if not valid_name(name):
         raise RunError("bad run name: {0}".format(name))
     environ = _environ(environ)
@@ -88,14 +73,12 @@ def pending_root(workflow_name, environ=None):
 
 
 def pending_dir(workflow_name, repo, name, environ=None):
-    """The folder of the pending plan ``name`` of ``repo``."""
     if not valid_name(name):
         raise RunError("bad run name: {0}".format(name))
     return pending_root(workflow_name, environ) / repo_slug(repo) / name
 
 
 def list_pending(workflow_name, repo, environ=None):
-    """The names of the pending plans of ``repo``, sorted."""
     folder = pending_root(workflow_name, environ) / repo_slug(repo)
     if not folder.is_dir():
         return []

@@ -1,5 +1,3 @@
-"""Keep the machine-wide store of agent tasks, one folder per task, under the BKF state directory."""
-
 from __future__ import annotations
 
 import contextlib
@@ -32,9 +30,7 @@ FIELDS = (
 )
 STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 TITLE_LIMIT = 120
-# The title a session task takes from its window name or its first prompt.
 SESSION_TITLE_LIMIT = 80
-# Written once the legacy statuses (done, review) are migrated; its dot name keeps list_tasks from reading it.
 MIGRATED_MARKER = ".migrated-statuses"
 
 _ID = re.compile(r"[a-z0-9-]{1,64}")
@@ -46,7 +42,7 @@ _BREAK = re.compile(r"[\r\n\v\f\x1c-\x1e\x85  ]")
 
 
 class TaskError(Exception):
-    """Base class of every error this module raises."""
+    pass
 
 
 class InvalidId(TaskError):
@@ -114,7 +110,6 @@ class TaskList:
 
 
 def store_dir(environ: Any = os.environ) -> Path:
-    """Return the store folder: BKF_TASKS_DIR, else XDG_STATE_HOME, else ~/.local/state."""
     explicit = environ.get("BKF_TASKS_DIR")
     if explicit:
         return Path(explicit)
@@ -130,12 +125,10 @@ def is_valid_id(text: Any) -> bool:
 
 
 def repo_identity(path: str | os.PathLike[str]) -> str:
-    """Return the folder holding the git common dir, so linked worktrees share one identity."""
     return git_repo(path) or str(Path(path).resolve())
 
 
 def git_repo(path: str | os.PathLike[str]) -> str | None:
-    """Return the repository identity of a directory inside git, or None outside a repository."""
     try:
         result = subprocess.run(
             ["git", "-C", str(path), "rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -238,7 +231,6 @@ def update(
 
 
 def edit(store: Path, task_id: str, *, title: str | None = None, body: str | None = None) -> Task:
-    """Replace a todo task's title and/or body through the store's locked atomic update path."""
     def change(task: Task) -> None:
         if task.status != "todo":
             raise InvalidValue(f"task {task.id} is {task.status}; only todo tasks can be edited")
@@ -285,7 +277,6 @@ def delete(store: Path, task_id: str) -> None:
         bump(store)
 
 
-# Transitions: pure functions that change a Task in place; store.update writes the result.
 
 def start(
     task: Task,
@@ -294,14 +285,9 @@ def start(
     worktree: dict[str, Any] | None = None,
     run_dir: str | None = None,
 ) -> None:
-    """Begin a run on the task. A working task may begin again (a rerun): that clears its attention.
-
-    An ended task begins again when its session is resumed. A to-merge task may begin too, as a safety net for a task that a session left in to-merge after landing.
-    The command refuses it while the task still holds an entry in the merge queue (bkf_task does that check).
-    """
     _require(task, ("todo", "working", "failed", "to-merge", "ended"), "working")
     if task.status == "ended":
-        task.note = None  # the note says why it ended, which is no longer so
+        task.note = None
     task.status = "working"
     task.attention = None
     task.exit = None
@@ -316,10 +302,6 @@ def start(
 
 
 def end(task: Task, *, note: str) -> None:
-    """The task's session is over without landing: ended, with the reason as its note.
-
-    A working task ends, and so does a to-merge task whose window is gone (task_reap): nothing is left to land it.
-    """
     _require(task, ("working", "to-merge"), "ended")
     task.status = "ended"
     task.attention = None
@@ -327,21 +309,18 @@ def end(task: Task, *, note: str) -> None:
 
 
 def enter_merge(task: Task) -> None:
-    """The task joins the merge queue: to-merge, with no attention (the queue is its wait)."""
     _require(task, ("todo", "working", "failed", "to-merge"), "to-merge")
     task.status = "to-merge"
     task.attention = None
 
 
 def merge_failed(task: Task, *, note: str, now: datetime | None) -> None:
-    """The task left the merge queue with a reason: working again, with the merge-failed attention."""
     _require(task, ("todo", "working", "failed", "to-merge"), "working")
     task.status = "working"
     task.attention = {"reason": "merge-failed", "since": _stamp(now), "note": note}
 
 
 def leave_merge(task: Task) -> None:
-    """The task left the merge queue, on purpose or by a land: working, with no attention."""
     _require(task, ("todo", "working", "failed", "to-merge"), "working")
     task.status = "working"
     task.attention = None
@@ -368,14 +347,8 @@ def clear_attention(task: Task) -> None:
     task.attention = None
 
 
-# Internal helpers.
 
 def _ensure_migrated(store: Path) -> None:
-    """Migrate the legacy statuses once: done tasks are deleted, review tasks become working.
-
-    The marker file records that it ran, so later reads stop here at one stat call. A store that does not
-    exist yet is left alone; the first write creates it and the next read migrates nothing.
-    """
     store = Path(store)
     if not store.is_dir() or (store / MIGRATED_MARKER).exists():
         return
@@ -421,11 +394,6 @@ def _normalize_title(title: str) -> str:
 
 
 def title_from_text(text: str) -> str | None:
-    """Return a task title from free text: the first line that has words, without leading markdown marks.
-
-    Leading `#` marks and spaces are removed, runs of whitespace collapse to one space, and a title longer than
-    SESSION_TITLE_LIMIT characters ends with an ellipsis. None when no line has words.
-    """
     for line in str(text).splitlines():
         words = _LEADING_MARKS.sub("", line)
         title = " ".join(words.split())
@@ -578,7 +546,6 @@ def write_atomic(path: Path, text: str) -> None:
 
 
 def bump(store: Path) -> None:
-    """Raise the store generation by one; every write of the store calls it under the lock."""
     write_atomic(store / "generation", f"{generation(store) + 1}\n")
 
 
@@ -587,7 +554,6 @@ _HELD: set[str] = set()
 
 @contextmanager
 def locked(store: Path) -> Iterator[None]:
-    """Hold the store's write lock. Re-entrant in one process, so a caller may hold it around several writes."""
     store = Path(store)
     key = str(store.resolve())
     if key in _HELD:
@@ -607,7 +573,6 @@ def locked(store: Path) -> Iterator[None]:
         os.close(fd)
 
 
-# Session ids: a Claude session id is a path-safe word; the task of a session is found from its window, not from a file.
 
 def is_valid_session_id(text: Any) -> bool:
     return isinstance(text, str) and _SESSION.fullmatch(text) is not None

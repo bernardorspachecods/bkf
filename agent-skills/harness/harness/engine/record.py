@@ -1,13 +1,3 @@
-"""Copy a run folder into a repository record and remove it after verification.
-
-    keep_record(run_dir, repo, kind, name, exclusions=())
-
-Exclusions are filename or path component patterns, such as ``*.events.jsonl``
-and ``status.log``. The copy is compared with the source using the same patterns.
-An existing destination or a failed comparison raises ``RecordError`` and leaves
-the run folder intact. Success prints and returns ``Kept in <dest>; removed <run>``.
-"""
-
 import fnmatch
 import os
 import re
@@ -16,7 +6,7 @@ from pathlib import Path
 
 
 class RecordError(Exception):
-    """A record could not be copied and verified."""
+    pass
 
 
 def _excluded(relative, patterns):
@@ -79,7 +69,6 @@ def _matches(source, destination, exclusions):
 
 
 def keep_record(run_dir, repo, kind, name, exclusions=()):
-    """Keep a verified copy of ``run_dir`` at ``repo/records/kind/name``."""
     if any(not re.fullmatch(r"[A-Za-z0-9._-]+", value) or value in (".", "..")
            for value in (kind, name)):
         raise RecordError("kind and name must be simple path components")

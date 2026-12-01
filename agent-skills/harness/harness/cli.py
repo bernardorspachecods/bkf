@@ -77,10 +77,6 @@ _STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 @contextmanager
 def _stop_on_signals():
-    """Turn a stop signal into SystemExit(128 + signal), so the running command's group is ended on the way out.
-
-    The first signal ignores the others, so that a second Ctrl-C cannot cut the cleanup short.
-    """
     previous = {}
 
     def stop(signum, frame):
@@ -91,7 +87,6 @@ def _stop_on_signals():
 
     for signum in _STOP_SIGNALS:
         if signal.getsignal(signum) == signal.SIG_IGN:
-            # Started with the signal ignored (nohup, a background shell): the run keeps that, as it did before.
             continue
         previous[signum] = signal.signal(signum, stop)
     try:
@@ -102,7 +97,6 @@ def _stop_on_signals():
 
 
 def _announce(command):
-    # Flushed before the command starts: a slow command must show what runs while it runs.
     print("$ " + command, flush=True)
 
 

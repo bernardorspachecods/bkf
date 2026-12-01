@@ -237,11 +237,9 @@ class BridgeTests(unittest.TestCase):
         )
 
     def commit_base(self):
-        # A receipt names the checkout's tree, which needs a commit to read HEAD from; a real checkout always has one.
         self.git("commit", "-q", "-m", "unit base")
 
     def test_gate_request_runs_the_gate_and_writes_a_green_receipt(self):
-        # The unit folder sits outside the checkout, so writing the receipt does not change the tree.
         unit = self.root / "unit"
         self.commit_base()
         commands = ["printf gate-ok", "bash -c 'exit 0'"]

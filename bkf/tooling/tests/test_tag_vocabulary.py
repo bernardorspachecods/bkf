@@ -78,7 +78,7 @@ class TagVocabularyTests(unittest.TestCase):
 
         line = next(line for line in output.splitlines() if "TAG_UNKNOWN" in line)
         self.assertIn("closest tags: `thesis`", line)
-        self.assertLessEqual(line.count("`") // 2, 4)  # the tag itself plus at most three suggestions
+        self.assertLessEqual(line.count("`") // 2, 4)
         self.assertNotIn("`zoo`", line)
 
     def test_synonym_names_its_canonical_tag(self) -> None:

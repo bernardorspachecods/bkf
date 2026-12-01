@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""Probe video metadata and extract frames at an auto-scaled fps.
-
-Auto-fps targets a frame budget, not a fixed rate. Token cost scales with frame
-count, so budget-by-duration keeps short videos dense and long videos capped.
-When a user-specified range is passed, focused-mode budgets denser (they are
-zooming in for detail).
-"""
 from __future__ import annotations
 
 import json
@@ -22,21 +15,9 @@ from runtime import configure_stdio, run_text, diagnostic
 
 MAX_FPS = 2.0
 SCENE_THRESHOLD = 0.20
-# Keep scene-detection results once we have at least this many distinct shots.
-# Below this the video is effectively static (screen recording, talking head),
-# so we fall back to uniform sampling. Matching the reference fork's behaviour,
-# this is a low floor — NOT the frame budget — so normal videos with cuts use
-# the (single-pass) scene engine instead of paying for a wasted second decode.
 SCENE_MIN_FRAMES = 8
-# Below this many decoded keyframes a clip is too sparse for keyframe coverage
-# (very short or oddly encoded), so the cheap tier falls back to uniform.
 KEYFRAME_MIN = 4
 MAX_READ_DIMENSION = 1998
-# Frame-delta dedup: downscale each frame to a DEDUP_THUMB x DEDUP_THUMB
-# RGB thumbnail and treat two frames as near-identical when their mean
-# per-channel difference (0-255) is at or below DEDUP_THRESHOLD. This catches
-# held slides, but subtle code/text changes can be missed at this thumbnail size. Unlike a within-frame
-# perceptual hash, this distinguishes flat frames (solid slides, fades) by color.
 DEDUP_THUMB = 16
 DEDUP_THRESHOLD = 2.0
 SHOWINFO_TS_RE = re.compile(r"pts_time:([^\s]+)")
@@ -56,7 +37,6 @@ def _clamp_fps(fps: float, duration_seconds: float, max_frames: int) -> tuple[fl
 
 
 def parse_time(value: str | float | int | None) -> float | None:
-    """Parse a finite non-negative SS, MM:SS, or HH:MM:SS time."""
     if value is None or str(value).strip() == "":
         return None
     try:
@@ -96,9 +76,6 @@ def get_metadata(video_path: str) -> dict:
             raise ValueError()
         video = next((s for s in streams if s.get("codec_type") == "video"), {})
         audio = next((s for s in streams if s.get("codec_type") == "audio"), {})
-        # Some containers include a nonzero start PTS in format.duration.
-        # Stream durations describe elapsed source time and avoid overestimating
-        # a three-second clip whose first packet starts at seven seconds.
         elapsed = [float(s['duration']) for s in (video, audio) if s.get('duration') not in (None, 'N/A')]
         duration = max(elapsed) if elapsed else float(fmt.get('duration'))
         if any(not math.isfinite(d) or d <= 0 for d in elapsed) or not math.isfinite(duration) or duration <= 0:
@@ -117,7 +94,6 @@ def _sync_option(executable: str) -> tuple[str, str]:
     result = run_text([executable, "-hide_banner", "-h", "full"], timeout=30)
     if result.returncode == 0:
         help_text = result.stdout + result.stderr
-        # FFmpeg 9 lists options with stream specifiers, e.g. "-fps_mode[:<stream_spec>]".
         if re.search(r"(?m)^\s*-fps_mode\b", help_text):
             return "-fps_mode", "vfr"
         if re.search(r"(?m)^\s*-vsync\b", help_text):
@@ -144,7 +120,6 @@ def validate_controls(resolution, max_frames, start_seconds, end_seconds, fps=No
 def _emitted_frames(files, stderr, offset, reason):
     try:
         stamps = [float(m.group(1)) for m in SHOWINFO_TS_RE.finditer(stderr)]
-        # FFmpeg may log an extra filtered frame before an output cap stops it.
         if len(stamps) < len(files) or any(not math.isfinite(t) for t in stamps):
             raise ValueError()
         if any(b < a for a, b in zip(stamps, stamps[1:])):
@@ -156,7 +131,6 @@ def _emitted_frames(files, stderr, offset, reason):
 
 
 def auto_fps(duration_seconds: float, max_frames: int = 100) -> tuple[float, int]:
-    """Pick fps that targets a sensible frame budget for full-video scans."""
     if duration_seconds <= 0:
         return 1.0, 1
 
@@ -164,9 +138,9 @@ def auto_fps(duration_seconds: float, max_frames: int = 100) -> tuple[float, int
         target = min(max_frames, max(12, int(round(duration_seconds))))
     elif duration_seconds <= 60:
         target = min(max_frames, 40)
-    elif duration_seconds <= 180:  # 3 min
+    elif duration_seconds <= 180:
         target = min(max_frames, 60)
-    elif duration_seconds <= 600:  # 10 min
+    elif duration_seconds <= 600:
         target = min(max_frames, 80)
     else:
         target = max_frames
@@ -175,7 +149,6 @@ def auto_fps(duration_seconds: float, max_frames: int = 100) -> tuple[float, int
 
 
 def auto_fps_focus(duration_seconds: float, max_frames: int = 100) -> tuple[float, int]:
-    """Denser budget for user-specified ranges — they are zooming in for detail."""
     if duration_seconds <= 0:
         return min(MAX_FPS, 2.0), 2
 
@@ -210,8 +183,6 @@ def extract(
     out_dir.mkdir(parents=True, exist_ok=True)
     for existing in out_dir.glob("frame_*.jpg"):
         existing.unlink()
-    # Accurate input seeking resets t relative to the seek point. select keeps
-    # the first real frame in each time bucket; fps would shift the pixels.
     vf = (f"select='isnan(prev_selected_t)+gt(floor(t*{rate:.17g}),"
           f"floor(prev_selected_t*{rate:.17g}))',{_scale_filter(resolution)},showinfo")
     result = run_text([
@@ -237,13 +208,6 @@ def extract_scene_candidates(
     end_seconds: float | None = None,
     threshold: float = SCENE_THRESHOLD,
 ) -> list[dict]:
-    """Extract first frame plus ffmpeg scene-change frames.
-
-    When ``max_frames`` is set, ``-frames:v`` lets ffmpeg stop decoding once it
-    has emitted that many frames (early exit) and avoids writing extras that we
-    would only delete afterwards. ``None`` (uncapped "complete" detail) keeps
-    every detected shot, as the user explicitly opted in.
-    """
     validate_controls(resolution, max_frames, start_seconds, end_seconds)
     if shutil.which("ffmpeg") is None:
         raise SystemExit("ffmpeg is not installed. Install with: brew install ffmpeg")
@@ -287,10 +251,6 @@ def extract_scene_candidates(
 
 
 def _even_indices(count: int, n: int) -> list[int]:
-    """Indices of ``n`` evenly-spaced items out of ``count`` (first + last kept).
-
-    ``n >= count`` returns every index; ``n == 1`` returns just the first.
-    """
     if n >= count:
         return list(range(count))
     if n <= 1:
@@ -299,9 +259,6 @@ def _even_indices(count: int, n: int) -> list[int]:
 
 
 def parse_timestamps(value: str | None) -> list[float]:
-    """Parse a comma-separated list of times (SS, MM:SS, HH:MM:SS) into a
-    sorted, de-duplicated list of seconds. Empty/blank tokens are skipped;
-    an unparseable token raises (via :func:`parse_time`)."""
     if not value:
         return []
     out: list[float] = []
@@ -316,11 +273,6 @@ def parse_timestamps(value: str | None) -> list[float]:
 
 
 def merge_frames(primary: list[dict], pinned: list[dict]) -> list[dict]:
-    """Combine two frame lists into one chronological list and reindex 0..n-1.
-
-    ``pinned`` frames (transcript cues) are never dropped — this is a plain
-    union, so the cap is enforced upstream by reserving budget for the cues.
-    """
     merged = sorted([*primary, *pinned], key=lambda f: f["timestamp_seconds"])
     for i, frame in enumerate(merged):
         frame["index"] = i
@@ -336,14 +288,6 @@ def extract_at_timestamps(
     start_seconds: float | None = None,
     end_seconds: float | None = None,
 ) -> tuple[list[dict], dict]:
-    """Grab exactly one frame at each requested timestamp (transcript cues).
-
-    Timestamps are absolute source seconds. Any falling outside an active
-    ``[start, end]`` focus window are dropped. Files use a ``cue_*.jpg`` prefix
-    so they sit alongside detail-engine ``frame_*.jpg`` output without either
-    clobbering the other. When more cues than ``max_frames`` survive, they are
-    even-sampled (first + last kept) before extraction.
-    """
     validate_controls(resolution, max_frames, start_seconds, end_seconds)
     if shutil.which("ffmpeg") is None:
         raise SystemExit("ffmpeg is not installed. Install with: brew install ffmpeg")
@@ -395,13 +339,6 @@ def extract_at_timestamps(
 
 
 def _even_sample(candidates: list[dict], n: int) -> list[dict]:
-    """Pick ``n`` evenly-spaced candidates (always including first and last),
-    delete the JPEGs we drop, and reindex the survivors 0..len-1.
-
-    Shared by every capped engine so all detail modes sample the same way:
-    detect all candidates across the full range, then thin down to the cap.
-    ``n >= len(candidates)`` keeps everything (the uncapped / under-cap case).
-    """
     selected = [candidates[i] for i in _even_indices(len(candidates), n)]
 
     keep_paths = {sel["path"] for sel in selected}
@@ -417,23 +354,12 @@ def _even_sample(candidates: list[dict], n: int) -> list[dict]:
 
 
 def _frame_delta(a: bytes, b: bytes) -> float:
-    """Mean absolute per-pixel difference (0-255) between two RGB
-    thumbnails. Mismatched lengths are treated as maximally different so a
-    decode hiccup never collapses distinct frames."""
     if not a or len(a) != len(b):
         return float("inf")
     return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
 
 
 def _thumb_frames(paths: list[Path]) -> list[bytes]:
-    """Decode every frame in ``paths`` to a small RGB thumbnail via one
-    ffmpeg pass over the JPEG sequence.
-
-    ffmpeg does the pixel decode (keeps us pure-stdlib); we slice the raw
-    RGB stream into one ``DEDUP_THUMB``-square thumbnail per frame.
-    Fail-open: any ffmpeg error, an unrecognized name, or a byte-count mismatch
-    returns ``[]`` so the caller skips dedup rather than breaking extraction.
-    """
     if not paths:
         return []
     paths = [Path(p) for p in paths]
@@ -470,13 +396,6 @@ def _thumb_frames(paths: list[Path]) -> list[bytes]:
 def dedupe_perceptual(
     candidates: list[dict], threshold: float = DEDUP_THRESHOLD
 ) -> tuple[list[dict], int]:
-    """Drop near-identical frames from a chronological candidate list.
-
-    Thumbnails the extracted JPEGs and greedily removes frames whose mean
-    per-pixel difference from the last kept one is within ``threshold``. Returns
-    ``(survivors, dropped_count)``; a no-op (unchanged list) when thumbnails are
-    unavailable or there are fewer than two candidates.
-    """
     if len(candidates) <= 1:
         return candidates, 0
     thumbs = _thumb_frames([Path(c["path"]) for c in candidates])
@@ -486,11 +405,6 @@ def dedupe_perceptual(
 def _dedupe_by_deltas(
     candidates: list[dict], thumbs: list[bytes], threshold: float = DEDUP_THRESHOLD
 ) -> tuple[list[dict], int]:
-    """Greedily drop frames within ``threshold`` mean per-pixel difference of the
-    last *kept* frame. Deletes dropped JPEGs and reindexes survivors 0..n-1 (same
-    cleanup contract as :func:`_even_sample`). Fail-open: if ``thumbs`` does not
-    line up 1:1 with ``candidates``, return them unchanged.
-    """
     if len(thumbs) != len(candidates) or len(candidates) <= 1:
         return candidates, 0
 
@@ -525,18 +439,6 @@ def extract_scene_or_uniform(
     end_seconds: float | None = None,
     dedup: bool = True,
 ) -> tuple[list[dict], dict]:
-    """Prefer scene selection, falling back to uniform only when the video is
-    effectively static (fewer than ``SCENE_MIN_FRAMES`` detected shots).
-
-    Scene cuts are detected across the *whole* range (uncapped), near-identical
-    frames are dropped (:func:`dedupe_perceptual`, unless ``dedup`` is False),
-    and the survivors are even-sampled down to ``max_frames`` via
-    :func:`_even_sample`, exactly like the keyframe engine. This costs a full
-    decode, but it guarantees coverage spans the entire clip — capping detection
-    with ``-frames:v`` instead would keep only the first ``max_frames`` cuts and
-    drop the tail of long videos (and could even fall below ``SCENE_MIN_FRAMES``
-    and misfire the uniform fallback on a cut-heavy clip).
-    """
     scene_frames = extract_scene_candidates(
         video_path,
         out_dir,
@@ -590,14 +492,6 @@ def extract_keyframes(
     end_seconds: float | None = None,
     dedup: bool = True,
 ) -> tuple[list[dict], dict]:
-    """Decode only keyframes (I-frames) — the cheap, near-instant tier.
-
-    ``-skip_frame nokey`` makes ffmpeg reconstruct only keyframes, skipping all
-    P/B frames. Encoders emit keyframes at scene cuts, so these already
-    approximate "distinct moments". Near-identical frames are dropped
-    (:func:`dedupe_perceptual`, unless ``dedup`` is False); over-cap →
-    even-sample first→last; too few keyframes → uniform fallback.
-    """
     validate_controls(resolution, max_frames, start_seconds, end_seconds)
     if shutil.which("ffmpeg") is None:
         raise SystemExit("ffmpeg is not installed. Install with: brew install ffmpeg")
@@ -633,7 +527,6 @@ def extract_keyframes(
         print(f"[watch] no keyframe candidates; trying normal decoding. {diagnostic(result.stderr, 700)}", file=sys.stderr)
     candidates = _emitted_frames(files, result.stderr, start_seconds or 0.0, "keyframe")
 
-    # Too few keyframes → uniform fallback over the same range.
     if len(candidates) < KEYFRAME_MIN:
         for cand in candidates:
             try:
@@ -668,8 +561,6 @@ def extract_keyframes(
             "fallback": True,
         }
 
-    # Detect-all, drop near-duplicates, then even-sample down to the cap (first +
-    # last always kept). ``max_frames is None`` (uncapped) keeps every keyframe.
     candidate_count = len(candidates)
     deduped, n_dropped = dedupe_perceptual(candidates) if dedup else (candidates, 0)
     cap = len(deduped) if max_frames is None else max_frames

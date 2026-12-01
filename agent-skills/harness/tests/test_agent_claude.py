@@ -39,7 +39,6 @@ class ClaudeBackendTests(unittest.TestCase):
         self.prompt.write_text("do the thing\n", encoding="utf-8")
         self.arg_log = self.root / "args.json"
         self.input_log = self.root / "input.bin"
-        # The tests never read the real user's Claude settings.
         self.config = self.root / "claude-config"
         self.config.mkdir()
         self.saved_config = os.environ.get("CLAUDE_CONFIG_DIR")

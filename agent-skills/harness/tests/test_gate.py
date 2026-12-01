@@ -368,7 +368,6 @@ class GateInterruptTests(unittest.TestCase):
         self.assertTrue(_wait_until(lambda: _read_pid(child_file) is not None), "the command did not start")
         parent, child = _read_pid(parent_file), _read_pid(child_file)
 
-        # The command ignores TERM, so the cleanup waits its grace period; the second signal lands inside it.
         process.send_signal(signal.SIGINT)
         time.sleep(0.3)
         process.send_signal(signal.SIGINT)
@@ -387,7 +386,6 @@ class GateInterruptTests(unittest.TestCase):
         process = self.start_cli(self.root / "finished-leftover", command)
         self.assertTrue(_wait_until(lambda: _read_pid(child_file) is not None), "the command did not start")
         parent, child = _read_pid(parent_file), _read_pid(child_file)
-        # The command has ended and been reaped once its shell is gone; the cleanup then waits for the child.
         self.assertTrue(_wait_until(lambda: not _process_exists(parent)), "command shell did not end")
 
         process.send_signal(signal.SIGINT)
@@ -442,7 +440,6 @@ class GateInterruptTests(unittest.TestCase):
         self.addCleanup(_stop_process, process)
         self.assertTrue(_wait_until(started.exists), "the command did not start")
 
-        # The command is running, so the CLI has already decided what to do with the signal.
         process.send_signal(signum)
         go.touch()
         _, stderr = process.communicate(timeout=30)

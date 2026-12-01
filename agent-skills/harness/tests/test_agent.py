@@ -234,7 +234,6 @@ class AgentCliTests(unittest.TestCase):
         base_file = self.root / "base"
         base_file.write_text(tree + "\n", encoding="utf-8")
         subprocess.run(["git", "-C", str(self.root), "commit", "-q", "-m", "unit base"], check=True)
-        # The brief, the receipt and the gate output sit outside the checkout, so the tree the receipt names is stable.
         outside = tempfile.TemporaryDirectory()
         self.addCleanup(outside.cleanup)
         brief = pathlib.Path(outside.name) / "brief.md"
@@ -278,7 +277,6 @@ class AgentCliTests(unittest.TestCase):
         patched = dict(self.env)
         patched.update(environment)
         with mock.patch.dict(os.environ, patched, clear=True):
-            # Pinned: HARNESS_BACKEND in the caller's environment must not pick the real claude CLI for the fake codex.
             return agent.run_agent(
                 str(self.root), str(self.prompt), str(self.prefix), "gpt-test", "high", backend="codex"
             )

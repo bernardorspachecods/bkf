@@ -1,5 +1,3 @@
-"""Tests task_tmux: the exact tmux, git and osascript calls with a fake runner, and placement on a throwaway tmux server."""
-
 from __future__ import annotations
 
 import contextlib
@@ -25,7 +23,7 @@ def wrapped(command: str) -> str:
     return f'{command}; exec "${{SHELL:-/bin/zsh}}" -l'
 
 
-REPOS = {  # directory -> git common dir; the repository key is the folder holding it
+REPOS = {
     "/work/a": "/work/a/.git",
     "/work/a-wt": "/work/a/.git",
     "/work/b": "/work/b/.git",
@@ -33,8 +31,6 @@ REPOS = {  # directory -> git common dir; the repository key is the folder holdi
 
 
 class FakeTmux:
-    """A runner that records every call and answers the calls the module makes."""
-
     def __init__(self, *, clients: str = "", attached_clients: str = "", pane_path: str = "/work/a",
                  listing: str = "", session_exists: bool = True, focus_output: str = "",
                  fail: dict[str, Result] | None = None):
@@ -92,13 +88,11 @@ def open_inside(runner, *, directory="/work/a", environ=None, **kwargs):
 
 
 def new_window_args(runner: FakeTmux) -> list[str]:
-    """The arguments of the new-window call, without the program and any socket prefix."""
     args = next(args for args in runner.tmux_commands() if "new-window" in args)
     return args[3:] if args[1] == "-L" else args[1:]
 
 
 def place_of(args: list[str]) -> list[str]:
-    """The placement arguments of a new-window call: after -F's format, before -n or -c."""
     return args[5:args.index("-n")] if "-n" in args else args[5:args.index("-c")]
 
 
@@ -309,8 +303,6 @@ def pane(session: str, attached: int, window_id: str, index: int, path: str) -> 
 
 
 class OutsideTmuxSessionTests(unittest.TestCase):
-    """Outside tmux, a launch joins the windows of its repository in whichever session holds them."""
-
     def setUp(self):
         patcher = patch.dict(os.environ, {}, clear=False)
         patcher.start()
@@ -440,8 +432,6 @@ class RepositoryNameTests(unittest.TestCase):
 
 
 class SendKeysTests(unittest.TestCase):
-    """send_keys: the exact send-keys calls, with a runner that records them and answers with self.answer."""
-
     def setUp(self):
         self.calls: list[list[str]] = []
         self.answer = Result(0, "", "")
@@ -623,7 +613,6 @@ class RealTmuxTests(unittest.TestCase):
         self.assertIn(window.window_id, ids)
 
     def placement(self, caller_dir: str, target: str, others: list[tuple[str, str]]) -> str:
-        """Start a server whose caller window is in caller_dir, add the others, open a window for target."""
         subprocess.run(["tmux", "-L", self.sock, "kill-server"], capture_output=True, check=False)
         self.tmux("new-session", "-d", "-s", "main", "-n", "caller", "-c", caller_dir, "sleep 600")
         for name, directory in others:
@@ -667,11 +656,9 @@ class RealTmuxTests(unittest.TestCase):
                          "caller,p1,p2,new,p3")
 
     def typing_window(self, marker: str) -> None:
-        """A window whose program is `cat` writing what it reads into marker: each line typed shows up there."""
         self.tmux("new-session", "-d", "-s", "chat", "-n", "w", f'cat > "{marker}"')
 
     def read_until(self, path: str, expected: str) -> str:
-        """Poll until the file holds expected, then return its text; a file that never does returns what it holds."""
         text = ""
         for _ in range(100):
             if os.path.exists(path):

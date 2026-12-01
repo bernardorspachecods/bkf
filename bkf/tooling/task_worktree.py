@@ -1,5 +1,3 @@
-"""Create or reuse the git worktree of a task, under the main checkout's .claude/worktrees folder."""
-
 from __future__ import annotations
 
 import os
@@ -21,7 +19,7 @@ PREPARABLE_STATUSES = ("todo", "working", "failed")
 
 
 class WorktreeError(TaskError):
-    """A refused worktree: printed after 'bkf task: ' by the command."""
+    pass
 
 
 @dataclass
@@ -32,7 +30,6 @@ class Prepared:
 
 
 def slug(title: str, task_id: str) -> str:
-    """Return the folder and branch name of a task: its title folded to a-z0-9, then the id's last 4 characters."""
     folded = unicodedata.normalize("NFKD", title)
     folded = "".join(char for char in folded if not unicodedata.combining(char))
     words = re.sub(r"[^a-z0-9]+", "-", folded.lower()).strip("-")[:SLUG_LIMIT].rstrip("-")
@@ -40,7 +37,6 @@ def slug(title: str, task_id: str) -> str:
 
 
 def prepare(store: Path, task_id: str, *, base: str | None = None) -> Prepared:
-    """Create the task's worktree, or reuse it, and record it on the task."""
     task = task_store.read(store, task_id)
     if task.status not in PREPARABLE_STATUSES:
         raise WorktreeError(f"a worktree needs a todo, working or failed task, and {task.id} is {task.status}")
@@ -145,7 +141,6 @@ def _describe(path: str, entry: dict[str, Any] | None) -> str:
 
 
 def _ignore(repo: str, name: str) -> None:
-    """Keep the worktree folder out of git status, unless a rule already ignores it."""
     relative = (WORKTREE_DIR / name).as_posix()
     if _git(repo, "check-ignore", "-q", relative).returncode == 0:
         return

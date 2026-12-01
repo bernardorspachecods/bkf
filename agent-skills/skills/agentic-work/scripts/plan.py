@@ -1,4 +1,3 @@
-"""Sequential plan workflow for the harness pipeline."""
 from contextlib import contextmanager
 import os
 import shutil
@@ -170,7 +169,6 @@ class PlanWorkflow(Workflow):
         self._refuse_lint_errors(plan_inputs.run_lint_errors(run.path, run.checkout))
 
     def _isolate(self, ctx):
-        """Give the run a worktree of its own, on the branch plan/<name>, and set it up as the repository says."""
         source = ctx.values.get("--from")
         dirty = [] if source else uncommitted(ctx.repo)
         if dirty:
@@ -191,7 +189,6 @@ class PlanWorkflow(Workflow):
             raise
 
     def _checkpoint(self, ctx, label):
-        """Commit what a unit or an integration left in the run's worktree, so each is one commit on the branch."""
         if not (ctx.run.path / "tree").is_dir():
             return
         try:
@@ -244,7 +241,6 @@ class PlanWorkflow(Workflow):
                 )
 
     def _consume_pending(self, ctx, goal):
-        """Move the pending plan this run started from into the run, so one copy stays the current one."""
         folder = pending_dir("plan", ctx.repo, ctx.run.name)
         if not folder.is_dir() or Path(goal).resolve() != (folder / "goal.md").resolve():
             return
@@ -339,7 +335,6 @@ class PlanWorkflow(Workflow):
         return steps
 
     def regression(self, ctx, label):
-        """Run the plan's `regression.gate` in the run's checkout; the failure text, or None when it passes."""
         commands = plan_inputs.regression_commands(ctx.run.path)
         if not commands:
             return None

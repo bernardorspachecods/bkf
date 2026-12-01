@@ -1,4 +1,3 @@
-"""Board and record behavior for sequential plan runs."""
 import contextlib
 import io
 import unittest

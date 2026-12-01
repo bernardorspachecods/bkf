@@ -19,10 +19,8 @@ from pathlib import Path
 DEFAULT_ROOT = Path.home() / ".claude" / "projects"
 DEFAULT_DAYS = 14
 DEFAULT_TOP = 10
-# Claude Code shows the agent only a preview of a Bash result above 30000 characters.
 DEFAULT_MAX_CHARS = 28000
 
-# A signal is shown only above its threshold.
 LONG_CONTEXT_TOKENS = 200_000
 PREFIX_TOKENS = 40_000
 BIG_RESULT_CHARS = 20_000
@@ -31,7 +29,6 @@ REREADS_MIN = 3
 ERROR_RUN_MIN = 3
 INTERRUPTIONS_MIN = 1
 
-# Weight per token kind, in input-token equivalents.
 W_INPUT = 1.0
 W_CACHE_WRITE_5M = 1.25
 W_CACHE_WRITE_1H = 2.0
@@ -62,7 +59,7 @@ WEIGHT_NOTE = (
 
 
 class SessionError(Exception):
-    """A session id that matches no session or several."""
+    pass
 
 
 @dataclass
@@ -93,12 +90,12 @@ class FileScan:
     first_typed: str | None = None
     requests: list = field(default_factory=list)
     tool_calls: list = field(default_factory=list)
-    rereads: list = field(default_factory=list)  # (request, file name)
-    error_runs: list = field(default_factory=list)  # (request, tool, failures)
-    interruptions: list = field(default_factory=list)  # request numbers
-    typed: list = field(default_factory=list)  # request numbers
-    compactions: list = field(default_factory=list)  # (request, pre, post, trigger)
-    trail: list = field(default_factory=list)  # main file only, when kept
+    rereads: list = field(default_factory=list)
+    error_runs: list = field(default_factory=list)
+    interruptions: list = field(default_factory=list)
+    typed: list = field(default_factory=list)
+    compactions: list = field(default_factory=list)
+    trail: list = field(default_factory=list)
 
     @property
     def weight(self):
@@ -124,12 +121,11 @@ class Session:
 class Loaded:
     session: Session
     main: FileScan | None
-    subs: list  # FileScan per subagent file, in session.subs order
-    meta: list  # dict per subagent file, {} when missing
+    subs: list
+    meta: list
 
     @property
     def scans(self):
-        """(label prefix for evidence, scan) for every file of the session."""
         out = [("", self.main)] if self.main else []
         for path, scan in zip(self.session.subs, self.subs):
             out.append(("sub:%s " % path.stem[:12], scan))
@@ -247,17 +243,15 @@ def main_arg(data):
 
 
 class _Reader:
-    """State of one pass over the records of one file."""
-
     def __init__(self, scan, keep_trail):
         self.scan = scan
         self.keep_trail = keep_trail
         self.seen = set()
         self.current = 0
-        self.pending = []  # user trail events waiting for the request they start
-        self.calls = {}  # tool_use id -> ToolCall
-        self.reads = {}  # Read input -> file path, cleared by Edit/Write and compaction
-        self.run = None  # [tool, failures in a row, first request]
+        self.pending = []
+        self.calls = {}
+        self.reads = {}
+        self.run = None
 
     def record(self, rec):
         kind = rec.get("type")
@@ -607,7 +601,6 @@ def _event_line(event, context):
 
 
 def _priorities(events):
-    """Priority 1 to 4 of each trail event, in the order the brief gives."""
     levels = [4] * len(events)
     last_text = None
     for i, event in enumerate(events):
@@ -635,7 +628,6 @@ def _gap_kind(event):
 
 
 def _gap_marker(events, first, last):
-    """One line for the events left out between two kept lines (indices, inclusive)."""
     counts = {}
     for event in events[first:last + 1]:
         key = _gap_kind(event)
@@ -666,7 +658,6 @@ def _render(events, lines, keep):
 
 
 def _alternate(pool):
-    """The pool from its start and its end alternately: first, last, second, second to last..."""
     order = []
     low, high = 0, len(pool) - 1
     while low <= high:
@@ -683,12 +674,6 @@ def _size(out):
 
 
 def select_trail(events, lines, budget):
-    """The trail lines and gap markers that fit in budget characters, with their markers counted.
-
-    Priorities are added whole while they fit. The first one that does not fit keeps its
-    lines from the start and the end alternately, and the lower ones are dropped. The size
-    is measured on the output itself, markers included, so the result always fits.
-    """
     if not events:
         return []
     keep = [False] * len(lines)
@@ -789,7 +774,6 @@ def render_digest(loaded, max_chars):
     if _size(trail) > budget:
         trail = []
     text = fixed + "".join(line + "\n" for line in trail)
-    # Only a header longer than N reaches this cut: the trail is already sized to fit.
     return text if len(text) <= max_chars else fixed[:max_chars]
 
 

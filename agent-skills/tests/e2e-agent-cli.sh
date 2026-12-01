@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# End-to-end check of the agent CLI: bkf task, launch and hooks, the delegate scripts, the merge queue (bkf merge),
-# a plan run, and the bkf suites. No model is called and
-# nothing is written under the real home, the user's task store or the user's tmux server: the run uses a
-# sandbox home, a temporary task store and a throwaway tmux server (tmux -L <unique>), killed on exit.
-# Usage: agent-skills/tests/e2e-agent-cli.sh
-# Prints PASS <case>, FAIL <case>: <why> or SKIP <case>: <why>, one line per case. Exit 0 only when no case fails.
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -15,16 +9,13 @@ failed=0
 CASE= WHY=
 
 begin() { CASE=$1; WHY=; }
-# check WHY COMMAND...: records WHY when the command fails.
 check() { local why=$1; shift; "$@" >/dev/null 2>&1 || WHY="${WHY:+$WHY; }$why"; }
-# eq GOT WANT WHY: records WHY with both values when they differ.
 eq() { [ "$1" = "$2" ] || WHY="${WHY:+$WHY; }$3 (got '$1', expected '$2')"; }
 end() {
   if [ -z "$WHY" ]; then echo "PASS $CASE"; else echo "FAIL $CASE: $WHY"; failed=1; fi
 }
 skip() { echo "SKIP $1: $2"; }
 
-# ---- Preconditions: a case that cannot run here is SKIP with its reason.
 missing=
 command -v tmux >/dev/null || missing="tmux is not installed"
 command -v uv >/dev/null || missing="${missing:+$missing; }uv is not installed"
@@ -32,11 +23,9 @@ py=
 [ -z "$missing" ] && py="$(uv tool dir)/bkf-tooling/bin/python3"
 if [ -n "$missing" ]; then bkf_missing=$missing; elif [ ! -x "$py" ]; then bkf_missing="the bkf tool environment is missing ($py)"; else bkf_missing=; fi
 uv_tool_dir=$(uv tool dir 2>/dev/null)
-# Session names only: windows and the attached flag change whenever the user works in their own tmux.
 tmux_ls_before=$(command tmux ls -F '#{session_name}' 2>&1 | sort)
 real_tasks_before=$(ls -A "$real_tasks" 2>/dev/null | sort)
 
-# ---- Sandbox: a home of its own, a temporary task store, a throwaway tmux server, and fake agents first on PATH.
 work=$(mktemp -d "${TMPDIR:-/tmp}/e2e-agent-cli.XXXXXX")
 work=$(cd "$work" && pwd -P)
 sock="e2e-agent-cli-$$"
@@ -55,7 +44,6 @@ unset TMUX TMUX_PANE TERM_PROGRAM BKF_DELEGATED
 export PATH=$work/bin:$PATH
 
 if [ -z "$bkf_missing" ]; then
-  # The bkf shim runs this worktree's tooling, not the installed copy.
   cat >"$work/bin/bkf" <<SHIM
 #!/usr/bin/env bash
 PYTHONPATH="$bkf_root/bkf/tooling" exec "$py" -m bkf_cli "\$@"
@@ -63,7 +51,6 @@ SHIM
   chmod +x "$work/bin/bkf"
 fi
 
-# Fake Claude: records its call under $E2E/calls, then runs the behaviour a case wrote to $E2E/behave/claude.
 cat >"$work/bin/claude" <<'FAKE'
 #!/usr/bin/env bash
 prefix=$(mktemp "$E2E/calls/claude.XXXXXX")
@@ -78,7 +65,6 @@ if [ -f "$E2E/behave/claude" ]; then bash "$E2E/behave/claude" "$prefix"; fi
 FAKE
 chmod +x "$work/bin/claude"
 
-# Fake Codex: the fake the plan tests use (it records prompts, edits the checkout as FAKE_IMPLS says, and writes verdicts).
 python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import plan_test_support as p; sys.stdout.write(p._FAKE_CODEX)' \
   "$bkf_root/agent-skills/skills/agentic-work/tests" >"$work/bin/codex" 2>"$work/codex-fake.err" || true
 chmod +x "$work/bin/codex"
@@ -96,9 +82,7 @@ for k in sys.argv[2].split("."):
     v = None if v is None else v.get(k)
 print("" if v is None else v)' "$1" "$2"; }
 
-# A tmux call on the throwaway server only.
 t() { command tmux -L "$sock" "$@"; }
-# wait_for SECONDS COMMAND...: true once the command succeeds, false after the time.
 wait_for() {
   local secs=$1 i
   shift
@@ -106,7 +90,6 @@ wait_for() {
   "$@"
 }
 
-# A git repository with one commit and a tracked seed.txt, under the sandbox.
 mkrepo() {
   local dir=$work/repos/$1
   mkdir -p "$dir"
@@ -117,8 +100,6 @@ mkrepo() {
   printf '%s\n' "$dir"
 }
 
-# Tag a window with a task, as a launch or the session hook does: tag_window WINDOW TASK. The window's own
-# pane is the target, and task_of_pane reads the tag back from the pane.
 tag_window() {
   local pane
   pane=$(t display-message -p -t "$1" '#{pane_id}')
@@ -126,13 +107,11 @@ tag_window() {
 }
 task_of_pane() { t show-options -wqv -t "$1" @bkf_task; }
 
-# A bkf task id found by its title (the newest one).
 task_by_title() {
   bkf task list --json | python3 -c 'import json,sys
 found = [t for t in json.load(sys.stdin)["tasks"] if t["title"] == sys.argv[1]]
 print(found[-1]["id"] if found else "")' "$1"
 }
-# One field of a task: <task id> <dotted key>.
 field() {
   bkf task show "$1" --json | python3 -c 'import json,sys
 v = json.load(sys.stdin)
@@ -140,8 +119,6 @@ for k in sys.argv[1].split("."):
     v = None if v is None else v.get(k)
 print("" if v is None else v)' "$2"
 }
-# A new window of the main session that runs a script (text on $2, in a file of the run folder) with the
-# given VAR=value environment; the window stays after the script ends. Prints the window id.
 spawn() {
   local name=$1 dir=$2 text=$3 file kv
   shift 3
@@ -154,8 +131,6 @@ spawn() {
 }
 window_index() { t list-windows -t main -F '#{window_index} #{window_name}' | awk -v n="$1" '{name=substr($0, index($0, " ")+1)} name==n {print $1}'; }
 window_id_named() { t list-windows -t main -F '#{window_id} #{window_name}' | awk -v n="$1" '{name=substr($0, index($0, " ")+1)} name==n {print $1}'; }
-
-# ---- Cases.
 
 case_handoff() {
   begin "handoff from inside tmux"
@@ -326,7 +301,6 @@ case_merge_queue() {
   wt_a=$(field "$task_a" worktree.path); branch_a=$(field "$task_a" worktree.branch)
   wt_b=$(field "$task_b" worktree.path); branch_b=$(field "$task_b" worktree.branch)
   check "both tasks have a worktree and a branch" test -n "$wt_a" -a -n "$branch_a" -a -n "$wt_b" -a -n "$branch_b"
-  # Each session runs in a window that holds its task: the commands find the task there, with no id.
   local win_a win_b pane_a pane_b
   win_a=$(t new-window -d -P -F '#{window_id}' -t main: -n "merge a" -c "$wt_a" "sleep 3600")
   win_b=$(t new-window -d -P -F '#{window_id}' -t main: -n "merge b" -c "$wt_b" "sleep 3600")
@@ -399,7 +373,6 @@ case_plan() {
   end
 }
 
-# A suite: its command runs in the bkf worktree; PASS when it exits 0.
 suite() {
   local name=$1 log
   log=$work/suite-$(echo "$name" | tr -c 'a-z0-9' '-').log
@@ -423,8 +396,6 @@ case_no_leftovers() {
   eq "$real_tasks_after" "$real_tasks_before" "the real task store has nothing new"
   end
 }
-
-# ---- Run the cases.
 
 if [ -n "$bkf_missing" ]; then
   for c in "handoff from inside tmux" "handoff with parent" "task session hook" "app-style launch from outside tmux" \

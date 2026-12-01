@@ -28,27 +28,23 @@ from merge_store import MergeError
 from task_store import Task, TaskError
 
 
-# Events that take an entry out of the queue without the owner: recovery, and a failed land or merge.
 RECOVERY_EVENTS = ("lock-recovered", "dropped-dormant", "failed")
 JSON_SCHEMA = 1
 WAIT_TIMEOUT_SECONDS = 540
 WAIT_POLL_SECONDS = 1.0
-# A waiting session refreshes its entry at most this often: the store generation rises on each write.
 SEEN_EVERY = timedelta(seconds=10)
 
 EXIT_OK = 0
 EXIT_REFUSED = 1
 EXIT_ENTRY_GONE = 2
-EXIT_MOVED = 3  # land: the target moved, or the branch is not the verified one
-EXIT_MAIN_REFUSED = 4  # land: the target's checkout refuses the fast-forward
+EXIT_MOVED = 3
+EXIT_MAIN_REFUSED = 4
 EXIT_NOT_TURN = 5
-EXIT_TIMEOUT = 75  # wait: the timeout passed; run wait again
+EXIT_TIMEOUT = 75
 COMMENTS_SHOWN = 20
 
 
 class Stop(Exception):
-    """Ends a command with an exit status and one line of explanation on standard error."""
-
     def __init__(self, code: int, message: str) -> None:
         super().__init__(message)
         self.code = code
@@ -56,8 +52,6 @@ class Stop(Exception):
 
 
 class LiveProbe:
-    """Reads the tasks, tmux windows and git refs that recovery and status ask about."""
-
     def __init__(self, store: Path, repo: str, target: str, environ: Mapping[str, str]) -> None:
         self.store = store
         self.repo = repo
@@ -86,8 +80,6 @@ class LiveProbe:
 
 
 class Context:
-    """The task, and the queue that holds it (or the queue it would join)."""
-
     def __init__(self, store: Path, card: Task, repo: str, target: str, environ: Mapping[str, str],
                  lease: timedelta) -> None:
         self.store = store
@@ -142,11 +134,6 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _window_task(store: Path, environ: Mapping[str, str]) -> Task:
-    """The task of this window, made now when the window has none (or its tagged task is gone).
-
-    The window's tag is read again under the store lock, so a SessionStart hook and this command cannot both make
-    one. The repository is the one the current folder is in: the queue, not the task, decides where work lands.
-    """
     if task_window.pane_of(environ) is None:
         raise Stop(EXIT_REFUSED, task_window.NOT_IN_WINDOW)
     cwd = os.getcwd()
@@ -162,7 +149,6 @@ def _window_task(store: Path, environ: Mapping[str, str]) -> Task:
 
 
 def _window_or_given_task(args: argparse.Namespace, store: Path, environ: Mapping[str, str], create: bool) -> Task:
-    """The task a command acts on: the id it was given, else the window's live task, else a new one (enter, wait)."""
     if args.task:
         return task_store.read(store, args.task)
     current = task_window.live_task(store, environ)
@@ -176,15 +162,9 @@ def _window_or_given_task(args: argparse.Namespace, store: Path, environ: Mappin
 
 
 def _context(args: argparse.Namespace, store: Path, environ: Mapping[str, str], *, create: bool = False) -> Context:
-    """The task and its queue: the one that holds the task's entry.
-
-    Without an entry it is the queue of the repository the caller is in (--worktree, else the current folder),
-    and the repository the task was made in when there is none, or when --task names the task to leave, verify,
-    land or fail from any folder.
-    """
     card = _window_or_given_task(args, store, environ, create)
     if create and card.status == "ended":
-        card = task_store.update(store, card.id, task_store.start)  # a window whose session ended takes its task back
+        card = task_store.update(store, card.id, task_store.start)
     held = merge_store.holding_queue(store, card.id)
     if held is not None:
         repo, existing = held[1]["repo"], held[1]
@@ -207,7 +187,6 @@ def _target(explicit: str | None, existing: dict[str, Any] | None, repo: str) ->
 
 
 def _work_place(card: Task, explicit: str | None) -> tuple[str, str]:
-    """Return (worktree, branch) of the session: the explicit path, else the current folder's, else the task's."""
     path = explicit or merge_git.toplevel(os.getcwd())
     recorded = (card.worktree or {}).get("path")
     if path is None and recorded and Path(recorded).is_dir():
@@ -226,7 +205,6 @@ def _update_task(store: Path, task: str, change: Callable[[Task], Any]) -> None:
 
 
 def _leave_queue_task(store: Path, task: str) -> None:
-    """Move the task out of to-merge: working again. A task that is already gone has nothing to move."""
     try:
         _update_task(store, task, task_store.leave_merge)
     except TaskError:
@@ -234,7 +212,6 @@ def _leave_queue_task(store: Path, task: str) -> None:
 
 
 def _apply_recovery(store: Path, found: merge_store.Recovery) -> None:
-    """Give the task the outcome recovery settled: a land that finished is working again; any other loss is a note."""
     try:
         if found.event == "landed":
             task_store.update(store, found.task, task_store.leave_merge)
@@ -242,7 +219,7 @@ def _apply_recovery(store: Path, found: merge_store.Recovery) -> None:
             task_store.update(store, found.task,
                               lambda card: task_store.merge_failed(card, note=found.note, now=None))
     except TaskError:
-        return  # the task is gone: there is nothing to tell
+        return
 
 
 @dataclasses.dataclass(frozen=True)
@@ -294,18 +271,12 @@ def _refuse_comments(scan: _CommentScan | None, entry: dict[str, Any], head: str
 
 
 def _check_here(entry: dict[str, Any]) -> None:
-    """verify and land run from the entry's own worktree and nowhere else."""
     here = merge_git.toplevel(os.getcwd())
     if here is None or Path(here).resolve() != Path(entry["worktree"]).resolve():
         raise Stop(EXIT_REFUSED, f"run it from the session's worktree {entry['worktree']}, not from here")
 
 
 def _mutate(ctx: Context, action: Callable[[dict[str, Any], datetime], int | None]) -> int | None:
-    """Run one change of the queue under the store lock.
-
-    Stale entries are settled first, so every command sees the same queue as recovery leaves it. The queue is
-    saved whenever it changed, even when the action refuses, so a refusal still records what recovery did.
-    """
     with task_store.locked(ctx.store):
         queue = merge_store.load(ctx.path) or merge_store.new_queue(ctx.repo, ctx.target)
         before = merge_store.copy_queue(queue)
@@ -332,7 +303,6 @@ def _turn_entry(queue: dict[str, Any], task: str) -> dict[str, Any]:
 
 
 def _join(ctx: Context, queue: dict[str, Any], now: datetime, worktree: str, branch: str) -> None:
-    """Put the task at the back of the queue, grant the turn if the queue was idle, and move the task to to-merge."""
     merge_store.add(queue, ctx.task, branch, worktree, now)
     merge_store.promote(queue, now, ctx.lease)
     _update_task(ctx.store, ctx.task, task_store.enter_merge)
@@ -376,7 +346,7 @@ def cmd_enter(args: argparse.Namespace, store: Path, environ: Mapping[str, str])
 def cmd_wait(args: argparse.Namespace, store: Path, environ: Mapping[str, str]) -> int:
     ctx = _context(args, store, environ, create=True)
     deadline = time.monotonic() + args.timeout
-    joined = False  # this command has seen the task in the queue
+    joined = False
     place: tuple[str, str] | None = None
 
     def action(queue: dict[str, Any], now: datetime) -> int | None:
@@ -413,11 +383,6 @@ def cmd_wait(args: argparse.Namespace, store: Path, environ: Mapping[str, str]) 
 
 
 def _gone(queue: dict[str, Any], task: str) -> tuple[str, str]:
-    """Why the task's entry left the queue, from its last event: ("takeout", ""), ("landed", why) or ("recovery", why).
-
-    A take-out is a `leave`, by the owner or by the session. A recovery drop is the queue's own doing (a lost
-    lease or window, a dormant waiter, a land that died); its reason is the event's reason.
-    """
     for event in reversed(queue["events"]):
         if event["task"] != task:
             continue
@@ -431,7 +396,6 @@ def _gone(queue: dict[str, Any], task: str) -> tuple[str, str]:
 
 
 def _gone_message(kind: str, reason: str) -> str:
-    """What a session whose entry is gone should do next; the take-out and the recovery read differently."""
     if kind == "takeout":
         return ("the owner took the branch out of the merge queue. Stop the merge flow: do not land, and do not "
                 "re-enter on your own; tell the owner and wait for instructions")
@@ -491,7 +455,7 @@ def cmd_land(args: argparse.Namespace, store: Path, environ: Mapping[str, str]) 
             raise Stop(EXIT_MAIN_REFUSED, f"the checkout of {ctx.target} at {checkout} has uncommitted changes; "
                                           "the owner must clean it before you land")
         entry["phase"] = "landing"
-        merge_store.save(ctx.store, ctx.path, queue)  # on disk before the move, so a crash can be settled
+        merge_store.save(ctx.store, ctx.path, queue)
         refusal = merge_git.fast_forward(ctx.repo, ctx.target, entry["branch"], main)
         if refusal is not None:
             entry["phase"] = "testing"
@@ -591,7 +555,7 @@ def _status_queues(args: argparse.Namespace, store: Path, environ: Mapping[str, 
         held = merge_store.holding_queue(store, args.task)
         if held is not None:
             return [held[0]]
-        return merge_store.queue_paths(store)  # not queued: nothing holds it, so show every queue
+        return merge_store.queue_paths(store)
     return merge_store.queue_paths(store)
 
 

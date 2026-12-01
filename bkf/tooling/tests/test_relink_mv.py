@@ -46,7 +46,6 @@ def write(root: Path, rel: str, text: str) -> None:
 
 
 def snapshot(root: Path) -> dict[str, object]:
-    """Return the working tree content and git status, so a refused move can be shown to change nothing."""
     files = {
         path.relative_to(root).as_posix(): path.read_bytes()
         for path in root.rglob("*") if path.is_file() and ".git" not in path.relative_to(root).parts

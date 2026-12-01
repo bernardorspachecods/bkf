@@ -48,7 +48,6 @@ def declaration(prepare: list[str], launch: bool = True) -> str:
 
 
 def make_declared_repo(path: Path, text: str) -> None:
-    """A repository whose HEAD holds the given .plan-run.json."""
     make_repo(path)
     (path / ".plan-run.json").write_text(text, encoding="utf-8")
     env = {**os.environ, **GIT_IDENTITY}
@@ -57,7 +56,6 @@ def make_declared_repo(path: Path, text: str) -> None:
 
 
 def group_gone(group: int) -> bool:
-    """Whether no process is left in the process group; on macOS, PermissionError means a group not yet reaped."""
     try:
         os.killpg(group, 0)
     except ProcessLookupError:
@@ -68,8 +66,6 @@ def group_gone(group: int) -> bool:
 
 
 class FakeWindows:
-    """Stands in for task_tmux.open_window: records each call and answers with a fixed window."""
-
     def __init__(self, *, needs_attach: bool = False, error: Exception | None = None) -> None:
         self.calls: list[dict] = []
         self.needs_attach = needs_attach
@@ -83,8 +79,6 @@ class FakeWindows:
 
 
 class FakeSessions:
-    """Stands in for task_tmux.default_runner: answers the tmux and repository calls of --session-name, never a real server."""
-
     def __init__(self, *, server: bool = False, listing: str = "") -> None:
         self.calls: list[list[str]] = []
         self.server = server
@@ -93,10 +87,10 @@ class FakeSessions:
     def __call__(self, args, stdin=None):
         args = list(args)
         self.calls.append(args)
-        if args[0] == "git":  # every directory is its own repository here
+        if args[0] == "git":
             return task_tmux.Result(0, args[2] + "/.git\n", "")
         tmux_args = args[3:] if args[1] == "-L" else args[1:]
-        if tmux_args[0] == "set-option":  # tagging a window the fake opened
+        if tmux_args[0] == "set-option":
             return task_tmux.Result(0, "", "")
         if tmux_args[0] == "has-session" or not self.server:
             return task_tmux.Result(1, "", "no server running")
@@ -170,7 +164,6 @@ class LaunchTests(unittest.TestCase):
         return cards[0]
 
     def command(self) -> str:
-        """The agent's own command: the window's command without the tag that comes before it."""
         command = self.windows.calls[-1]["command"]
         return command.split("; ", 1)[1] if command.startswith("tmux ") else command
 
@@ -180,8 +173,6 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(stderr.count("\n"), 1)
         self.assertIn(message, stderr)
         self.assertEqual(self.windows.calls, [])
-
-    # Command lines.
 
     def test_claude_command_with_every_option(self) -> None:
         prompt = self.write("p.md", "Hello\n")
@@ -235,8 +226,6 @@ class LaunchTests(unittest.TestCase):
                     self.assertIn("--remote-control works only with claude", error)
         self.assertEqual(self.windows.calls, [])
 
-    # Title, kind, parent and body of a new task.
-
     def test_title_fallbacks(self) -> None:
         long_line = "x" * 100
         cases = [
@@ -286,8 +275,6 @@ class LaunchTests(unittest.TestCase):
         self.launch("claude", "--dir", str(self.plain), "--title", "b", "--body-file", body)
         self.assertEqual(self.only_task().body, "Body text\n")
 
-    # Worktree.
-
     def test_task_kind_gets_a_worktree_and_runs_in_it(self) -> None:
         status, _, error = self.launch("claude", "--dir", str(self.repo), "--title", "Make it",
                                        "--kind", "task")
@@ -320,8 +307,6 @@ class LaunchTests(unittest.TestCase):
         self.launch("claude", "--dir", str(self.repo), "--no-task")
         self.assertEqual(self.windows.calls[-1]["directory"], str(self.repo))
         self.assertEqual(self.cards(), [])
-
-    # Existing tasks.
 
     def test_task_launch_on_a_todo_task_records_the_session(self) -> None:
         card = task_store.create(self.store, repo=task_store.repo_identity(self.repo), title="Todo task")
@@ -367,8 +352,6 @@ class LaunchTests(unittest.TestCase):
         status, _, error = self.launch("claude", "--dir", str(self.plain), "--task", "t20260101-000000-zzzz")
         self.assertRefused(status, error, "no task")
         self.assertEqual(len(self.cards()), 1)
-
-    # Refusals and usage errors.
 
     def test_refusals_before_the_task_exist(self) -> None:
         empty = self.root / "empty"
@@ -450,8 +433,6 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertIn(["tmux", "-L", "sock-x", "list-panes", "-a", "-F", task_tmux.PANE_FORMAT],
                       self.sessions.calls)
-
-    # What the window receives and the output.
 
     def test_task_after_success_is_working_with_session_and_worktree(self) -> None:
         prompt = self.write("first.md", "Do the thing\n")
@@ -556,8 +537,6 @@ class LaunchTests(unittest.TestCase):
             self.assertEqual(bkf_cli.main(["help"]), 0)
         self.assertIn("launch", stdout.getvalue())
 
-    # Failures after the task exists.
-
     def test_window_failure_leaves_the_task_todo_with_attention_and_the_worktree(self) -> None:
         self.windows.error = TmuxError("tmux new-window failed: no server running")
         status, out, error = self.launch("claude", "--dir", str(self.repo), "--title", "f", "--kind", "task")
@@ -596,8 +575,6 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual((loaded.attention["reason"], loaded.attention["note"]),
                          ("launch-failed", "tmux new-window failed: boom"))
         self.assertIsNone(loaded.note)
-
-    # The preparation.
 
     def test_a_declared_task_prepares_in_its_window_before_the_agent(self) -> None:
         repo = self.root / "declared"
@@ -728,8 +705,6 @@ class LaunchTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("tmux"), "tmux is not on PATH")
 class RealTmuxLaunchTests(unittest.TestCase):
-    """Launches on a throwaway tmux server with fake agents first on PATH; the user's server is never used."""
-
     def setUp(self) -> None:
         self.socket = f"bkf-launch-test-{uuid.uuid4().hex[:10]}"
         directory = tempfile.TemporaryDirectory()
@@ -839,7 +814,6 @@ class RealTmuxLaunchTests(unittest.TestCase):
         self.assertEqual(record["tag"], result["task"], "the agent process read the tag from its own window")
 
     def test_a_session_start_before_the_launch_start_gives_one_task_with_the_launch_record(self) -> None:
-        """The hook runs after the tag and before the start transition: it refreshes the task, the start records it."""
         session = str(uuid.uuid4())
         real_open = task_tmux.open_window
         ran: list[str] = []
@@ -909,10 +883,6 @@ class RealTmuxLaunchTests(unittest.TestCase):
                         self.run_outcome(agent, text, outcome)
 
     def run_outcome(self, agent: str, prompt: str | None, outcome: str) -> None:
-        """Launch on a declaration that ends in the outcome, then check the agent's argument and the notice.
-
-        A failure is an invalid declaration and a timeout is one second long: neither is retried, so no wait.
-        """
         started = self.root / f"started-{uuid.uuid4().hex[:8]}"
         repo = self.declared_repo({
             "success": declaration(["true"]),
@@ -941,7 +911,6 @@ class RealTmuxLaunchTests(unittest.TestCase):
             argv = record["argv"][2:]
         else:
             argv = record["argv"]
-        # The shell's expansion drops the trailing newlines of the prompt and of the notice.
         parts = [] if prompt is None else [prompt.rstrip("\n")]
         if outcome == "success":
             self.assertFalse(notice.exists())
@@ -968,7 +937,6 @@ class RealTmuxLaunchTests(unittest.TestCase):
         self.assertFalse(self.record.exists(), "the agent does not start while the preparation runs")
 
     def test_a_window_killed_during_the_preparation_leaves_the_notice_and_no_command(self) -> None:
-        # The harness runs each command in its own session, so the command's pid is its process group.
         started = self.root / "killed-started"
         repo = self.declared_repo(declaration([f"echo $$ > {started}; sleep 137"]))
         result = self.launch_json("claude", "--dir", str(repo), "--kind", "task", "--title", "Killed")

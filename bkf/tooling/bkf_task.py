@@ -26,7 +26,7 @@ TMUX_MISSING = task_tmux.TMUX_MISSING
 
 
 class Refusal(Exception):
-    """A refused command: printed as one line on standard error, exit 1."""
+    pass
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -134,7 +134,6 @@ def _transition_result(store: Path, task_id: str, change: Any) -> Task:
 
 
 def _start(args: argparse.Namespace, store: Path) -> None:
-    """Start a task. A to-merge task starts only when it has no entry in the merge queue any more."""
     session, worktree = _session(args), _worktree(args)
     with task_store.locked(store):
         card = task_store.read(store, args.id)

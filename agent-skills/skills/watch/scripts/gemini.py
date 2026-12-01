@@ -1,9 +1,4 @@
 #!/usr/bin/env python3
-"""Gemini engine: Google watches the video (agentic processing) and answers.
-
-Standard library only. The key travels in the x-goog-api-key header and is
-scrubbed from every diagnostic.
-"""
 from __future__ import annotations
 
 import json
@@ -55,7 +50,7 @@ def _error_message(body: bytes) -> str:
     text = body.decode('utf-8', errors='replace')
     try:
         data = json.loads(text)
-        if isinstance(data, list) and data:  # Auth errors arrive wrapped in a one-element array.
+        if isinstance(data, list) and data:
             data = data[0]
         return str(data['error']['message'])
     except (ValueError, KeyError, TypeError):
@@ -69,7 +64,6 @@ def _call(method: str, url: str, key: str, *, data=None, headers=None, timeout: 
             return response.status, dict(response.headers), response.read()
     except HTTPError as exc:
         message = _error_message(exc.read())
-        # The Files API answers a malformed key with 400 "API key not valid", not 401.
         category = ('auth' if exc.code in (401, 403) or 'api key' in message.lower() else 'quota' if exc.code == 429
                     else 'service' if exc.code >= 500 else 'rejected')
         raise _fail(category, f'HTTP {exc.code}: {message}', key) from None
@@ -87,7 +81,7 @@ def _processing(clip):
     if not clip or (clip[0] is None and clip[1] is None):
         return 'agentic', 'agentic'
     start, end = clip
-    config = {'type': 'static'}  # Offsets are only accepted in static mode, as duration strings.
+    config = {'type': 'static'}
     if start is not None:
         config['start_offset'] = f'{int(math.floor(start))}s'
     if end is not None:
@@ -131,7 +125,7 @@ def upload_file(path: Path, key: str, *, poll_seconds: float = 2.0, max_wait: fl
     session = {name.lower(): value for name, value in headers.items()}.get('x-goog-upload-url')
     if not session:
         raise _fail('upload', 'the Files API did not return an upload session URL', key)
-    with path.open('rb') as stream:  # Streamed in blocks; never held in memory.
+    with path.open('rb') as stream:
         _, _, body = _call('POST', session, key, data=stream,
                            headers={'Content-Length': str(size), 'X-Goog-Upload-Offset': '0',
                                     'X-Goog-Upload-Command': 'upload, finalize'}, timeout=3600.0)
@@ -157,6 +151,6 @@ def delete_file(name: str, key: str) -> str | None:
     try:
         _call('DELETE', f'{API}/v1beta/{name}', key)
         return None
-    except (SystemExit, Exception) as exc:  # Cleanup must never mask the real result or error.
+    except (SystemExit, Exception) as exc:
         return (f'Could not delete uploaded {name} from Google ({str(exc).split(". Detail:")[0]}); '
                 'it expires on its own within 48 hours.')

@@ -1,5 +1,3 @@
-"""Add role-guide requested rule text to a prompt."""
-
 import os
 import re
 import stat
@@ -12,11 +10,10 @@ _DIRECTIVE_PATTERN = re.compile(rb"^<!-- inject: (.*) -->$")
 
 
 class InjectionError(Exception):
-    """A role guide requests a rule file that cannot be injected."""
+    pass
 
 
 def _lines(data):
-    """Return line records like sed and awk, without their LF separators."""
     return data.split(b"\n")[:-1] if data.endswith(b"\n") else data.split(b"\n")
 
 
@@ -130,7 +127,6 @@ def _replace_atomically(path, original, appended):
 
 
 def inject_rules(prompt_path):
-    """Append the requested rule text once, preserving the shell script's bytes."""
     with open(prompt_path, "rb") as prompt_file:
         original = prompt_file.read()
     addition = _rule_addition(original)

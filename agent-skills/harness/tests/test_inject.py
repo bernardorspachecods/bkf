@@ -94,7 +94,6 @@ class InjectRulesTests(unittest.TestCase):
         self.assertEqual(prompt.read_bytes(), original)
 
     def test_absolute_directive_path_stays_under_guide_directory(self):
-        # A leading slash remains relative to the guide directory, as in lib-inject.sh.
         target = self.root / "absolute-rule.md"
         target.write_bytes(b"# Absolute rule\n")
         guide = self.guide("absolute.md", "<!-- inject: {0} -->\n".format(target))

@@ -1,4 +1,3 @@
-"""Where plan runs and pending plans live: a folder per repository, and an old flat run still found."""
 import contextlib
 import io
 import shutil

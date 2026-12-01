@@ -43,7 +43,6 @@ def _update_files(updates_dir: Path) -> list[tuple[tuple[int, int], Path]]:
 
 
 def report_bundle(bundle: Path, updates_dir: Path) -> tuple[str, bool]:
-    """Print one bundle report; return its status and whether reporting found an error."""
     declared = _declared_version(bundle)
     if declared is None:
         print(f"Bundle: {bundle}")

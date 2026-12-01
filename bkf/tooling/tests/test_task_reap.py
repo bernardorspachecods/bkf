@@ -1,5 +1,3 @@
-"""Tests task_reap: a working task ends when its window, or its repository, is gone."""
-
 from __future__ import annotations
 
 import contextlib
@@ -139,7 +137,7 @@ class ReapTest(unittest.TestCase):
         real = task_tmux.list_windows
 
         def changing(**kwargs):
-            task_store.update(self.store, task, task_store.clear_attention)  # any write moves `updated`
+            task_store.update(self.store, task, task_store.clear_attention)
             return real(**kwargs)
 
         with patch.object(task_tmux, "list_windows", changing):

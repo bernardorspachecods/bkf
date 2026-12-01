@@ -1,4 +1,3 @@
-"""Run the implementation, gate, and review loop for one workflow unit."""
 import inspect
 import os
 import shutil
@@ -23,8 +22,6 @@ class LoopResult(NamedTuple):
 
 
 class UnitHooks:
-    """Workflow supplied prompts, gate commands, progress, and implement context."""
-
     def implement_prompt(self, brief, round_number, resumed, previous_problems, previous_handoff,
                          last_review_problems=None):
         raise NotImplementedError
@@ -38,27 +35,22 @@ class UnitHooks:
 
     def implement_continuation(self, brief, brief_changed, round_number, resumed, previous_problems,
                                earlier_problems, say):
-        """The next message to an implementer whose conversation continues, or None to start a new conversation."""
         return None
 
     def review_continuation(self, brief, brief_changed, patch, previous_problems, attempt, gate_file,
                             last_review_problems):
-        """The next message to a reviewer whose conversation continues, or None to start a new conversation."""
         return None
 
     def premise_commands(self, brief):
-        """Commands that prove the facts the brief relies on, run before the first round; none by default."""
         return []
 
     def progress(self, text):
         raise NotImplementedError
 
     def unit_started(self, unit, checkout):
-        """Called when a unit's implementer is about to run: its first round, or a close after a takeover."""
         return None
 
     def unit_ended(self, unit, state, reason):
-        """Called when a unit's loop ends: passed, blocked, escalated, takeover or failed."""
         return None
 
     @contextmanager
@@ -77,19 +69,16 @@ def _read(path):
 
 
 def _optional(hooks, name, *args):
-    """What a hook returns, or None when the workflow's hooks do not define it (then no conversation is continued)."""
     method = getattr(hooks, name, None)
     return method(*args) if method is not None else None
 
 
 def say_text(run):
-    """What the coordinator said in the `resume` being run (``--say``), or an empty string."""
     path = os.path.join(os.fspath(run.path), "say.md")
     return _read(path).strip() if os.path.isfile(path) else ""
 
 
 def earlier_problems(directory):
-    """The newest problems file an earlier attempt of this unit left, or an empty string."""
     attempts = sorted(
         (name for name in os.listdir(directory) if name.startswith("rounds.attempt-")),
         reverse=True,
@@ -105,7 +94,6 @@ def earlier_problems(directory):
 
 
 def _call_with_last_review(method, args, last_review_problems, fallback_args=None):
-    """Pass review memory to updated hooks while keeping older workflow hooks compatible."""
     try:
         parameters = inspect.signature(method).parameters.values()
     except (TypeError, ValueError):
@@ -117,7 +105,6 @@ def _call_with_last_review(method, args, last_review_problems, fallback_args=Non
 
 
 def _call_with_delta(method, args, delta_patch):
-    """Pass the optional delta to hooks that support it, preserving older hook signatures."""
     if delta_patch is None:
         return method(*args)
     try:
@@ -145,7 +132,6 @@ def _gate_problems(round_dir):
 
 def run_gate_round(run, label, checkout, round_dir, commands, hooks, limits,
                    gate_fails, progress_prefix, previous_signature=None):
-    """Run one shared gate stage and return (passed, failures, reason)."""
     _write(os.path.join(os.path.dirname(os.path.dirname(round_dir)), "status"),
            "gate round {0}\n".format(os.path.basename(round_dir)))
     run.note("{0} round {1}: gate".format(label, os.path.basename(round_dir)))
@@ -192,7 +178,6 @@ def run_gate_round(run, label, checkout, round_dir, commands, hooks, limits,
 def run_review_round(run, label, checkout, round_dir, hooks, settings, tier,
                      limits, previous_problems, gate_file, progress_prefix,
                      last_review_problems=None, delta_patch=None):
-    """Run one shared review stage and return its validated verdict and reason."""
     _write(os.path.join(os.path.dirname(os.path.dirname(round_dir)), "status"),
            "reviewing round {0}\n".format(os.path.basename(round_dir)))
     hooks.progress("{0} · revisão".format(progress_prefix))
@@ -243,7 +228,6 @@ def run_review_round(run, label, checkout, round_dir, hooks, settings, tier,
 
 
 def _unit_state(directory, ok):
-    """How a unit's loop ended, read from its status file: passed, blocked, escalated, takeover or failed."""
     if ok:
         return "passed"
     status_path = os.path.join(directory, "status")
@@ -266,7 +250,6 @@ def run_unit_loop(
     step=None,
     base_from=None
 ):
-    """Run implementation rounds until review passes or the unit must stop, then tell the hooks how it ended."""
     result = _unit_loop(
         run, unit, checkout, source_brief=source_brief, hooks=hooks, settings=settings, tier=tier,
         limits=limits, step=step, base_from=base_from,
@@ -362,8 +345,6 @@ def _unit_loop(
             run.note(reason)
             return LoopResult(False, reason)
 
-    # An earlier attempt's handoff goes to the first round of a retried unit, so the new implementer need not
-    # explore again what the earlier one settled.
     earlier_handoff = os.path.join(directory, "handoff.md")
     if resumed and os.path.isfile(earlier_handoff):
         previous_handoff = earlier_handoff
@@ -437,7 +418,6 @@ def _unit_loop(
         if commands:
             stage = "{0} unidade {1} · ronda {2}".format(step_prefix, unit, round_count)
             if receipt_passes(directory, checkout, commands):
-                # The implementer's own `ponte gate` ran these commands on this exact tree and they passed.
                 gate_file = os.fspath(receipt_gate_file(directory))
                 hooks.progress("{0} · gate PASS (receipt)".format(stage))
                 run.note("{0} round {1}: gate passed by receipt".format(unit, round_count))
@@ -527,7 +507,6 @@ def _takeover_reason(label, reviews, problems, checkout, brief, run_name):
 
 def start_takeover(run, label, directory, checkout, problems, reviews, brief,
                    step_prefix, progress_label, hooks):
-    """Mark a stage for coordinator takeover and return its neutral result."""
     _write(os.path.join(directory, "status"), "takeover\n")
     _write(os.path.join(directory, "takeover"), problems + "\n")
     _write(os.path.join(directory, "takeover-base"), snapshot_tree(checkout) + "\n")
@@ -538,7 +517,6 @@ def start_takeover(run, label, directory, checkout, problems, reviews, brief,
 
 def close_takeover(run, label, checkout, directory, hooks, settings, tier, limits,
                    step_prefix, progress_label):
-    """Run the shared coordinator close flow and return a neutral (ok, reason)."""
     closing_marker = os.path.join(directory, "closing")
     os.remove(closing_marker)
     close_root = os.path.join(directory, "close")

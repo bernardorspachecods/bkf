@@ -33,7 +33,7 @@ class BkfTaskTests(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
         os.environ.pop("BKF_TMUX_SOCKET", None)
-        os.environ.pop("TMUX_PANE", None)  # the tests run outside any window unless they say so
+        os.environ.pop("TMUX_PANE", None)
         os.environ.pop("TMUX", None)
 
     def run_task(self, *arguments: str, stdin: str = "") -> tuple[int, str, str]:
@@ -65,8 +65,6 @@ class BkfTaskTests(unittest.TestCase):
             ["git", "-C", str(cwd), *arguments], capture_output=True, text=True, check=True,
         )
         return result.stdout.strip()
-
-    # new
 
     def test_new_prints_the_id_and_stores_a_todo_task(self) -> None:
         task_id = self.new("Write the report", "--source", "https://example.invalid/a")
@@ -121,8 +119,6 @@ class BkfTaskTests(unittest.TestCase):
     def test_new_with_an_invalid_kind_is_a_usage_error(self) -> None:
         status, _, _ = self.run_task("new", "--repo", str(self.repo), "--title", "x", "--kind", "bogus")
         self.assertEqual(status, 2)
-
-    # edit
 
     def test_edit_title_only_preserves_other_fields_and_creation_order(self) -> None:
         first = self.new("first", "--kind", "unit", "--source", "source")
@@ -198,8 +194,6 @@ class BkfTaskTests(unittest.TestCase):
         self.assertEqual(self.run_task("edit", task_id, "--body-file", "-", stdin="stdin body")[0], 0)
         self.assertEqual(task_store.read(self.store, task_id).body, "stdin body")
 
-    # list
-
     def test_list_prints_one_line_per_task_and_filters_combine(self) -> None:
         other_repo = self.root / "other"
         other_repo.mkdir()
@@ -272,8 +266,6 @@ class BkfTaskTests(unittest.TestCase):
         data = json.loads(self.run_task("list", "--json")[1])
         self.assertEqual((data["generation"], data["tasks"]), (0, []))
 
-    # show
-
     def test_show_prints_key_value_lines(self) -> None:
         task_id = self.new("Shown", "--source", "src")
         status, output, error = self.run_task("show", task_id)
@@ -304,8 +296,6 @@ class BkfTaskTests(unittest.TestCase):
     def test_unknown_task_is_refused(self) -> None:
         status, output, error = self.run_task("show", "t20000101-000000-0000")
         self.assertRefused(status, output, error, "no task")
-
-    # start
 
     def test_start_records_session_and_worktree_objects(self) -> None:
         task_id = self.new()
@@ -349,8 +339,6 @@ class BkfTaskTests(unittest.TestCase):
         task = task_store.read(self.store, task_id)
         self.assertEqual((task.status, task.exit), ("working", None))
 
-    # the removed commands: ready, done and close
-
     def test_ready_done_and_close_are_no_longer_commands(self) -> None:
         task_id = self.new()
         for command in ("ready", "done", "close"):
@@ -373,8 +361,6 @@ class BkfTaskTests(unittest.TestCase):
         self.run_task("start", task_id)
         self.assertEqual(self.run_task("attention", task_id, "--set", "merge-failed", "--note", "why")[0], 0)
         self.assertEqual(task_store.read(self.store, task_id).attention["reason"], "merge-failed")
-
-    # fail, attention, delete
 
     def test_fail_records_exit_and_note(self) -> None:
         task_id = self.new()
@@ -436,8 +422,6 @@ class BkfTaskTests(unittest.TestCase):
                 self.assertEqual(exc.code, 0)
         self.assertIn("usage: bkf task", stdout.getvalue())
 
-    # imports and speed, in fresh processes
-
     def run_fresh(self, *arguments: str) -> subprocess.CompletedProcess[str]:
         environment = dict(os.environ, PYTHONPATH=str(TOOLING))
         return subprocess.run(
@@ -469,8 +453,6 @@ class BkfTaskTests(unittest.TestCase):
         average_ms = sum(durations) / len(durations) * 1000
         print(f"\nbkf task list --json with 200 tasks: average {average_ms:.0f} ms over 5 runs", file=sys.stderr)
         self.assertLess(average_ms, 300)
-
-    # output
 
     def windowed(self, session: str = "repo-ab12cd", window: str = "@41", title: str = "watched") -> str:
         task_id = self.new(title)
@@ -586,12 +568,12 @@ class BkfTaskTests(unittest.TestCase):
 
     def test_output_refuses_hostile_names_before_any_process_starts(self) -> None:
         cases = [
-            ("-x", "@41"),           # leading dash
-            ("repo", "-@41"),        # leading dash in the window
-            ("repo", "@41:0"),       # colon in the window
-            ("re\npo", "@41"),       # line break in the session
-            ("repo", "@4\n1"),       # line break in the window
-            ("re po", "@41"),        # space
+            ("-x", "@41"),
+            ("repo", "-@41"),
+            ("repo", "@41:0"),
+            ("re\npo", "@41"),
+            ("repo", "@4\n1"),
+            ("re po", "@41"),
         ]
         calls = self.fake_tmux()
         for session, window in cases:
@@ -608,8 +590,6 @@ class BkfTaskTests(unittest.TestCase):
         self.run_task("output", task_id, "--lines", "10")
         self.assertEqual(self.task_bytes(task_id), before)
         self.assertEqual(task_store.generation(self.store), generation)
-
-    # send
 
     def test_send_types_the_text_and_then_enter_and_prints_nothing(self) -> None:
         task_id = self.windowed()

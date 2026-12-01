@@ -108,7 +108,7 @@ class VectorSearchTests(unittest.TestCase):
 
         ranked = search.vector_rank(self.root, "needle")
 
-        self.assertEqual(len(embedder.embedded), 6)  # four Key claims windows plus the two other sections
+        self.assertEqual(len(embedder.embedded), 6)
         prefix = "Guide. Guide. Section: Guide > Key claims\n"
         key_claim_windows = [text for text in embedder.embedded if text.startswith(prefix)]
         self.assertEqual(len(key_claim_windows), 4)
@@ -147,7 +147,6 @@ class VectorSearchTests(unittest.TestCase):
 
         self.assertEqual([row.section.title for row in fused], ["b", "a", "c"])
         self.assertEqual([row.score for row in fused], [1 / 61 + 1 / 60, 1 / 60, 1 / 61])
-        # Equal RRF scores use lexical rank first; a precedes vector-only c.
         tied = search._reciprocal_rank_fusion([hit("a"), hit("b")], [hit("c")])
         self.assertEqual([row.section.title for row in tied], ["a", "c", "b"])
         top_heavy = search._reciprocal_rank_fusion(

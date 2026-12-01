@@ -133,7 +133,6 @@ def load_config(path: Path) -> dict:
 
 
 def find_group(config: dict, registration: Registration) -> tuple[dict, dict] | None:
-    """Return the (group, entry) pair of the existing hook that this registration owns, if any."""
     for group in config.get("hooks", {}).get(registration.event, []):
         for entry in group.get("hooks", []):
             if entry.get("type") == "command" and registration.owns.search(entry.get("command", "")):
@@ -142,7 +141,6 @@ def find_group(config: dict, registration: Registration) -> tuple[dict, dict] | 
 
 
 def find_hook(config: dict, registration: Registration) -> dict | None:
-    """Return the existing hook entry that this registration owns, if any."""
     found = find_group(config, registration)
     return found[1] if found else None
 
@@ -159,8 +157,6 @@ def state_of(config: dict, registration: Registration) -> str:
 def apply_registration(config: dict, registration: Registration) -> None:
     found = find_group(config, registration)
     if found is not None:
-        # An install with an old matcher is updated, not duplicated. A group shared with other hooks keeps its matcher:
-        # the entry moves to a group of its own, so the other hooks still match what they matched.
         group, entry = found
         entry["command"] = registration.command
         if group.get("matcher") == registration.matcher:
@@ -202,7 +198,6 @@ def default_rules() -> Path:
 
 
 def select_rules(content: str, delegated: bool) -> str:
-    """Drop the `[interactive] ` lines for a delegated agent; keep them, without the prefix, otherwise."""
     lines = []
     for line in content.splitlines(keepends=True):
         if line.startswith(INTERACTIVE_PREFIX):
@@ -252,7 +247,6 @@ def write_json(path: Path, config: dict) -> None:
 
 
 def _probe_command(command: str, registration: Registration, home: Path) -> str | None:
-    """Return a short failure reason when a registered command cannot run."""
     if registration.hook == "modes":
         probe_input = json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "bkf-probe", "prompt": "probe"})
     elif registration.hook in ("orient", "rules", "task"):
@@ -309,7 +303,6 @@ def report(
     probe: bool = False,
     context_values: dict[str, int] | None = None,
 ) -> tuple[list[str], list[tuple[Target, Path, dict]], bool]:
-    """Return report lines, the configs that need changes, and whether everything is current."""
     lines: list[str] = []
     pending: list[tuple[Target, Path, dict]] = []
     current = True

@@ -32,7 +32,6 @@ def _words(line):
 
 
 def parse_plan(plan_path):
-    """Read and validate plan.txt, returning (unit name, brief path) pairs."""
     plan_path = Path(plan_path)
     plan_dir = plan_path.parent.absolute()
     steps = []
@@ -59,7 +58,6 @@ def parse_plan(plan_path):
 
 
 def write_inputs(run_path, goal_path, steps, regression_path=None):
-    """Copy the goal and unit briefs into a run's input folder."""
     run_path = Path(run_path)
     units_path = run_path / "00-input" / "units"
     units_path.mkdir(parents=True, exist_ok=True)
@@ -81,7 +79,6 @@ def write_inputs(run_path, goal_path, steps, regression_path=None):
 
 
 def regression_commands(run_path):
-    """The commands of the run's copy of `regression.gate`: one per line, blank lines and `#` comments skipped."""
     path = Path(run_path) / "00-input" / "regression.gate"
     if not path.is_file():
         return []
@@ -90,12 +87,10 @@ def regression_commands(run_path):
 
 
 def premise_commands(brief_paths):
-    """The commands of the briefs' ``premise`` fences: facts the unit relies on, proved before its first round."""
     return gate_commands(brief_paths, "premise")
 
 
 def gate_commands(brief_paths, tag="gate"):
-    """Return unique commands from all fences tagged ``tag`` (``gate`` by default), in encounter order."""
     return harness_gate.gate_commands(brief_paths, tag)
 
 
@@ -109,7 +104,6 @@ def _current_repo():
 
 
 def resolve_plan(target):
-    """Resolve a plan file, existing run, or pending plan name to ordered briefs."""
     if os.path.isfile(target):
         return parse_plan(target)
     if _valid_name(target):
@@ -136,7 +130,6 @@ def resolve_plan(target):
 
 
 def lint_plan(steps, repo):
-    """Yield (brief path, diagnostics) in plan order; each step sees what the earlier steps remove and create."""
     gone, made = frozenset(), frozenset()
     for step in steps:
         next_gone, next_made = gone, made
@@ -149,7 +142,6 @@ def lint_plan(steps, repo):
 
 
 def lint_errors(steps, repo, skip=()):
-    """Return 'unit: message' for every lint error in a parsed plan, except in the units named in skip."""
     return [
         "{0}: {1}".format(Path(brief_path).stem, message)
         for brief_path, diagnostics in lint_plan([[Path(path) for _, path in step] for step in steps], repo)
@@ -159,7 +151,6 @@ def lint_errors(steps, repo, skip=()):
 
 
 def run_lint_errors(run_path, repo):
-    """Lint the current briefs of a run; a unit that already passed keeps its place in the plan but is not reported."""
     run_path = Path(run_path)
     units_path = run_path / "00-input" / "units"
     steps = []
@@ -172,7 +163,6 @@ def run_lint_errors(run_path, repo):
 
 
 def gates_command(args):
-    """Print gates for a plan path or named run; return the shell command status."""
     if isinstance(args, str):
         args = [args]
     if len(args) != 1:
@@ -242,7 +232,6 @@ def print_unit_brief(run_path, unit, heading_marks):
 
 
 def integration_brief(run_path, units, goal_text):
-    """Build the current integration brief, including the frozen plan goal."""
     text = (
         '# Integration of a parallel group\n\nThe units below were implemented apart, each in its own copy of the repository, '
         'and their diffs were brought together in this checkout. Check the combined result against every brief and against each other: '
@@ -261,7 +250,6 @@ def integration_brief(run_path, units, goal_text):
 
 def integrate_prompt(guides, brief, failed_patches, previous_problems, previous_handoff,
                      last_review_problems=None):
-    """Build the integration agent prompt using the plan role guide."""
     text = _read_text(brief)
     text += (
         "\n\n---\n## Role\nOpen and follow the role guide: {0}/agentic-work-integration.md (read-only). "
@@ -292,7 +280,6 @@ def integrate_prompt(guides, brief, failed_patches, previous_problems, previous_
 
 def integration_review_prompt(guides, brief, patch, previous_problems, attempt, gate_file,
                               last_review_problems=None):
-    """Build the read-only review prompt for a group's combined diff."""
     text = review_prompt(guides, brief, patch, previous_problems, attempt, gate_file,
                          last_review_problems)
     text = text.replace(
@@ -345,7 +332,6 @@ _BLOCKED_REMINDER = (
 
 
 def _resume_notes(resumed, earlier_problems, say, brief, brief_changed):
-    """The sentences a continued conversation needs after the run stopped and was resumed."""
     text = ""
     if resumed:
         text += (
@@ -365,7 +351,6 @@ def _resume_notes(resumed, earlier_problems, say, brief, brief_changed):
 
 
 def implement_continuation(brief, brief_changed, round_number, resumed, previous_problems, earlier_problems, say):
-    """The next message to an implementer that keeps its conversation, or None when there is nothing to add."""
     if round_number == 1 and not resumed:
         return None
     text = "# Continue this unit\n"
@@ -383,7 +368,6 @@ def implement_continuation(brief, brief_changed, round_number, resumed, previous
 
 
 def integrate_continuation(brief, failed_patches, previous_problems, earlier_problems, say, resumed):
-    """The next message to an integrator that keeps its conversation, or None when there is nothing to add."""
     if not resumed and not previous_problems and not failed_patches:
         return None
     text = "# Continue this integration\n"
@@ -404,7 +388,6 @@ def integrate_continuation(brief, failed_patches, previous_problems, earlier_pro
 
 def review_continuation(brief, brief_changed, patch, previous_problems, attempt, gate_file, last_review_problems,
                        delta_patch=None):
-    """The next message to a reviewer that keeps its conversation."""
     form = (
         '\nYour final message is the review, and nothing else. Begin it with "## What I checked", one line per thing '
         "you went through and where you found it. Then list the problems. Its last line must be exactly one of:\n"
@@ -430,8 +413,6 @@ def review_continuation(brief, brief_changed, patch, previous_problems, attempt,
     if brief_changed:
         text += "\nThe brief was corrected. Judge against this one from now on:\n\n{0}\n".format(_read_text(brief))
     if last_review_problems and os.path.isfile(last_review_problems):
-        # The resumed conversation already holds that review as the reviewer's own last message; repeating it here
-        # only adds tokens.
         text += (
             "\nThe problems you listed in your last review, earlier in this conversation (saved at `{0}`), stay "
             "binding until you prove they are gone.\n"

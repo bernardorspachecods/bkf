@@ -13,7 +13,6 @@ LIMIT = 160
 
 
 def validate(*entries: tuple[str, str]) -> str:
-    """Validate a bundle whose root map lists the given (file name, rest of the line) artifact references."""
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         lines = []

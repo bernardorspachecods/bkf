@@ -1,4 +1,3 @@
-"""Subprocess-only WhisperX 3.8.6 adapter. Never imports Torch into watch."""
 from __future__ import annotations
 
 import json
@@ -69,7 +68,6 @@ def child_env() -> dict[str, str]:
 
 
 def run_inference(cmd: list[str], timeout: float | None = None) -> None:
-    """Stream bounded byte diagnostics while enforcing an optional wall-clock timeout."""
     try:
         process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=child_env())
     except OSError as exc:
@@ -109,7 +107,6 @@ def run_inference(cmd: list[str], timeout: float | None = None) -> None:
         process.wait()
         raise SystemExit('WhisperX cancelled and stopped; no cloud fallback was attempted.') from None
     finally:
-        # Drain queued diagnostics so the reader cannot remain blocked after cancellation.
         while reader.is_alive():
             try:
                 messages.get(timeout=0.1)
@@ -141,7 +138,6 @@ def transcribe_audio(audio: Path, cfg=None, *, require_ready=True):
             segments = normalize_segments(data)
         except (OSError, ValueError, TypeError) as exc:
             raise SystemExit(f'WhisperX output missing or malformed ({type(exc).__name__}).') from None
-    # 3.8.6 overwrites JSON language with alignment language even with --no_align.
     if segments.no_speech:
         print('[watch] WhisperX detected no speech.', file=sys.stderr)
     return segments

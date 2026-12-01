@@ -1,4 +1,3 @@
-"""Small cross-platform process and stream helpers; no optional dependencies."""
 from __future__ import annotations
 
 import subprocess
@@ -6,7 +5,6 @@ import sys
 
 
 def configure_stdio() -> None:
-    """Call at script entry only, leaving imported modules' streams untouched."""
     for stream in (sys.stdout, sys.stderr):
         reconfigure = getattr(stream, 'reconfigure', None)
         if reconfigure is not None:
@@ -23,7 +21,6 @@ def diagnostic(value, limit: int = 3000) -> str:
 
 
 def run_text(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
-    """Capture diagnostics predictably, including Windows pipes and launch failures."""
     try:
         return subprocess.run(cmd, capture_output=True, encoding='utf-8', errors='replace', **kwargs)
     except subprocess.TimeoutExpired as exc:

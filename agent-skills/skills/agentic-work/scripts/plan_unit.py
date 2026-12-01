@@ -46,8 +46,6 @@ _EXIT = {"pass": PASS, "back": BACK, "escalate": ESCALATE, "brief": ESCALATE}
 
 
 class _Notes:
-    """The little of a run that the review step needs: a place to write notes."""
-
     def __init__(self, path):
         self.path = Path(path)
 
@@ -184,7 +182,6 @@ def _check_integration_paths(checkout, paths):
 
 
 def _conflict_hunks(ours, base, theirs):
-    # Git can append :path to its labels when a side renamed a file.
     def label(revision):
         return re.escape(revision.encode("ascii")) + rb"(?::[^\r\n]*)?\r?\n"
 
@@ -206,7 +203,6 @@ def _rewrite_conflict_hunks(contents, hunks, unit):
         separator = b"=" * len(hunk["opening"])
         rest = hunk["rest"]
         first_line, _, unit_lines = rest.partition(b"\n")
-        # A second separator could make the first one part of the base text.
         if first_line in (separator, separator + b"\r") and not re.search(
             rb"^" + separator + rb"\r?$", unit_lines, re.MULTILINE
         ):
@@ -226,7 +222,6 @@ def _rewrite_conflict_hunks(contents, hunks, unit):
 
 
 def _non_content_conflicts(messages):
-    # merge-tree -z reports each message as a path count, its paths, a stable type, and the text.
     fields = iter(messages.split(b"\0"))
     conflicts = set()
     for count in fields:
@@ -287,7 +282,6 @@ def _backup_roots(checkout, paths):
     roots = set()
     for name in paths:
         path = checkout / name
-        # Include a missing ancestor that git apply could create, and never follow a symlink.
         for parent in reversed(path.relative_to(checkout).parents):
             if parent == Path("."):
                 continue
@@ -309,7 +303,6 @@ def _copy_path(source, target, mode):
 def _apply_integration_patch(checkout, paths, patch):
     args = ("apply", "--whitespace=nowarn")
     _git(checkout, *args, "--check", "--", data=patch)
-    # Git checks the patch before writing, but a filesystem error can interrupt its writes.
     with tempfile.TemporaryDirectory(prefix="plan-unit-apply.", ignore_cleanup_errors=True) as temporary:
         backups = {}
         parents = {}
@@ -412,7 +405,6 @@ def _integrate(checkout, unit_dir):
 def integrate(args):
     checkout = Path(_checkout()).resolve()
     git_dir = Path(os.fsdecode(_git(checkout, "rev-parse", "--absolute-git-dir").stdout).rstrip("\n"))
-    # Serialize integrations into this checkout from snapshot through patch application.
     with (git_dir / "plan-unit-integration.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         return _integrate(checkout, _unit_dir(args).resolve())

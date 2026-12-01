@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Check one unit that the conversation agent implemented: gate by command, then a separate reviewer process.
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)

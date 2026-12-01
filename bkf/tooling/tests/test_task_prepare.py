@@ -49,7 +49,7 @@ def group_alive(group: int) -> bool:
     except ProcessLookupError:
         return False
     except PermissionError:
-        pass  # macOS answers this for a group whose processes have ended and are not reaped yet
+        pass
     return True
 
 
@@ -69,7 +69,6 @@ class PrepareTests(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
         os.environ.pop(task_prepare.TIMEOUT_VARIABLE, None)
-        # The waits between attempts are recorded, not waited for.
         self.waits: list[float] = []
         pause = patch.object(task_prepare, "_pause", self.waits.append)
         pause.start()
@@ -370,7 +369,6 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual(json.loads(gate.read_text(encoding="utf-8"))["commands"][0]["command"], "echo one\nexit 3")
 
     def start_command(self, task: task_store.Task) -> subprocess.Popen[str]:
-        """Start bkf task prepare in a process group of its own: a signal to that group is a terminal's Ctrl-C."""
         environment = {**os.environ, "BKF_TASKS_DIR": str(self.store), "PYTHONPATH": str(TOOLING)}
         self.stdout_path = self.root / "stdout.txt"
         stdout = self.stdout_path.open("w", encoding="utf-8")
@@ -394,7 +392,6 @@ class PrepareTests(unittest.TestCase):
         self.wait_for(lambda: line + "\n" in self.stdout_path.read_text(encoding="utf-8"), repr(line))
 
     def assert_interrupted(self, process: subprocess.Popen[str], task: task_store.Task) -> str:
-        """Ctrl-C ends the preparation with 130, no traceback, a notice that says so, and no process left."""
         stdout, stderr = process.communicate(timeout=60)
         self.assertEqual(process.returncode, 130, stderr)
         self.assertNotIn("Traceback", stderr)
@@ -423,8 +420,6 @@ class PrepareTests(unittest.TestCase):
 
     def test_ctrl_c_twice_in_a_row_still_ends_with_the_notice(self) -> None:
         started = self.root / "started.txt"
-        # The command ignores TERM, so the harness takes its grace period to end it: the second Ctrl-C lands while
-        # the first one is being handled, not before it.
         self.declare(declaration([f"trap '' TERM; echo started > '{started}'; sleep 30"]))
         task = self.task_with_worktree()
         process = self.start_command(task)

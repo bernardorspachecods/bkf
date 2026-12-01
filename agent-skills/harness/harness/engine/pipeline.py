@@ -1,5 +1,3 @@
-"""Run a workflow definition using persisted run state."""
-
 import importlib.util
 import os
 import signal
@@ -133,7 +131,6 @@ def _load_workflow(definition_path):
 
 
 def load_run(workflow, name):
-    """The run called ``name`` of this workflow, looked up for the repository the command runs in."""
     path = find_run(workflow.name, name, _repo())
     return RunDir.load(path.parent, path.name)
 
@@ -155,8 +152,6 @@ def _pipeline(ctx, workflow):
             marker = "S{0}".format(key)
             retried = False
             if run.is_done(marker):
-                # A step whose regression check failed is done but not through its checkpoint: check it now,
-                # and pause as the checkpoint says, which the failed run never reached.
                 if not (run.checkpoint(key) and not run.is_done("R-S{0}".format(key))):
                     continue
                 retried = True
@@ -224,7 +219,6 @@ def _pipeline(ctx, workflow):
 
 
 def _regression_failed(ctx, workflow, run, label, shown):
-    """Run the workflow's plan-wide regression check once per checkpoint; True (after reporting it) when it fails."""
     marker = "R-" + label
     if run.is_done(marker):
         return False
@@ -269,7 +263,6 @@ def _options(args, defaults=None, flags=(), value_flags=()):
 
 
 def _check_reviewer(model, backend):
-    """A reviewer on another backend needs its own model: the run's model belongs to the implementer's backend."""
     if backend and not model:
         raise RunError("--review-backend needs --review-model: the run's model is for the implementer's backend")
     if backend and backend not in agent.BACKENDS:
@@ -338,14 +331,12 @@ def _start(workflow, args):
         return _run_locked(run, workflow, start)
     except RunError:
         if failed["start"]:
-            # A run that never began leaves nothing worth resuming: take its folder and worktree away.
             remove_tree(run.path, repo, delete_branch=True)
             shutil.rmtree(str(run.path), ignore_errors=True)
         raise
 
 
 def _said(values):
-    """The message given with ``--say`` or ``--say-file`` to the agents the resume continues, or an empty string."""
     if "--say" in values and "--say-file" in values:
         raise RunError("use --say or --say-file, not both")
     if "--say-file" in values:

@@ -12,7 +12,6 @@ _POLL_SECONDS = 0.05
 
 
 def gate_commands(brief_paths, tag="gate"):
-    """Return unique commands from all fences tagged ``tag`` (``gate`` by default), in encounter order."""
     commands = []
     seen = set()
     for brief_path in brief_paths:
@@ -63,8 +62,6 @@ def _stop_group(process, process_group):
         except ProcessLookupError:
             pass
         except PermissionError:
-            # Some sandboxed systems deny SIGKILL after TERM has already ended
-            # the group but before the kernel clears its process-group entry.
             pass
 
     process.wait()
@@ -92,7 +89,6 @@ def _run_command(command, cwd, timeout, log_path):
                 exit_code = 124
             _stop_group(process, process.pid)
         except BaseException:
-            # An interruption, such as Ctrl-C, must not leave the command running after the run has ended.
             _stop_group(process, process.pid)
             raise
     return {
@@ -151,10 +147,6 @@ def _write_markdown(path, cwd, timeout, commands, notes, red):
 
 
 def run_gate(cwd, timeout, out, commands, notes=None, before_command=None):
-    """Run commands sequentially and write the gate logs and reports.
-
-    ``before_command``, when given, is called with each command just before it starts.
-    """
     cwd = os.path.abspath(cwd)
     timeout = float(timeout)
     if not math.isfinite(timeout) or timeout <= 0:

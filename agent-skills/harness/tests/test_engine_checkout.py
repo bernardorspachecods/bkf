@@ -1,4 +1,3 @@
-"""A run's worktree: created on a branch, set up as declared, committed, and taken away."""
 import json
 import os
 import subprocess

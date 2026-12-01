@@ -1,5 +1,3 @@
-"""`bkf merge` against throwaway git repositories and the store's real lock: the turn protocol and its exit statuses."""
-
 from __future__ import annotations
 
 import contextlib
@@ -49,8 +47,6 @@ class MergeFixture(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    # helpers
-
     def git(self, cwd: Path, *arguments: str) -> str:
         result = subprocess.run(
             ["git", "-C", str(cwd), *GIT_IDENTITY, *arguments], capture_output=True, text=True, check=True,
@@ -63,7 +59,6 @@ class MergeFixture(unittest.TestCase):
         self.git(cwd, "commit", "-q", "-m", f"add {name}")
 
     def session(self, title: str, branch: str) -> tuple[str, Path]:
-        """A task for a session on its own branch and worktree, as `bkf task worktree` and `start` leave it."""
         worktree = self.root / "worktrees" / branch.replace("/", "-")
         self.git(self.repo, "worktree", "add", "-q", "-b", branch, str(worktree), "main")
         card = task_store.create(self.store, repo=task_store.repo_identity(self.repo), title=title)
@@ -74,7 +69,6 @@ class MergeFixture(unittest.TestCase):
 
     def merge(self, *arguments: str, task: str | None = None, environ: dict[str, str] | None = None,
               cwd: Path | None = None) -> tuple[int, str, str]:
-        """Run bkf merge from the task's worktree (the session's folder), or from cwd when given."""
         argv = list(arguments)
         if task is not None:
             argv += ["--task", task]
@@ -437,7 +431,6 @@ class StatusTests(MergeFixture):
 
 class HookLeaseTests(MergeFixture):
     def hook(self, task: str, payload: dict) -> None:
-        """Run the task hook in a window that holds task."""
         environ = {**self.env, "TMUX_PANE": "%1"}
         payload = {"transcript_path": "/claude/session.jsonl", **payload}
         with patch("task_window.current_task", return_value=task), contextlib.redirect_stdout(io.StringIO()):
@@ -508,8 +501,6 @@ class CommandShapeTests(MergeFixture):
 
 
 class LandCycleTests(MergeFixture):
-    """A land leaves the task working: the session enters again for its next land, and nothing deletes the task."""
-
     def land_first(self, task: str, worktree: Path) -> None:
         self.commit(worktree, "first.txt", "first")
         self.assertEqual(self.merge("enter", task=task)[0], 0)
@@ -533,7 +524,7 @@ class LandCycleTests(MergeFixture):
         b, wb = self.session("beta", "task/beta")
         self.land_first(a, wa)
         self.assertEqual(self.merge("land", task=a)[0], 0)
-        self.commit(wb, "beta.txt", "beta")  # another session lands in between, so the target moves
+        self.commit(wb, "beta.txt", "beta")
         self.merge("enter", task=b)
         self.assertEqual(self.merge("wait", "--timeout", "0", task=b)[0], 0)
         self.git(wb, "merge", "-q", "main", "-m", "merge main into beta")
@@ -576,8 +567,6 @@ class LandCycleTests(MergeFixture):
         self.assertEqual(self.states(), [(a, "turn")], "the entry keeps the turn")
 
     def test_when_the_target_has_not_moved_the_branch_already_contains_it_and_lands_as_it_is(self) -> None:
-        """Documents the ancestry rule: the target is an ancestor of the branch, so a land after new commits
-        is a plain fast-forward of what was verified. The target is not merged again only because it did not move."""
         a, wa = self.session("alpha", "task/alpha")
         self.land_first(a, wa)
         self.assertEqual(self.merge("land", task=a)[0], 0)
@@ -590,8 +579,6 @@ class LandCycleTests(MergeFixture):
 
 
 class TakeOutTests(MergeFixture):
-    """A take-out (bkf merge leave by the owner, typed into the session) stops the merge flow for good."""
-
     def test_a_waiter_whose_entry_is_taken_out_gets_exit_two_and_no_instruction_to_re_enter(self) -> None:
         a, _ = self.session("alpha", "task/alpha")
         b, _ = self.session("beta", "task/beta")
@@ -639,7 +626,7 @@ class TakeOutTests(MergeFixture):
         self.assertEqual(self.merge("leave", task=a)[0], 0)
         self.assertEqual(self.card(a).status, "working")
         self.merge("enter", task=a)
-        self.edit_queue(lambda queue: queue["entries"].clear())  # a task left in to-merge with no entry
+        self.edit_queue(lambda queue: queue["entries"].clear())
         self.assertEqual(self.card(a).status, "to-merge")
         with patch.dict(os.environ, environ, clear=False):
             with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
@@ -649,8 +636,6 @@ class TakeOutTests(MergeFixture):
 
 
 class RecoveryDropTests(MergeFixture):
-    """A drop by recovery is not the owner's take-out: the session is told so and may enter again."""
-
     def test_a_holder_that_lost_its_lease_is_told_it_may_enter_again_on_verify(self) -> None:
         a, wa = self.session("alpha", "task/alpha")
         b, _ = self.session("beta", "task/beta")
@@ -697,7 +682,7 @@ class RecoveryDropTests(MergeFixture):
         self.git(self.repo, "merge", "-q", "--ff-only", "task/alpha")
         self.edit_queue(lambda queue: queue["entries"][0].update(phase="landing"))
         b, _ = self.session("beta", "task/beta")
-        self.assertEqual(self.merge("enter", task=b)[0], 0)  # recovery records a's land as landed
+        self.assertEqual(self.merge("enter", task=b)[0], 0)
 
         code, _, err = self.merge("verify", task=a)
 
@@ -709,8 +694,6 @@ class RecoveryDropTests(MergeFixture):
 
 @unittest.skipUnless(shutil.which("tmux"), "tmux is not on PATH")
 class WindowTaskTests(MergeFixture):
-    """The task of a window: enter creates it when the window has none, and every command finds it there."""
-
     def setUp(self) -> None:
         super().setUp()
         self.tmux = ThrowawayTmux()
@@ -760,7 +743,6 @@ class WindowTaskTests(MergeFixture):
         self.assertEqual(self.card(a).status, "to-merge")
 
     def other_repository(self, name: str, branch: str) -> tuple[Path, Path]:
-        """A second repository and a worktree of it on branch, as a session of another project has."""
         other = self.root / name
         other.mkdir()
         self.git(other, "init", "-q", "-b", "main")
@@ -770,7 +752,7 @@ class WindowTaskTests(MergeFixture):
         return other, worktree
 
     def test_a_window_of_one_repository_lands_a_branch_of_another_in_its_own_queue(self) -> None:
-        a, _ = self.session("alpha", "task/alpha")  # the window's task belongs to the main fixture's repository
+        a, _ = self.session("alpha", "task/alpha")
         other, wb = self.other_repository("other", "task/other-branch")
         self.commit(wb, "other.txt", "other")
         _, pane = self.tmux.new_window(str(wb), "Other")

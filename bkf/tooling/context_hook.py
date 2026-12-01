@@ -1,5 +1,3 @@
-"""Warn before context compaction and restore the agent's continuation note."""
-
 from __future__ import annotations
 
 import json
@@ -12,13 +10,11 @@ import hook_events
 DEFAULT_WARN_PERCENT = 45
 DEFAULT_COMPACT_PERCENT = 55
 DEFAULT_WINDOW_TOKENS = 1_000_000
-# The final warning comes this many points before compaction, when the note must match the current state.
 FINAL_MARGIN_PERCENT = 3
 TITLE_TAIL_BYTES = hook_events.TITLE_TAIL_BYTES
 
 
 def load_config(home: Path) -> dict[str, int]:
-    """Load context thresholds, falling back independently for invalid values."""
     defaults = {
         "warn_percent": DEFAULT_WARN_PERCENT,
         "compact_percent": DEFAULT_COMPACT_PERCENT,
@@ -52,7 +48,6 @@ def _tail_lines(transcript: Path) -> list[str] | None:
     except (OSError, UnicodeError):
         return None
     lines = content.splitlines()
-    # The first line can be a partial JSON record when the byte tail starts mid-line.
     if start and not at_line_start and lines:
         lines = lines[1:]
     return lines
@@ -67,7 +62,6 @@ def _latest_usage(transcript: Path) -> dict | None:
         try:
             entry = json.loads(line)
         except (TypeError, ValueError):
-            # A partial record at the tail boundary was discarded above.
             return None
         if isinstance(entry, dict):
             entries.append(entry)
@@ -97,7 +91,6 @@ def _context_path(home: Path, session_id: str) -> Path:
 
 
 def handle(data: dict, home: Path | None = None) -> dict | None:
-    """Handle context warning events and compact-triggered session resumes."""
     home = (home or Path.home()).expanduser().resolve()
     event = data.get("hook_event_name")
     session_id = data.get("session_id", "")

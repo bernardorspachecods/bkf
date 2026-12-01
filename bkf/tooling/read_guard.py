@@ -1,5 +1,3 @@
-"""Guard first whole-file reads of large Markdown documents with navigation maps."""
-
 from __future__ import annotations
 
 import json
@@ -58,7 +56,6 @@ def _plain_cat(command: object, cwd: Path) -> Path | None:
 
 
 def target_path(data: dict) -> Path | None:
-    """Return a resolved whole-file Read or single-file cat target, if eligible."""
     tool_input = data.get("tool_input")
     if not isinstance(tool_input, dict):
         return None
@@ -83,7 +80,6 @@ NUMBERING = re.compile(r"^\d+(\.\d+)*\.?\s+")
 
 
 def _same_words(label: str, title: str) -> bool:
-    """Whether a row's label only repeats the heading, ignoring section numbers, case and end punctuation."""
     def normalize(text: str) -> str:
         return " ".join(NUMBERING.sub("", text.strip()).casefold().split()).rstrip(".:;,!?")
 
@@ -91,7 +87,6 @@ def _same_words(label: str, title: str) -> bool:
 
 
 def navigation_entries(lines: list[str], file_path: Path) -> list[str]:
-    """Render table links with their resolved section ranges or original targets."""
     headings = document_headings(lines)
     by_slug = {heading["slug"]: index for index, heading in enumerate(headings)}
     entries: list[str] = []
@@ -132,7 +127,6 @@ def _reason(entries: list[str]) -> str:
 
 
 def guard(data: dict, state_dir: Path | None = None) -> dict | None:
-    """Return the PreToolUse deny payload for a first whole-file read, if needed."""
     target = target_path(data)
     if target is None:
         return None

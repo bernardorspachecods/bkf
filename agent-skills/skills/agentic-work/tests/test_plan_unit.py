@@ -7,7 +7,6 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).parents[1] / "scripts" / "plan-unit.sh"
 
-# A fake `codex` that records how it was called and answers from FAKE_VERDICTS, one verdict per review.
 _FAKE_CODEX = '''#!/usr/bin/env python3
 import json, os, pathlib, sys
 
@@ -107,7 +106,6 @@ class PlanUnitTests(unittest.TestCase):
         return sorted(self.state.glob("prompt-*.md"))
 
     def counted_gate(self, check="grep -q changed seed.txt", log="gate-runs.log"):
-        """A gate command that appends a line to a log outside the checkout each time it really runs."""
         return 'echo run >> "{0}"; {1}'.format(self.state / log, check)
 
     def runs(self, log="gate-runs.log"):
@@ -161,7 +159,6 @@ class PlanUnitTests(unittest.TestCase):
         self.assertIn("resume", second_args)
         self.assertNotIn("-C", second_args)
         self.assertEqual(second_args[-2], "thread-1")
-        # The resumed reviewer is pointed to its last review, which its conversation already holds, not sent it again.
         self.assertIn("rounds/1/problems.md", self.reviews()[1].read_text())
         self.assertNotIn("fix the thing", self.reviews()[1].read_text())
         self.assertNotIn("Change seed.", self.reviews()[1].read_text())
