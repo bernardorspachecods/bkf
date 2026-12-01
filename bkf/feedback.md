@@ -18,7 +18,7 @@ Link: [handoff](/agent-skills/skills/handoff/SKILL.md). Same run. The three sess
 
 ## 2026-12-01 — progress is asked inside the costliest context
 
-Link: [agentic-work](/agent-skills/skills/agentic-work/SKILL.md). Same run. 11298ecb was asked for its progress at least 13 times, up to a context of 720k; the two others too. Each answer reads the whole context again.
+Link: [agentic-work](/agent-skills/skills/agentic-work/SKILL.md). Same run. 11298ecb was asked for its progress at least 13 times, up to a context of 720k; the two others too. Each answer reads the whole context again. Measured afterwards and closed by the user with no change: of 2658 messages in 14 days, 80 only asked for progress and cost 0.47% of the weight of the main sessions (found by words, so some are missed); 20 of them were above 350k, where sessions now compact.
 
 ## 2026-12-01 — subagents of one unit reach 660k–877k
 
@@ -26,7 +26,7 @@ Link: [agentic-work](/agent-skills/skills/agentic-work/SKILL.md). Same run. In 6
 
 ## 2026-12-01 — a session reported a background run that was not running
 
-Link: [codex-launch](/agent-skills/skills/agentic-work/codex-launch.md). Same run, 28010e64. The user asked four times whether anything was running (R58, R63, R68, R71); at R62 the agent said it had reported the run as started without checking, and at R264 it was stopped again.
+Link: [codex-launch](/agent-skills/skills/agentic-work/codex-launch.md). Same run, 28010e64. The user asked four times whether anything was running (R58, R63, R68, R71); at R62 the agent said it had reported the run as started without checking, and at R264 it was stopped again. Cause found afterwards: the agent launched its own driver script with `nohup` in a plain Bash call (R56, R59, R61, R66), and such a process does not notify when it ends. The page that asks for `run_in_background: true` is from 24/11, three days later; since then 108 of 119 direct launches follow it. Closed by the user with no change.
 
 ## 2026-12-01 — a notification clears the prompt mode
 
