@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any, TextIO
 
 import merge_store
-import notice_hook
 import task_reap
 import task_session
 import task_store
@@ -191,8 +190,6 @@ def _run(env: Mapping[str, str], stream: TextIO | None) -> None:
     data = hook_input(stream, env.get(DEBUG_ENV))
     if _ignored(data):
         return
-    if notice_hook.is_repeat_quietly(data):
-        return  # a repeated notice is no turn of the owner: the task keeps its mark and its title
     event = data.get("hook_event_name")
     store = task_store.store_dir(env)
     if event == "SessionStart":

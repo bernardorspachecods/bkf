@@ -126,9 +126,7 @@ class HooksTest(unittest.TestCase):
             if directory == ".claude":
                 expected_events.update({"PostToolUseFailure", "SubagentStop", "PermissionRequest", "StopFailure", "SessionEnd"})
             self.assertEqual(set(hooks), expected_events)
-            self.assertEqual(len(hooks["UserPromptSubmit"]), 8 if directory == ".claude" else 6)
-            if directory == ".claude":
-                self.assertEqual(hooks["UserPromptSubmit"][7]["hooks"][0]["command"], f"{self.command} hooks run notice")
+            self.assertEqual(len(hooks["UserPromptSubmit"]), 7 if directory == ".claude" else 6)
             self.assertEqual(hooks["UserPromptSubmit"][4]["hooks"][0]["command"], f"{self.command} hooks run tabname")
             self.assertEqual(hooks["UserPromptSubmit"][5]["hooks"][0]["command"], f"{self.command} hooks run task")
             self.assertEqual(hooks["UserPromptSubmit"][0]["hooks"][0]["command"], "python3 " + str((self.home / ".agent-hooks" / "mode.py").resolve()))
@@ -342,23 +340,6 @@ class HooksTest(unittest.TestCase):
             self.assertEqual(group["hooks"][0]["command"], f"{self.command} hooks run context")
         self.assertFalse((self.home / ".codex" / "hooks.json").exists())
         self.assertEqual(run("status", "--only", "context", "--home", self.home)[0], 0)
-
-    def test_notices_is_registered_for_claude_only(self) -> None:
-        self.assertIn("notices", bkf_hooks.HOOK_NAMES)
-        code, preview = run("install", "--only", "notices", "--home", self.home)
-        self.assertEqual(code, 0, preview)
-        notice_lines = [line for line in preview.splitlines() if "hooks run notice" in line]
-        self.assertEqual(len(notice_lines), 1, preview)
-        self.assertIn("claude", notice_lines[0])
-        self.assertNotIn("codex", preview)
-        code, output = run("install", "--write", "--only", "notices", "--home", self.home)
-        self.assertEqual(code, 0, output)
-        claude = self.config(".claude", "settings.json")["hooks"]
-        group = claude["UserPromptSubmit"][0]
-        self.assertNotIn("matcher", group)
-        self.assertEqual(group["hooks"][0]["command"], f"{self.command} hooks run notice")
-        self.assertFalse((self.home / ".codex" / "hooks.json").exists())
-        self.assertEqual(run("status", "--only", "notices", "--home", self.home)[0], 0)
 
     def test_context_options_merge_config_and_preserve_other_settings(self) -> None:
         context_path = self.home / ".agent-hooks" / "context.json"

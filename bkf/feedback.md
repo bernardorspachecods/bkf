@@ -30,7 +30,11 @@ Link: [codex-launch](/agent-skills/skills/agentic-work/codex-launch.md). Same ru
 
 ## 2026-12-01 — a notification clears the prompt mode
 
-Link: [bkf hooks, modes](/bkf/tooling/commands.md#bkf-hooks). Reported by the Haiku implementer of `notice_hook.py`, from the code; not reproduced. `agent_modes.py` deletes the session's mode file on any prompt without a prefix, and Claude Code runs the prompt hooks on notifications too, so a subagent that finishes during a `t:` turn would end the talk mode. A notice that `notices` blocks still reaches this hook.
+Link: [bkf hooks, modes](/bkf/tooling/commands.md#bkf-hooks). Reported by a Haiku implementer, from the code; not reproduced. `agent_modes.py` deletes the session's mode file on any prompt without a prefix, and Claude Code runs the prompt hooks on notifications too, so a subagent that finishes during a `t:` turn would end the talk mode.
+
+## 2026-12-01 — a hook was built on a cost nobody had measured
+
+Link: [session-review](/agent-skills/skills/session-review/SKILL.md). Noticed by me, as the coordinator. The `notices` hook blocked the notice that repeats a subagent's report, and was committed and then reverted before the merge. I counted the notices, not the requests they caused: of 274 in 14 days, 36 were followed by a request of their own, and 0 of 9 in Claude Code 2.1.333.
 
 ## 2026-12-01 — the review sent back the session-review skill, mostly over its own brief
 

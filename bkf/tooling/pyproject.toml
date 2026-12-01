@@ -43,7 +43,6 @@ py-modules = [
     "merge_guard",
     "merge_store",
     "navigation_map",
-    "notice_hook",
     "orient",
     "read_guard",
     "relink",

@@ -356,9 +356,9 @@ the [Codex hooks documentation](https://learn.chatgpt.com/docs/hooks).
 
 ## bkf hooks
 
-`bkf hooks install [--write] [--only modes|orient|check|log|rules|task|guard|audit|tabname|sources|context|notices] [--context-warn PCT] [--context-compact PCT] [--context-window TOKENS] [--home PATH]` and
-`bkf hooks status [--only modes|orient|check|log|rules|task|guard|audit|tabname|sources|context|notices] [--home PATH]`
-manage twelve hook groups. Registration targets Claude Code
+`bkf hooks install [--write] [--only modes|orient|check|log|rules|task|guard|audit|tabname|sources|context] [--context-warn PCT] [--context-compact PCT] [--context-window TOKENS] [--home PATH]` and
+`bkf hooks status [--only modes|orient|check|log|rules|task|guard|audit|tabname|sources|context] [--home PATH]`
+manage eleven hook groups. Registration targets Claude Code
 (`~/.claude/settings.json`) and Codex (`~/.codex/hooks.json`). The `sources`
 group targets Claude Code only. A tool whose folder is missing is skipped.
 
@@ -652,18 +652,6 @@ group targets Claude Code only. A tool whose folder is missing is skipped.
   the defaults). The window must match the sessions' real context window: the
   hook measures against it and Claude Code compacts against it, so a smaller
   value makes every larger session look full.
-- **notices** registers, for Claude Code only, a `UserPromptSubmit` hook, `bkf hooks run notice`.
-  It blocks a prompt that repeats a subagent's report: the notification Claude
-  Code sends after `SubagentHandback` already delivered the report as a message.
-  Such a prompt is exactly one `<task-notification>` block, with status
-  `completed`, a summary that starts `Agent "`, and the one result sentence that
-  points to the hand-back; the session's transcript must hold that hand-back. The
-  block is shown to the user with a short reason, and the model is not called. Any
-  other prompt passes, and so does a prompt the check cannot decide, with a
-  `systemMessage` when the check itself fails. The other `UserPromptSubmit` hooks
-  (`log`, `audit`, `warnings`, `tabname`, `context` and `task`) leave a repeat alone:
-  it changes no task, mark or window name. [notice_hook.py](/bkf/tooling/notice_hook.py)
-  owns the check.
 
 `install` previews by default and prints one line per script and registration
 as `ok`, `missing`, or `differs`; `--write` applies it. Other settings and
