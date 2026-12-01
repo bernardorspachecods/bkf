@@ -34,12 +34,14 @@ EXTENSIONS = {
     ".cts": "typescript",
     ".tsx": "tsx",
     ".css": "css",
+    ".dart": "dart",
     ".swift": "swift",
     ".sql": "sql",
 }
 COMMENT_TYPES = {
     "bash": {"comment"},
     "css": {"comment", "js_comment"},
+    "dart": {"comment", "documentation_comment"},
     "javascript": {"comment"},
     "python": {"comment"},
     "sql": {"comment", "marginalia"},
@@ -47,6 +49,15 @@ COMMENT_TYPES = {
     "tsx": {"comment"},
     "typescript": {"comment"},
 }
+DART_DIRECTIVES = tuple(
+    re.compile(pattern)
+    for pattern in (
+        r"ignore(?:_for_file)?:\s*[a-z]\w*(?:=\w+)?(?:\s*,\s*[a-z]\w*(?:=\w+)?)*$",
+        r"dart format (?:on|off|width=\d+)$",
+        r"@dart\s*=\s*\d+\.\d+$",
+        r"coverage:ignore-(?:line|start|end|file)$",
+    )
+)
 JS_LANGUAGES = frozenset({"javascript", "typescript", "tsx"})
 TOOL_DIRECTIVES = tuple(
     re.compile(pattern)
@@ -197,6 +208,7 @@ def _parsers() -> dict[str, Any]:
         import tree_sitter
         import tree_sitter_bash
         import tree_sitter_css
+        import tree_sitter_dart_orchard
         import tree_sitter_javascript
         import tree_sitter_python
         import tree_sitter_sql
@@ -208,6 +220,7 @@ def _parsers() -> dict[str, Any]:
     grammars = {
         "bash": tree_sitter_bash.language(),
         "css": tree_sitter_css.language(),
+        "dart": tree_sitter_dart_orchard.language(),
         "javascript": tree_sitter_javascript.language(),
         "python": tree_sitter_python.language(),
         "sql": tree_sitter_sql.language(),
@@ -376,6 +389,8 @@ def _allowed(comments: list[_Comment], source: bytes, language: str, reads_doc: 
         elif _is_shebang(comment, source):
             allowed.add(comment.start)
         elif _is_directive(text):
+            allowed.add(comment.start)
+        elif language == "dart" and source.startswith(b"//", comment.start) and any(p.match(text) for p in DART_DIRECTIVES):
             allowed.add(comment.start)
         elif language in JS_LANGUAGES and source.startswith(b"/*", comment.start) and ESLINT_NAMES.fullmatch(text):
             allowed.add(comment.start)

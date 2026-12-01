@@ -114,6 +114,26 @@ class CommentsTests(unittest.TestCase):
             [(1, "// MARK: - Section"), (2, "/// Doc line"), (5, "/* block */")],
         )
 
+    def test_dart_finds_line_doc_and_block_comments_but_not_strings(self) -> None:
+        text = (
+            "// line\n"
+            "/// Doc line\n"
+            "/* block /* nested */ end */\n"
+            "/** doc block */\n"
+            "const a = 'x // no ${b /* inside */} y';\n"
+            "const r = r'// raw';\n"
+            'const m = """\n// multi\n""";\n'
+            "const u = 'https://example.com'; // tail\n"
+        )
+
+        self.assertEqual(
+            self.found("app.dart", text),
+            [
+                (1, "// line"), (2, "/// Doc line"), (3, "/* block /* nested */ end */"), (4, "/** doc block */"),
+                (5, "/* inside */"), (10, "// tail"),
+            ],
+        )
+
     def test_sql_finds_line_block_and_body_comments_but_not_strings_or_comment_statements(self) -> None:
         text = (
             "-- line comment\n"
@@ -217,6 +237,28 @@ class CommentsTests(unittest.TestCase):
         self.assert_allowed_each("App.swift", [
             "// swift-tools-version: 6.2",
             "// swiftlint:disable:next force_cast",
+        ])
+
+    def test_dart_tool_directives_in_their_real_forms_are_allowed(self) -> None:
+        self.assert_allowed_each("app.dart", [
+            "// ignore: avoid_print",
+            "// ignore: avoid_print, unused_import",
+            "// ignore_for_file: public_member_api_docs",
+            "// ignore_for_file: type=lint",
+            "// dart format off",
+            "// dart format width=80",
+            "// @dart=2.19",
+            "// coverage:ignore-line",
+        ])
+
+    def test_dart_directive_words_in_prose_are_reported(self) -> None:
+        self.assert_reported_each("app.dart", [
+            "// ignore: this is fine",
+            "// ignore the result",
+            "// dart format is slow",
+            "// coverage:ignore this",
+            "/* ignore: avoid_print */",
+            "/// ignore: avoid_print",
         ])
 
     def test_directives_with_prose_where_the_real_form_should_be_are_reported(self) -> None:

@@ -59,6 +59,14 @@ class StripSourceTests(unittest.TestCase):
             b"func f() -> Int {\n  return\n1\n}\n",
         )
 
+    def test_dart_doc_and_line_comments_go_and_strings_stay(self) -> None:
+        source = b"/// Doc\nvoid f() {\n  // why\n  final a = 'x // y'; // tail\n  g(/* in */ a);\n}\n"
+        self.assertEqual(fix(source, "dart"), b"void f() {\n  final a = 'x // y';\n  g( a);\n}\n")
+
+    def test_dart_directives_stay(self) -> None:
+        source = b"// ignore_for_file: avoid_print\nvoid f() {\n  // ignore: avoid_print\n  print(1);\n}\n"
+        self.assertEqual(fix(source, "dart"), source)
+
     def test_swift_two_statements_on_one_line_stay_unfixed_because_the_parse_error_changes(self) -> None:
         with self.assertRaises(Unfixable) as raised:
             fix(b"let a = f() /* x\n y */ let b = 2\n", "swift")

@@ -270,7 +270,7 @@ repository) limits the check.
 Files are those `git ls-files --cached --others --exclude-standard` lists, minus
 symlinks, minus files that no longer exist on disk, minus the `skip` list. By
 extension: `py`; `sh`, `bash`, `zsh`; `js`, `mjs`, `cjs`, `jsx`; `ts`, `mts`,
-`cts`; `tsx`; `css`; `swift`; `sql`. A file without an extension is read by its
+`cts`; `tsx`; `css`; `dart`; `swift`; `sql`. A file without an extension is read by its
 shebang (`sh`, `bash`, `zsh`, `python`, `node`). Any other file is ignored.
 
 Comments are found by tree-sitter with each language's grammar, so a `#` or `//`
@@ -288,8 +288,8 @@ Allowed, and nothing else:
    word "Copyright" in a sentence is not a license.
 3. A tool's own directive, in the form the tool reads: ignore, disable and
    enable directives, expected type errors, linter and formatter switches,
-   coverage and test-environment pragmas, JSX and bundler pragmas, and Swift
-   tool-version lines. A sentence that merely begins with a tool's name is a
+   coverage and test-environment pragmas, JSX and bundler pragmas, Swift
+   tool-version lines, and Dart ignore, format and language-version lines. A sentence that merely begins with a tool's name is a
    comment. The exact forms are in the code.
 4. A link: the whole comment is one URL, or `RFC <number>` with an optional
    section.
