@@ -14,7 +14,7 @@ Link: [bkf hooks, context](/bkf/tooling/commands.md#bkf-hooks). Found by the fir
 
 ## 2026-12-01 — a session that resumes another reads its way in
 
-Link: [handoff](/agent-skills/skills/handoff/SKILL.md). Same run. The three sessions start from a request to see what another session was doing and resume it, and reach 95k–114k before working (first context 55k). Resuming from the plan's resume block after a compaction costs 64k–80k.
+Link: [handoff](/agent-skills/skills/handoff/SKILL.md). Same run. The three sessions start from a request to see what another session was doing and resume it, and reach 95k–114k before working (first context 55k). Resuming from the plan's resume block after a compaction costs 64k–80k. Measured afterwards on 213 main sessions of 14 days and closed by the user with no change: from the first request to the first edit or agent, a session that reads another's record grows a median of 88k (15 sessions), one asked to resume 84k (26), one that starts from a handoff 88k (38), the others 60k (140); the groups may overlap. A handoff does not make the start cheaper.
 
 ## 2026-12-01 — progress is asked inside the costliest context
 
