@@ -85,7 +85,7 @@ def registrations(home: Path, only: str | None) -> list[Registration]:
     wanted = [
         Registration("modes", "UserPromptSubmit", None, modes_command, modes_owner),
         Registration("modes", "PreToolUse", "*", modes_command, modes_owner),
-        Registration("guard", "PreToolUse", "Read|Bash", f"{bkf_command(home)} hooks run guard", re.compile(r"(^|/)bkf hooks run guard$")),
+        Registration("guard", "PreToolUse", "Read|Bash|Monitor", f"{bkf_command(home)} hooks run guard", re.compile(r"(^|/)bkf hooks run guard$")),
         Registration("orient", "SessionStart", None, f"{bkf_command(home)} orient", orient_owner),
         Registration("rules", "SessionStart", None, f"{bkf_command(home)} hooks run rules", re.compile(r"(^|/)bkf hooks run rules$")),
         Registration("task", "SessionStart", None, f"{bkf_command(home)} hooks run task", re.compile(r"(^|/)bkf hooks run task$")),
