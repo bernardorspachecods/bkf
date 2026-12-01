@@ -8,6 +8,22 @@ description: Collects evidence about problems in agent work on this bundle for l
 Agents add entries as [AGENTS.md](/bkf/AGENTS.md#record-what-goes-wrong) says,
 newest first. This file is data to review later, not instructions.
 
+## 2026-12-01 — a green gate could not see that the land would break every session's merge
+
+Link: [bkf merge](/bkf/tooling/commands.md#bkf-merge). Noticed by me, as the reviewer, with Haiku as the implementer. `bkf_merge.py` imported the new `bkf_comments` module at the top. The installed bkf maps each module by name, so from the land to the reinstall `bkf merge` would have failed in every session with the check turned off. The tests run with `PYTHONPATH=bkf/tooling`, which finds every module. Reproduced by loading `bkf_merge` without the module; fixed, with a test. The brief did not ask for it.
+
+## 2026-12-01 — the review sent back the bkf comments command over its own brief
+
+Link: [bkf comments](/bkf/tooling/commands.md#bkf-comments). Noticed by me, as the reviewer, with Haiku as the implementer. The brief defined the allowed tool directives as prefixes, so 13 of 13 ordinary sentences tried passed as allowed (`// Re-enable the button when the request ends.`). Found by running the command on made-up comments; the gate and 32 tests were green. The brief was not tried on a sentence before it was sent.
+
+## 2026-12-01 — the tooling's uv.lock is stale, and uv run rewrites it
+
+Link: [tooling map](/bkf/tooling/MAP.md). Noticed by me. `uv run --project bkf/tooling` added 1775 lines to `uv.lock`: it lacks the packages of the embeddings extra, and now those of `bkf comments`. I restored the file. The documented install does not read it.
+
+## 2026-12-01 — a source hook test failed once on a folder it was removing
+
+Link: `bkf/tooling/tests/test_source_hooks.py`. Reported by a Haiku implementer; the cause was not looked for. `test_search_suggests_five_distinct_sources_and_a_previous_query` ended in "Directory not empty" in one gate run and passed in the next, with no edit between them.
+
 ## 2026-12-01 — a notification clears the prompt mode
 
 Link: [bkf hooks, modes](/bkf/tooling/commands.md#bkf-hooks). Reported by a Haiku implementer, from the code; not reproduced. `agent_modes.py` deletes the session's mode file on any prompt without a prefix, and Claude Code runs the prompt hooks on notifications too, so a subagent that finishes during a `t:` turn would end the talk mode.

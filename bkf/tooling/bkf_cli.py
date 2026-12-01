@@ -9,6 +9,7 @@ import sys
 # The single source of the real command list: name -> (module, summary, when to use it, help group).
 HELP_GROUPS = (
     "after editing documents",
+    "after editing code",
     "session start and lookup",
     "install",
     "called by skills and sessions",
@@ -44,6 +45,12 @@ COMMANDS = {
         "Validate a BKF bundle",
         "after editing a bundle's documents, maps, or links",
         "after editing documents",
+    ),
+    "comments": (
+        "bkf_comments",
+        "Report code comments that are not on the allowed list",
+        "after editing code, to find the comments to delete or to replace with code",
+        "after editing code",
     ),
     "orient": (
         "orient",

@@ -15,6 +15,8 @@ from unittest.mock import patch
 
 TOOLING = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLING))
+import bkf_comments
+import comments_hook
 import generate_inventory
 import hook_events
 import task_hook
@@ -1026,6 +1028,145 @@ class TaskAttentionEventsTest(unittest.TestCase):
             code = task_hook.run(environ=environ, stream=Unreadable(""))
         self.assertEqual((code, output.getvalue()), (0, ""))
         self.assertFalse(self.store.exists())
+
+
+def _git(cwd: Path, *arguments: str) -> None:
+    subprocess.run(
+        ["git", "-C", str(cwd), "-c", "user.email=test@example.invalid", "-c", "user.name=test",
+         "-c", "commit.gpgsign=false", *arguments],
+        check=True, capture_output=True,
+    )
+
+
+class CommentsHookTest(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.base = Path(directory.name).resolve()
+        self.home = self.base / "home"
+        self.home.mkdir()
+        patcher = patch.dict(os.environ, {"HOME": str(self.home)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.repo = self.base / "repo"
+        self.repo.mkdir()
+        _git(self.repo, "init", "-q")
+        bkf_comments.set_enforcement(True)
+
+    def write(self, name: str, text: str, root: Path | None = None) -> Path:
+        path = (root or self.repo) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def edit(self, path: Path, cwd: Path | None = None, **extra: object) -> dict:
+        return {
+            "hook_event_name": "PostToolUse", "session_id": "s", "cwd": str(cwd or self.repo),
+            "tool_name": "Edit", "tool_input": {"file_path": str(path)}, **extra,
+        }
+
+    def patch_edit(self, names: list[str], cwd: Path | None = None) -> dict:
+        command = "*** Begin Patch\n" + "".join(f"*** Update File: {name}\n@@\n+x\n" for name in names) + "*** End Patch\n"
+        return {
+            "hook_event_name": "PostToolUse", "session_id": "s", "cwd": str(cwd or self.repo),
+            "tool_name": "apply_patch", "tool_input": {"command": command},
+        }
+
+    def run_hook(self, data: dict) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with patch("sys.stdin", io.StringIO(json.dumps(data))), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = hook_events.main(["comments"])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_off_prints_nothing_and_imports_no_parser_and_calls_no_git(self) -> None:
+        bkf_comments.set_enforcement(False)
+        path = self.write("a.py", "x = 1  # note\n")
+        with patch.dict(sys.modules, {"tree_sitter_python": None}), \
+                patch("bkf_comments._git", side_effect=AssertionError("git was called")):
+            self.assertIsNone(comments_hook.handle(self.edit(path)))
+            self.assertEqual(self.run_hook(self.edit(path)), (0, "", ""))
+
+    def test_on_blocks_with_the_findings_of_the_edited_file(self) -> None:
+        path = self.write("a.py", "x = 1  # note\n")
+        code, out, err = self.run_hook(self.edit(path))
+        self.assertEqual((code, err), (0, ""))
+        decision = json.loads(out)
+        self.assertEqual(decision["decision"], "block")
+        reason = decision["reason"]
+        self.assertIn("a.py: 1 comment", reason)
+        self.assertIn("  1: # note", reason)
+        self.assertIn("fix: delete it;", reason)
+        self.assertIn("does not land while a comment remains", reason)
+
+    def test_on_without_findings_prints_nothing(self) -> None:
+        path = self.write("a.py", "x = 1\n")
+        self.assertEqual(self.run_hook(self.edit(path)), (0, "", ""))
+
+    def test_a_subagent_edit_is_checked_too(self) -> None:
+        path = self.write("a.py", "x = 1  # note\n")
+        output = comments_hook.handle(self.edit(path, agent_id="agent-1"))
+        self.assertEqual(output["decision"], "block")
+
+    def test_two_files_in_one_apply_patch_are_both_named(self) -> None:
+        self.write("a.py", "x = 1  # one\n")
+        self.write("b.py", "y = 2  # two\n")
+        reason = comments_hook.handle(self.patch_edit(["a.py", "b.py"]))["reason"]
+        self.assertIn("a.py: 1 comment", reason)
+        self.assertIn("b.py: 1 comment", reason)
+
+    def test_a_file_in_a_linked_worktree_is_named_relative_to_that_worktree(self) -> None:
+        self.write("seed.txt", "seed\n")
+        _git(self.repo, "add", "seed.txt")
+        _git(self.repo, "commit", "-q", "-m", "seed")
+        worktree = self.base / "linked"
+        _git(self.repo, "worktree", "add", "-q", "-b", "task/linked", str(worktree), "HEAD")
+        path = self.write("pkg/c.py", "# note\n", root=worktree)
+        reason = comments_hook.handle(self.edit(path, cwd=worktree))["reason"]
+        self.assertIn("pkg/c.py: 1 comment", reason)
+        self.assertNotIn(str(self.repo), reason)
+
+    def test_an_ignored_file_is_passed_over(self) -> None:
+        self.write(".gitignore", "ignored.py\n")
+        path = self.write("ignored.py", "# note\n")
+        self.assertIsNone(comments_hook.handle(self.edit(path)))
+
+    def test_a_skipped_file_is_passed_over(self) -> None:
+        self.write(".plan-run.json", json.dumps({"comments": {"skip": ["skipped.py"]}}))
+        path = self.write("skipped.py", "# note\n")
+        self.assertIsNone(comments_hook.handle(self.edit(path)))
+
+    def test_a_file_in_no_repository_is_passed_over(self) -> None:
+        loose = self.base / "loose"
+        path = self.write("d.py", "# note\n", root=loose)
+        self.assertIsNone(comments_hook.handle(self.edit(path, cwd=loose)))
+
+    def test_a_deleted_or_non_code_file_is_passed_over(self) -> None:
+        text = self.write("notes.txt", "# note\n")
+        self.assertIsNone(comments_hook.handle(self.edit(text)))
+        self.assertIsNone(comments_hook.handle(self.edit(self.repo / "gone.py")))
+
+    def test_more_than_ten_comments_in_a_file_show_ten_and_the_total(self) -> None:
+        path = self.write("a.py", "".join(f"# n{number}\n" for number in range(1, 13)))
+        reason = comments_hook.handle(self.edit(path))["reason"]
+        self.assertIn("a.py: 12 comments", reason)
+        self.assertIn("  10: # n10", reason)
+        self.assertNotIn("  11: # n11", reason)
+        self.assertIn("  ... 2 more", reason)
+
+    def test_a_settings_error_is_reported_without_blocking_the_host(self) -> None:
+        path = self.write("a.py", "x = 1  # note\n")
+        self.write(".plan-run.json", "{not json")
+        code, out, err = self.run_hook(self.edit(path))
+        self.assertEqual(code, 0)
+        self.assertIn("bkf hook comments failed", out)
+        self.assertNotIn('"decision"', out)
+        self.assertIn("bkf hook comments failed", err)
+
+    def test_probe_answers_without_checking_anything(self) -> None:
+        path = self.write("a.py", "x = 1  # note\n")
+        code, out, _ = self.run_hook({"hook_event_name": "BKFProbe", "probe": True, "cwd": str(self.repo)})
+        self.assertEqual((code, out), (0, '{"probe":"ok"}\n'))
+        self.assertTrue(path.exists())
 
 
 if __name__ == "__main__":

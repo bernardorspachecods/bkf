@@ -15,6 +15,7 @@ tags: [bkf, tooling, installation, validation, map-inventory]
 | Refresh a map's member inventory | [bkf inventory](#bkf-inventory) |
 | Move a file or folder and fix every link to it | [bkf mv](#bkf-mv) |
 | Fix links after files were moved by hand | [bkf relink](#bkf-relink) |
+| Find code comments that must be deleted or replaced by code | [bkf comments](#bkf-comments) |
 | Check or write the skill catalog | [bkf skills](#bkf-skills) |
 | Configure attached-text search | [search.yaml](#searchyaml) |
 | Record an idea or feedback entry | [bkf log](#bkf-log) |
@@ -259,6 +260,73 @@ Exit `0` means every link resolves, `1` means some links are unresolved, and
 `2` means the run could not start or the input was invalid, such as a missing
 git repository or a bad `--map` path. Nothing is changed on exit `2`.
 
+## bkf comments
+
+`bkf comments [PATH ...] [--summary]` reports every comment in a git
+repository's code that is not on the allowed list. With no `PATH` it checks the
+whole repository of the current folder; a `PATH` (a file or folder inside that
+repository) limits the check.
+
+Files are those `git ls-files --cached --others --exclude-standard` lists, minus
+symlinks, minus files that no longer exist on disk, minus the `skip` list. By
+extension: `py`; `sh`, `bash`, `zsh`; `js`, `mjs`, `cjs`, `jsx`; `ts`, `mts`,
+`cts`; `tsx`; `css`; `swift`; `sql`. A file without an extension is read by its
+shebang (`sh`, `bash`, `zsh`, `python`, `node`). Any other file is ignored.
+
+Comments are found by tree-sitter with each language's grammar, so a `#` or `//`
+inside a string, a URL, a template, a regex or JSX text is not a comment. A
+comment in a file with parse errors is still reported. SQL comments inside a
+`$$ ... $$` (or `$tag$`) body count. A Python docstring (module, class,
+function, also one written as adjacent string literals) is a comment.
+
+Allowed, and nothing else:
+
+1. A shebang on line 1.
+2. A license notice in the file's first block, before any code: a copyright
+   line, an `SPDX-License-Identifier:` line or a `Licensed under the` line. A
+   block is a run of comments with no code and no blank line between them. The
+   word "Copyright" in a sentence is not a license.
+3. A tool's own directive, in the form the tool reads: ignore, disable and
+   enable directives, expected type errors, linter and formatter switches,
+   coverage and test-environment pragmas, JSX and bundler pragmas, and Swift
+   tool-version lines. A sentence that merely begins with a tool's name is a
+   comment. The exact forms are in the code.
+4. A link: the whole comment is one URL, or `RFC <number>` with an optional
+   section.
+5. `ext:` followed by text: behavior forced by something outside the repository.
+   Each comment line carries its own `ext:`; a multi-line block comment is not
+   allowed by it.
+6. A module docstring, when the file reads `__doc__` in code.
+7. A PEP 723 `# /// script` block, up to its closing `# ///`.
+
+Settings: the optional `comments` object of the repository's `.plan-run.json`
+(read from the working tree) has one key, `skip`: a list of git glob pathspecs
+such as `supabase/migrations/**`. Git applies them as exclusions. Another key, a
+wrong type, or a file that is not valid JSON is an error (exit `2`).
+
+Output: one line per comment, `path:line: <first line of the comment, at most 80
+characters>`, sorted by path and line; then `N comments in M files`; then, when
+there are findings, the fix line. `--summary` prints the count per folder,
+largest first, instead of the comments. Exit `0` with no findings, `1` with
+findings, `2` for an error (not a repository, bad settings, a `PATH` outside the
+repository or missing, a missing parser package), reported on standard error.
+A missing parser package says to reinstall bkf; the other commands still run.
+
+**Enforcement.** `bkf comments --enforce on|off|status` turns on or off the
+check that [`bkf merge verify`](#bkf-merge) and the [`comments` hook group](#bkf-hooks)
+run, or shows it. The switch is the file `comments-enforced` in
+`~/.agent-hooks/` of the home folder, read at each call. `on` creates the
+folder and the file, `off` removes the file, and each may run twice. Each of the
+three prints one line, `enforcement: on` or `enforcement: off`, and exits `0`.
+The switch is off until `on` runs; while it is off, `verify` and the hook behave
+as if there were no check, also when the parser packages are missing. It needs
+no repository and no parser package, except `on`: when the parser packages
+cannot be imported, `on` exits `2`, leaves the switch unchanged and says to
+reinstall bkf. `--enforce` with a `PATH` or `--summary` is an error (exit `2`).
+
+The module exposes `find_comments(root, paths)`, which returns the findings and
+raises `CommentsError` instead of printing or exiting.
+
 ## bkf skills
 
 `bkf skills [REPOSITORY-ROOT] [--check|--write]` checks or regenerates the
@@ -356,9 +424,9 @@ the [Codex hooks documentation](https://learn.chatgpt.com/docs/hooks).
 
 ## bkf hooks
 
-`bkf hooks install [--write] [--only modes|orient|check|log|rules|task|guard|audit|tabname|sources|context] [--context-warn PCT] [--context-compact PCT] [--context-window TOKENS] [--home PATH]` and
-`bkf hooks status [--only modes|orient|check|log|rules|task|guard|audit|tabname|sources|context] [--home PATH]`
-manage eleven hook groups. Registration targets Claude Code
+`bkf hooks install [--write] [--only modes|orient|check|log|rules|task|guard|audit|tabname|sources|context|comments] [--context-warn PCT] [--context-compact PCT] [--context-window TOKENS] [--home PATH]` and
+`bkf hooks status [--only modes|orient|check|log|rules|task|guard|audit|tabname|sources|context|comments] [--home PATH]`
+manage twelve hook groups. Registration targets Claude Code
 (`~/.claude/settings.json`) and Codex (`~/.codex/hooks.json`). The `sources`
 group targets Claude Code only. A tool whose folder is missing is skipped.
 
@@ -652,6 +720,20 @@ group targets Claude Code only. A tool whose folder is missing is skipped.
   the defaults). The window must match the sessions' real context window: the
   hook measures against it and Claude Code compacts against it, so a smaller
   value makes every larger session look full.
+
+- **comments** registers a `PostToolUse` hook for the editing tools (`Edit`,
+  `Write`, `NotebookEdit`, `MultiEdit` and `apply_patch`), for Claude Code and
+  Codex, that runs `bkf hooks run comments`. It does nothing while the check is
+  off (see [`bkf comments --enforce`](#bkf-comments)); the hook then prints
+  nothing and does not run git or the parser. While it is on, the hook checks
+  the files the call edited, each in the git repository that holds it, and
+  answers with a `decision` of `block` when one has a comment that is not
+  allowed: the edit stands, and the agent is told. The reason names each repository-relative file with its total,
+  at most 10 of its comments, and the fix line, and says the repository does not
+  land while a comment remains. Subagent edits are checked too. A file in no
+  repository, one that git ignores, a file skipped by `.plan-run.json`, a
+  deleted or symlinked file and a file that is not code are passed over. An
+  error never fails the host: the hook reports it as a hook failure.
 
 `install` previews by default and prints one line per script and registration
 as `ok`, `missing`, or `differs`; `--write` applies it. Other settings and
@@ -1334,7 +1416,14 @@ the turn in the same locked change.
 **Verify and land.** `verify` and `land` run from the entry's own worktree: from
 anywhere else they are refused, and the message names that worktree. `verify`
 refuses a dirty work tree, then records the branch's head and the target's head,
-and sets phase `testing`. `land` refuses unless the target's head is unchanged
+and sets phase `testing`. With enforcement on (see [bkf comments](#bkf-comments)), `verify`
+first scans the entry's worktree for comments, before it takes the store lock. It
+refuses when a file has a comment that is not allowed, and when the scan fails
+(bad `.plan-run.json` settings, a missing parser package); a refusal records
+nothing and the entry keeps the turn. The message gives at most 20 comments, the
+total, the fix line and the command `bkf comments`. The scan is checked under the
+lock: when the branch's head is not the head the scan read, `verify` refuses and
+asks for another `verify`. Only a clean scan is recorded. `land` refuses unless the target's head is unchanged
 since verify, the branch head is unchanged since verify, and the target is an
 ancestor of the branch head. It refuses when the target's checkout has
 uncommitted changes. Before it moves the target it writes phase `landing` to disk,
@@ -1409,7 +1498,7 @@ Each recovery is an event in the queue: `lock-recovered`, `dropped-dormant`,
 | Exit | Meaning |
 | --- | --- |
 | `0` | Done: entered, your turn, verified, landed, failed or left. |
-| `1` | Refused, with the reason on standard error: no task, a dirty work tree, no branch, the target branch, a land in progress. |
+| `1` | Refused, with the reason on standard error: no task, a dirty work tree, no branch, the target branch, a land in progress, a comment that the check does not allow or a failed check (`verify`, with enforcement on). |
 | `2` | `wait`: the entry left the queue (a take-out, a land or a recovery). The output says why and whether the session may re-enter on its own; see the take-out rule. |
 | `3` | `land`: not verified, the branch changed since verify, the target moved (recorded as `main-moved`), or the branch does not contain the target. The entry keeps the turn. |
 | `4` | `land`: the target's checkout has uncommitted changes, or the fast-forward was refused. The entry keeps the turn. |

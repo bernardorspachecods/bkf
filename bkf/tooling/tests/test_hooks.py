@@ -329,6 +329,18 @@ class HooksTest(unittest.TestCase):
         self.assertEqual(set(self.config(".claude", "settings.json")["hooks"]), {"SessionStart"})
         self.assertFalse((self.home / ".agent-hooks").exists())
 
+    def test_comments_group_registers_an_edit_hook_after_each_edit_for_claude_and_codex(self) -> None:
+        self.assertIn("comments", bkf_hooks.HOOK_NAMES)
+        code, output = run("install", "--write", "--only", "comments", "--home", self.home)
+        self.assertEqual(code, 0, output)
+        group = self.config(".claude", "settings.json")["hooks"]["PostToolUse"][0]
+        self.assertEqual(group["matcher"], bkf_hooks.EDIT_TOOLS)
+        self.assertEqual(group["hooks"][0]["command"], f"{self.command} hooks run comments")
+        codex = self.config(".codex", "hooks.json")["hooks"]["PostToolUse"][0]
+        self.assertEqual(codex["matcher"], bkf_hooks.EDIT_TOOLS)
+        self.assertEqual(codex["hooks"][0]["command"], f"{self.command} hooks run comments")
+        self.assertEqual(run("status", "--only", "comments", "--home", self.home)[0], 0)
+
     def test_context_is_registered_for_claude_only(self) -> None:
         self.assertIn("context", bkf_hooks.HOOK_NAMES)
         code, output = run("install", "--write", "--only", "context", "--home", self.home)

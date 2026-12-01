@@ -8,6 +8,7 @@ checks and any conflict resolution itself. `status` reads the queue for callers 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import sys
@@ -42,6 +43,7 @@ EXIT_MOVED = 3  # land: the target moved, or the branch is not the verified one
 EXIT_MAIN_REFUSED = 4  # land: the target's checkout refuses the fast-forward
 EXIT_NOT_TURN = 5
 EXIT_TIMEOUT = 75  # wait: the timeout passed; run wait again
+COMMENTS_SHOWN = 20
 
 
 class Stop(Exception):
@@ -243,6 +245,54 @@ def _apply_recovery(store: Path, found: merge_store.Recovery) -> None:
         return  # the task is gone: there is nothing to tell
 
 
+@dataclasses.dataclass(frozen=True)
+class _CommentScan:
+    worktree: str | None
+    head: str | None
+    refusal: str | None
+
+
+def _scan_comments(ctx: Context) -> _CommentScan | None:
+    try:
+        import bkf_comments
+    except ModuleNotFoundError:
+        return None
+    if not bkf_comments.enforced():
+        return None
+    queue = merge_store.load(ctx.path)
+    index = merge_store.find(queue, ctx.task) if queue is not None else None
+    if index is None:
+        return _CommentScan(None, None, None)
+    entry = queue["entries"][index]
+    head = merge_git.head_of(entry["worktree"])
+    try:
+        findings = bkf_comments.find_comments(Path(entry["worktree"]))
+    except bkf_comments.CommentsError as error:
+        return _CommentScan(entry["worktree"], head, f"bkf comments cannot check {entry['branch']}: {error}")
+    if not findings:
+        return _CommentScan(entry["worktree"], head, None)
+    shown = [f"{finding.path}:{finding.line}: {finding.text}" for finding in findings[:COMMENTS_SHOWN]]
+    if len(findings) > COMMENTS_SHOWN:
+        shown.append(f"... and {len(findings) - COMMENTS_SHOWN} more")
+    return _CommentScan(entry["worktree"], head, "\n".join([
+        f"{bkf_comments.count_line(findings)} on {entry['branch']}: the merge queue does not verify a branch with comments",
+        *shown,
+        bkf_comments.FIX_LINE,
+        "run bkf comments in the worktree to list them all",
+    ]))
+
+
+def _refuse_comments(scan: _CommentScan | None, entry: dict[str, Any], head: str) -> None:
+    if scan is None:
+        return
+    if scan.worktree != entry["worktree"]:
+        raise Stop(EXIT_REFUSED, "the branch was not checked for comments: run bkf merge verify again")
+    if scan.head != head:
+        raise Stop(EXIT_REFUSED, "the branch changed while bkf comments checked it: run bkf merge verify again")
+    if scan.refusal is not None:
+        raise Stop(EXIT_REFUSED, scan.refusal)
+
+
 def _check_here(entry: dict[str, Any]) -> None:
     """verify and land run from the entry's own worktree and nowhere else."""
     here = merge_git.toplevel(os.getcwd())
@@ -393,6 +443,7 @@ def _gone_message(kind: str, reason: str) -> str:
 
 def cmd_verify(args: argparse.Namespace, store: Path, environ: Mapping[str, str]) -> int:
     ctx = _context(args, store, environ)
+    scan = _scan_comments(ctx)
 
     def action(queue: dict[str, Any], now: datetime) -> int:
         entry = _turn_entry(queue, ctx.task)
@@ -403,6 +454,7 @@ def cmd_verify(args: argparse.Namespace, store: Path, environ: Mapping[str, str]
         main = merge_git.ref_sha(ctx.repo, f"refs/heads/{ctx.target}")
         if head is None or main is None:
             raise Stop(EXIT_REFUSED, f"cannot read the branch {entry['branch']} or {ctx.target}")
+        _refuse_comments(scan, entry, head)
         entry["verified"] = {"head": head, "main": main}
         entry["phase"] = "testing"
         merge_store.log(queue, now, ctx.task, "verified", f"{head[:12]} on {ctx.target} at {main[:12]}")

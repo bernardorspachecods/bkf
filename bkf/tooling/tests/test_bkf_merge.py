@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import io
 import json
 import os
@@ -15,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
+import bkf_comments
 import bkf_merge
 import bkf_task
 import merge_store
@@ -41,6 +43,11 @@ class MergeFixture(unittest.TestCase):
         self.git(self.repo, "init", "-q", "-b", "main")
         self.commit(self.repo, "seed.txt", "seed")
         self.env = {"BKF_TASKS_DIR": str(self.store), "HOME": str(self.root)}
+        home = self.root / "home"
+        home.mkdir()
+        patcher = patch.dict(os.environ, {"HOME": str(home)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     # helpers
 
@@ -905,6 +912,147 @@ class WindowTaskTests(MergeFixture):
             self.assertEqual(code, 1)
             self.assertNotEqual(self.merge("verify", environ=self.env, task=a)[0], 0)
         self.assertFalse(self.queue_file().exists(), "no refused call wrote the queue")
+
+
+class CommentsMergeTests(MergeFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        bkf_comments.set_enforcement(True)
+
+    def clean_session(self, title: str, branch: str, name: str = "alpha.py") -> tuple[str, Path]:
+        task, worktree = self.session(title, branch)
+        self.commit(worktree, name, "x = 1")
+        self.assertEqual(self.merge("enter", task=task)[0], 0)
+        return task, worktree
+
+    def test_a_clean_branch_verifies_and_lands_while_enforcement_is_on(self) -> None:
+        a, _ = self.clean_session("alpha", "task/alpha")
+        self.assertEqual(self.merge("verify", task=a)[0], 0)
+        self.assertEqual(self.merge("land", task=a)[0], 0)
+        self.assertEqual(self.git(self.repo, "show", "main:alpha.py"), "x = 1")
+
+    def test_a_branch_with_a_comment_is_refused_and_nothing_is_recorded(self) -> None:
+        a, wa = self.session("alpha", "task/alpha")
+        self.commit(wa, "alpha.py", "x = 1  # note")
+        self.merge("enter", task=a)
+        code, _, err = self.merge("verify", task=a)
+        self.assertEqual(code, 1)
+        self.assertIn("alpha.py:1: # note", err)
+        self.assertIn("1 comment in 1 file", err)
+        self.assertIn("fix: delete it;", err)
+        self.assertIn("bkf comments", err)
+        self.assertIsNone(self.queue()["entries"][0]["verified"])
+        self.assertEqual(self.states(), [(a, "turn")], "the entry keeps the turn")
+
+    def test_a_refusal_lists_at_most_twenty_comments_and_the_total(self) -> None:
+        a, wa = self.session("alpha", "task/alpha")
+        self.commit(wa, "alpha.py", "".join(f"# note {number}\n" for number in range(25)))
+        self.merge("enter", task=a)
+        code, _, err = self.merge("verify", task=a)
+        self.assertEqual(code, 1)
+        self.assertEqual(err.count("alpha.py:"), 20)
+        self.assertIn("... and 5 more", err)
+        self.assertIn("25 comments in 1 file", err)
+
+    def test_a_fixed_branch_verifies_and_lands_on_the_same_turn(self) -> None:
+        a, wa = self.session("alpha", "task/alpha")
+        self.commit(wa, "alpha.py", "x = 1  # note")
+        self.merge("enter", task=a)
+        self.assertEqual(self.merge("verify", task=a)[0], 1)
+        self.commit(wa, "alpha.py", "x = 1")
+        self.assertEqual(self.merge("verify", task=a)[0], 0)
+        self.assertEqual(self.merge("land", task=a)[0], 0)
+
+    def test_a_settings_file_that_is_not_json_refuses_verify(self) -> None:
+        a, wa = self.session("alpha", "task/alpha")
+        self.commit(wa, ".plan-run.json", "{not json")
+        self.merge("enter", task=a)
+        code, _, err = self.merge("verify", task=a)
+        self.assertEqual(code, 1)
+        self.assertIn(".plan-run.json cannot be read as JSON", err)
+        self.assertIsNone(self.queue()["entries"][0]["verified"])
+
+    def test_a_missing_parser_package_refuses_verify_and_says_to_reinstall(self) -> None:
+        a, _ = self.clean_session("alpha", "task/alpha")
+        with patch.dict(sys.modules, {"tree_sitter_swift": None}):
+            code, _, err = self.merge("verify", task=a)
+        self.assertEqual(code, 1)
+        self.assertIn("reinstall bkf", err)
+        self.assertIsNone(self.queue()["entries"][0]["verified"])
+
+    def test_an_install_that_does_not_know_the_new_module_still_merges(self) -> None:
+        bkf_comments.set_enforcement(False)
+        code = "import sys; sys.modules['bkf_comments'] = None; import bkf_merge"
+        loaded = subprocess.run([sys.executable, "-c", code], cwd=Path(bkf_merge.__file__).parent,
+                                capture_output=True, text=True)
+        self.assertEqual((loaded.returncode, loaded.stderr), (0, ""))
+        a, wa = self.session("alpha", "task/alpha")
+        self.commit(wa, "alpha.py", "x = 1  # note")
+        self.merge("enter", task=a)
+        with patch.dict(sys.modules, {"bkf_comments": None}):
+            self.assertEqual(self.merge("verify", task=a)[0], 0)
+        self.assertEqual(self.merge("land", task=a)[0], 0)
+
+    def test_with_enforcement_off_verify_ignores_comments_and_a_missing_parser(self) -> None:
+        bkf_comments.set_enforcement(False)
+        a, wa = self.session("alpha", "task/alpha")
+        self.commit(wa, "alpha.py", "x = 1  # note")
+        self.merge("enter", task=a)
+        with patch.dict(sys.modules, {"tree_sitter_swift": None}):
+            self.assertEqual(self.merge("verify", task=a)[0], 0)
+        self.assertEqual(self.merge("land", task=a)[0], 0)
+
+    def test_a_head_that_moves_during_the_scan_is_refused_and_verify_runs_again(self) -> None:
+        a, wa = self.clean_session("alpha", "task/alpha")
+        scan = bkf_comments.find_comments
+
+        def scan_then_commit(root, paths=None):
+            found = scan(root, paths)
+            self.commit(wa, "late.py", "y = 2")
+            return found
+
+        with patch("bkf_comments.find_comments", side_effect=scan_then_commit):
+            code, _, err = self.merge("verify", task=a)
+        self.assertEqual(code, 1)
+        self.assertIn("changed while bkf comments checked it", err)
+        self.assertIsNone(self.queue()["entries"][0]["verified"])
+        self.assertEqual(self.merge("verify", task=a)[0], 0)
+
+    def test_the_scan_runs_while_the_store_lock_is_free(self) -> None:
+        a, _ = self.clean_session("alpha", "task/alpha")
+        free: list[bool] = []
+        scan = bkf_comments.find_comments
+
+        def probe(root, paths=None):
+            descriptor = os.open(self.store / ".lock", os.O_RDWR | os.O_CREAT, 0o644)
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+                free.append(True)
+            except BlockingIOError:
+                free.append(False)
+            finally:
+                os.close(descriptor)
+            return scan(root, paths)
+
+        with patch("bkf_comments.find_comments", side_effect=probe):
+            self.assertEqual(self.merge("verify", task=a)[0], 0)
+        self.assertEqual(free, [True])
+
+    def test_not_your_turn_and_a_dirty_tree_are_refused_first_while_comments_remain(self) -> None:
+        a, wa = self.session("alpha", "task/alpha")
+        b, wb = self.session("beta", "task/beta")
+        self.commit(wa, "alpha.py", "x = 1  # note")
+        self.commit(wb, "beta.py", "y = 2  # note")
+        self.merge("enter", task=a)
+        self.merge("enter", task=b)
+        code, _, err = self.merge("verify", task=b)
+        self.assertEqual((code, "not your turn" in err), (5, True))
+        (wa / "alpha.py").write_text("x = 1  # note\nchanged\n", encoding="utf-8")
+        code, _, err = self.merge("verify", task=a)
+        self.assertEqual(code, 1)
+        self.assertIn("uncommitted changes", err)
+        self.assertNotIn("does not verify", err)
 
 
 if __name__ == "__main__":
