@@ -13,6 +13,7 @@ from typing import Any
 from bkf_comments import (
     COMMENT_TYPES,
     EXTENSIONS,
+    JS_LANGUAGES,
     CommentsError,
     _allowed,
     _file_comments,
@@ -29,7 +30,6 @@ OPENERS = (b":", b"{", b"(", b"[")
 CLOSERS = (b"}", b")", b"]")
 WHITE = b" \t\r\n\x0b\x0c"
 SPACES = (b" ", b"\t")
-JS_LANGUAGES = {"javascript", "typescript", "tsx"}
 LINE_BREAK_LANGUAGES = JS_LANGUAGES | {"swift"}
 BASH_OPENERS = {"then", "else", "do", "{"}
 BASH_CLOSERS = {"fi", "elif", "else", "elif_clause", "else_clause", "done", "}", "esac"}

@@ -47,12 +47,14 @@ COMMENT_TYPES = {
     "tsx": {"comment"},
     "typescript": {"comment"},
 }
+JS_LANGUAGES = frozenset({"javascript", "typescript", "tsx"})
 TOOL_DIRECTIVES = tuple(
     re.compile(pattern)
     for pattern in (
         r"[a-z0-9][a-z0-9-]*-ignore(?=[\s:]|$)",
         r"(?:eslint|oxlint|stylelint)-(?:disable|enable)(?:-next-line|-line)?(?=\s|$)",
-        r"@ts-(?:expect-error|check)(?=\s|$)",
+        r"@ts-expect-error(?=[\s:]|$)",
+        r"@ts-check(?=\s|$)",
         r"noqa(?=[\s:]|$)",
         r"pragma: no (?:cover|branch)(?=\s|$)",
         r"pyright:\s*(?:ignore(?:\[[^\]]*\])?|basic|strict|[A-Za-z]\w*=\S+)(?=\s|$)",
@@ -71,6 +73,8 @@ TOOL_DIRECTIVES = tuple(
         r"[@#]__PURE__(?=\s|$)",
     )
 )
+_ESLINT_NAME = r"[\w$]+(?:\s*:\s*(?:readonly|readable|writable|writeable|true|false|off))?"
+ESLINT_NAMES = re.compile(rf"(?:globals?|exported)\s+{_ESLINT_NAME}(?:\s*,\s*{_ESLINT_NAME})*")
 TYPE_IGNORE = re.compile(r"type: ignore(?:\[[^\]]*\])?")
 LICENSE_PATTERN = re.compile(r"Copyright \(c\)|Copyright ©|Copyright \d{4}|SPDX-License-Identifier:|Licensed under the")
 LINK_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://\S+")
@@ -372,6 +376,8 @@ def _allowed(comments: list[_Comment], source: bytes, language: str, reads_doc: 
         elif _is_shebang(comment, source):
             allowed.add(comment.start)
         elif _is_directive(text):
+            allowed.add(comment.start)
+        elif language in JS_LANGUAGES and source.startswith(b"/*", comment.start) and ESLINT_NAMES.fullmatch(text):
             allowed.add(comment.start)
         elif LINK_PATTERN.fullmatch(text) or RFC_PATTERN.fullmatch(text):
             allowed.add(comment.start)

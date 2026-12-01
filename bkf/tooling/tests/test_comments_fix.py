@@ -301,6 +301,31 @@ class FixCommandTests(unittest.TestCase):
 
 
 
+class EslintAndTypeScriptDirectiveTests(unittest.TestCase):
+    def test_the_directives_the_tools_read_stay(self) -> None:
+        for source in (
+            b"/* global process */\na;\n",
+            b"/* globals URL, console: readonly */\na;\n",
+            b"/* exported run */\na;\n",
+            b"/*global a:writable,b*/\na;\n",
+            b"// @ts-expect-error: the target is required\na;\n",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(fix(source, "javascript"), source)
+
+    def test_sentences_and_other_forms_go(self) -> None:
+        for source in (
+            b"/* global state lives here */\na;\n",
+            b"// global process\na;\n",
+            b"/* globals */\na;\n",
+            b"/* exported by the barrel, not here */\na;\n",
+            b"// @ts-expect-errors are bad\na;\n",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(fix(source, "javascript"), b"a;\n")
+        self.assertEqual(fix(b"a { } /* global process */\n", "css"), b"a { }\n")
+
+
 class MergeDriverTest(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
