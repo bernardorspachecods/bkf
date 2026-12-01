@@ -648,7 +648,7 @@ group targets Claude Code only. A tool whose folder is missing is skipped.
   failure is reported to the user through `systemMessage` and does not block
   the session; a failed `i:` or `f:` entry still stops the prompt so the entry
   is not lost.
-- **guard** registers a `PreToolUse` hook for `Read` and `Bash`. On the first
+- **guard** registers a `PreToolUse` hook for `Read`, `Bash` and `Monitor`. On the first
   whole-file read or single-file `cat` of a Markdown file with a `## Navigation
   map` whose body (after the frontmatter) exceeds 350 lines or 2,000 words, the
   same size test and the same `## Navigation map` table that `bkf validate`
@@ -681,6 +681,11 @@ group targets Claude Code only. A tool whose folder is missing is skipped.
   carry an `agent_id`, the main agent's do not; `bkf merge status` stays allowed. The
   denial says the main agent merges. [merge_guard.py](/bkf/tooling/merge_guard.py) owns
   the check.
+  The same hook denies a subagent's `Monitor` call that waits instead of following a log: a `command` with
+  `sleep`, a `tail -f` on `/dev/null`, or anything without a `tail -f` or `-F`. The denial gives the
+  form to use: the command in the background and a bounded loop in the foreground. A `tail -f` or `-F` of a log, and a call with no `command`
+  (a web socket), are allowed; the main agent's Monitor is never checked. [monitor_guard.py](/bkf/tooling/monitor_guard.py)
+  owns the check.
 - **audit** registers a `UserPromptSubmit` hook, `bkf hooks run audit`, with a
   60-second timeout. A prompt starting with `bkf:` (any case) triggers an audit
   of the git repository that contains the working directory; any other prompt

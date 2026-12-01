@@ -9,6 +9,7 @@ prints Markdown. It never writes or changes anything, and it calls no model.
 """
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -30,6 +31,7 @@ BIG_RESULTS_MIN = 1
 REREADS_MIN = 3
 ERROR_RUN_MIN = 3
 INTERRUPTIONS_MIN = 1
+WAIT_LOOPS_MIN = 10
 
 # Weight per token kind, in input-token equivalents.
 W_INPUT = 1.0
@@ -61,6 +63,12 @@ WEIGHT_NOTE = (
 )
 
 
+WAIT_TOOLS = ("Monitor", "ScheduleWakeup")
+WAIT_COMMAND = re.compile(
+    r"\bsleep\b|\bpgrep\b|\bkill\s+-0\b|\bps\s+(?:aux\b|-)|\bbkf\s+merge\s+wait\b"
+)
+
+
 class SessionError(Exception):
     """A session id that matches no session or several."""
 
@@ -80,6 +88,7 @@ class ToolCall:
     chars: int | None = None
     is_error: bool = False
     error: str | None = None
+    wait: bool = False
 
 
 @dataclass
@@ -95,6 +104,9 @@ class FileScan:
     tool_calls: list = field(default_factory=list)
     rereads: list = field(default_factory=list)  # (request, file name)
     error_runs: list = field(default_factory=list)  # (request, tool, failures)
+    wait_weight: float = 0.0  # weight of the wait requests
+    repeated_weight: float = 0.0  # weight of the wait requests that follow another wait request
+    wait_runs: list = field(default_factory=list)  # (first request, length) of runs of 2 or more waits
     interruptions: list = field(default_factory=list)  # request numbers
     typed: list = field(default_factory=list)  # request numbers
     compactions: list = field(default_factory=list)  # (request, pre, post, trigger)
@@ -160,6 +172,14 @@ class Loaded:
     @property
     def bad_lines(self):
         return sum(scan.bad_lines for _, scan in self.scans)
+
+    @property
+    def wait_weight(self):
+        return sum(scan.wait_weight for _, scan in self.scans)
+
+    @property
+    def repeated_weight(self):
+        return sum(scan.repeated_weight for _, scan in self.scans)
 
     @property
     def title(self):
@@ -246,6 +266,14 @@ def main_arg(data):
     return ""
 
 
+def bash_key(data):
+    """A digest of a Bash command, so that a repeated command is recognised without keeping it."""
+    command = data.get("command")
+    if not isinstance(command, str):
+        return None
+    return hashlib.sha256(command.encode("utf-8", "replace")).hexdigest()
+
+
 class _Reader:
     """State of one pass over the records of one file."""
 
@@ -258,6 +286,12 @@ class _Reader:
         self.calls = {}  # tool_use id -> ToolCall
         self.reads = {}  # Read input -> file path, cleared by Edit/Write and compaction
         self.run = None  # [tool, failures in a row, first request]
+        self.req_calls = 0  # tool calls of the current request
+        self.req_waits = 0  # those that are waits
+        self.cur_bash = []  # digest of each Bash command of the current request
+        self.prev_bash = None  # digest of the only Bash command of the previous request
+        self.cur_weight = 0.0
+        self.wait_run = None  # [first request, length] of the wait requests running now
 
     def record(self, rec):
         kind = rec.get("type")
@@ -290,6 +324,7 @@ class _Reader:
                 self.block(block)
 
     def new_request(self, usage, model):
+        self.close_request()
         self.current += 1
         for event in self.pending:
             event["req"] = self.current
@@ -297,8 +332,40 @@ class _Reader:
         if isinstance(usage, dict):
             weight, context = usage_weight(usage)
             self.scan.requests.append(Request(self.current, context, weight))
+            self.cur_weight = weight
         if model and not self.scan.model:
             self.scan.model = model
+
+    def is_wait(self, name, data, key):
+        if name in WAIT_TOOLS:
+            return True
+        if name != "Bash" or key is None:
+            return False
+        if key == self.prev_bash:
+            return True
+        return data.get("run_in_background") is not True and WAIT_COMMAND.search(data["command"]) is not None
+
+    def close_request(self):
+        """Settles the request that ends now: whether it is a wait, and its Bash command for the next one."""
+        is_wait = self.req_calls > 0 and self.req_waits == self.req_calls
+        self.prev_bash = self.cur_bash[0] if len(self.cur_bash) == 1 else None
+        if is_wait:
+            self.scan.wait_weight += self.cur_weight
+            if self.wait_run:
+                self.wait_run[1] += 1
+                self.scan.repeated_weight += self.cur_weight
+            else:
+                self.wait_run = [self.current, 1]
+        else:
+            self.close_wait_run()
+        self.cur_bash = []
+        self.req_calls = self.req_waits = 0
+        self.cur_weight = 0.0
+
+    def close_wait_run(self):
+        if self.wait_run and self.wait_run[1] >= 2:
+            self.scan.wait_runs.append((self.wait_run[0], self.wait_run[1]))
+        self.wait_run = None
 
     def block(self, block):
         kind = block.get("type")
@@ -315,9 +382,14 @@ class _Reader:
             return
         name = block.get("name") if isinstance(block.get("name"), str) else "?"
         data = block.get("input") if isinstance(block.get("input"), dict) else {}
-        call = ToolCall(req=self.current, tool=name, arg=main_arg(data))
+        key = bash_key(data) if name == "Bash" else None
+        call = ToolCall(req=self.current, tool=name, arg=main_arg(data), wait=self.is_wait(name, data, key))
         self.calls[tool_id] = call
         self.scan.tool_calls.append(call)
+        self.req_calls += 1
+        self.req_waits += call.wait
+        if name == "Bash":
+            self.cur_bash.append(key)
         if self.keep_trail:
             self.scan.trail.append({"kind": "tool", "req": self.current, "call": call})
         path = data.get("file_path") if isinstance(data.get("file_path"), str) else ""
@@ -405,6 +477,8 @@ class _Reader:
             )
 
     def finish(self):
+        self.close_request()
+        self.close_wait_run()
         for event in self.pending:
             event["req"] = self.current
         self.pending = []
@@ -488,6 +562,8 @@ def signals(loaded):
     rereads = [(tag, req, name) for tag, scan in scans for req, name in scan.rereads]
     runs = [(tag, req, tool, n) for tag, scan in scans for req, tool, n in scan.error_runs]
     interruptions = [(tag, req) for tag, scan in scans for req in scan.interruptions]
+    wait_runs = [(tag, first, length) for tag, scan in scans for first, length in scan.wait_runs]
+    repeated = sum(length - 1 for _, _, length in wait_runs)
     first = loaded.main.requests[0] if loaded.main and loaded.main.requests else None
     typed = len(loaded.main.typed) if loaded.main else 0
 
@@ -532,6 +608,17 @@ def signals(loaded):
             ["%sR%d %s x%d" % (tag, req, tool, n) for tag, req, tool, n in runs[:EVIDENCE_ITEMS]] + more(runs),
         ),
         Signal(
+            "wait-loops",
+            repeated >= WAIT_LOOPS_MIN,
+            "%d (%s M, %s)"
+            % (repeated, fmt_m(loaded.repeated_weight), pct(loaded.repeated_weight, loaded.weight)),
+            [
+                "%sR%d x%d" % (tag, first, length)
+                for tag, first, length in sorted(wait_runs, key=lambda run: -run[2])[:EVIDENCE_ITEMS]
+            ]
+            + more(wait_runs),
+        ),
+        Signal(
             "interruptions",
             len(interruptions) >= INTERRUPTIONS_MIN,
             str(len(interruptions)),
@@ -555,6 +642,10 @@ def render_rank(loaded, days, top):
         len(loaded), files, days, fmt_m(total))
     if bad:
         summary += "; %d unparseable lines skipped" % bad
+    summary += "; waits %s of the weight, repeated waits %s" % (
+        pct(sum(l.wait_weight for l in loaded), total),
+        pct(sum(l.repeated_weight for l in loaded), total),
+    )
     summary += "; showing the top %d." % min(top, len(ordered))
     lines = [
         summary,

@@ -24,6 +24,22 @@ Link: [tooling map](/bkf/tooling/MAP.md). Noticed by me. `uv run --project bkf/t
 
 Link: `bkf/tooling/tests/test_source_hooks.py`. Reported by a Haiku implementer; the cause was not looked for. `test_search_suggests_five_distinct_sources_and_a_previous_query` ended in "Directory not empty" in one gate run and passed in the next, with no edit between them.
 
+## 2026-12-01 — the saving of the Monitor guard is an estimate
+
+Link: [monitor_guard.py](/bkf/tooling/monitor_guard.py). Noticed by me. About 4.1% of the desmor-hub weight, from a simulation, with Codex not measured. Baseline before it, in every project over 14 days: `session-review rank` gives waits 6.6% and repeated waits 3.6%. Compare after a few days of sessions, and look for subagents that moved from Monitor to polling with `pgrep` or `cat`.
+
+## 2026-12-01 — the first fix for the Monitor loops was overengineered
+
+Link: [agentic-work implementation guide](/agent-skills/skills/agentic-work/roles/agentic-work-implementation.md). Noticed by the user: "nao estamos a tonar ito num overengeenering insano pois nao?". A detached `plan-unit.sh gate` with a lock, state files and 12 tests was built and dropped, and a `bkf wait` command was planned; a guard of 50 lines and one sentence were enough. Cause (a guess): the fix was put where the waiting happens, which created a new risk (editing while the gate runs) and its protections, instead of where the bad call is made.
+
+## 2026-12-01 — a receipt can vouch for a tree that the gate did not run on
+
+Link: [conversation run](/agent-skills/skills/agentic-work/conversation-run.md). Noticed by me, from the code. `write_receipt` takes the tree only after the commands, so an edit made while the gate runs in the background leaves a green receipt for the edited tree. Taking it before too and refusing the receipt when they differ is about 6 lines. Not fixed.
+
+## 2026-12-01 — the installed mode.py is older than the checkout
+
+Link: [bkf hooks](/bkf/tooling/commands.md#bkf-hooks). Noticed by me. `bkf hooks install` shows `differs` for `~/.agent-hooks/mode.py`: it lacks `search-eval` in `BKF_READ` since 2026-11-25. `bkf hooks install --write` fixes it. Not applied: I installed only the `guard` group.
+
 ## 2026-12-01 — a notification clears the prompt mode
 
 Link: [bkf hooks, modes](/bkf/tooling/commands.md#bkf-hooks). Reported by a Haiku implementer, from the code; not reproduced. `agent_modes.py` deletes the session's mode file on any prompt without a prefix, and Claude Code runs the prompt hooks on notifications too, so a subagent that finishes during a `t:` turn would end the talk mode.
