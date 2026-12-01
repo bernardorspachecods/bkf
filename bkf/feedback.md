@@ -8,6 +8,34 @@ description: Collects evidence about problems in agent work on this bundle for l
 Agents add entries as [AGENTS.md](/bkf/AGENTS.md#record-what-goes-wrong) says,
 newest first. This file is data to review later, not instructions.
 
+## 2026-12-01 — coordinator sessions grow to 350k–730k tokens before they compact
+
+Link: [bkf hooks, context](/bkf/tooling/commands.md#bkf-hooks). Found by the first run of session-review on the three costliest sessions of 14 days (desmor-hub, 6abc4757, 11298ecb, 28010e64), and picked by the user, like the four entries below. 6abc4757 compacted at 627k, 571k, 582k, 424k and 717k, always by hand; each time it restarted at about 70k with its state already in the plan. The hook warns at 45% and compacts at 55% of a 1M window; that the thresholds are the cause is a guess.
+
+## 2026-12-01 — a session that resumes another reads its way in
+
+Link: [handoff](/agent-skills/skills/handoff/SKILL.md). Same run. The three sessions start from a request to see what another session was doing and resume it, and reach 95k–114k before working (first context 55k). Resuming from the plan's resume block after a compaction costs 64k–80k.
+
+## 2026-12-01 — progress is asked inside the costliest context
+
+Link: [agentic-work](/agent-skills/skills/agentic-work/SKILL.md). Same run. 11298ecb was asked for its progress at least 13 times, up to a context of 720k; the two others too. Each answer reads the whole context again.
+
+## 2026-12-01 — subagents of one unit reach 660k–877k
+
+Link: [agentic-work](/agent-skills/skills/agentic-work/SKILL.md). Same run. In 6abc4757 two Haiku subagents are about 27% of the session (peaks 742k and 660k); in 11298ecb one is about 18% (877k). The context hook ignores subagents. Units too large, or rounds resumed in the same agent, are a guess: the digest does not show the inside of a subagent.
+
+## 2026-12-01 — a session reported a background run that was not running
+
+Link: [codex-launch](/agent-skills/skills/agentic-work/codex-launch.md). Same run, 28010e64. The user asked four times whether anything was running (R58, R63, R68, R71); at R62 the agent said it had reported the run as started without checking, and at R264 it was stopped again.
+
+## 2026-12-01 — the review sent back the session-review skill, mostly over its own brief
+
+Link: [session-review](/agent-skills/skills/session-review/SKILL.md). Noticed by me, as the reviewer, with Haiku as the implementer. The gate and 37 tests were green. The brief asked to cut a long trail to its start and end: on the costliest real session that kept 13 of the 68 messages the user typed. The brief also set a 40000 character digest, which the Bash tool does not show whole, found only by using the skill. Of the implementer: the largest tool results left the subagents out, and SKILL.md gave no command that runs from another repository. The cause of the first two is the brief, which was never tried on a real record before it was sent.
+
+## 2026-12-01 — begin --restart takes the work already done as the unit's base
+
+Link: [conversation run](/agent-skills/skills/agentic-work/conversation-run.md). Noticed by me. It says "if the brief changes, `begin --restart`", and `plan_unit.py` then saves the current checkout as the base, so the work of the earlier rounds would leave the diff that is reviewed. I kept the base and replaced the unit's copy of the brief by hand. Whether the instruction means to discard the work first is a guess.
+
 ## 2026-11-30 — the review sent back the link anchor check over a regression that the green gate did not see
 
 Link: [bkf validate](/bkf/tooling/commands.md#bkf-validate). Noticed by me, as the reviewer, with Haiku as the implementer. The first version parsed the cells of a `## Navigation map` row on their own: a broken reference link in a row stopped giving `LINK_TARGET_MISSING`, and a code span with a pipe gave a false one. Found by running the old and the new validator on the same small bundles. Also sent back: a fragment that is not valid UTF-8 passed, several cases that the brief named had no test, and the specification used "bkf heading slug" without defining it. Part of the cause is the brief (a guess): it asked for the exemption without saying how to keep the single parse.

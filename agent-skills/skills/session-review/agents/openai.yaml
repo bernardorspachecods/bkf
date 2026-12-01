@@ -1,0 +1,5 @@
+interface:
+  display_name: "Session Review"
+  short_description: "Find the costliest Claude Code sessions and why they cost"
+policy:
+  allow_implicit_invocation: false
