@@ -53,6 +53,7 @@ py-modules = [
     "merge_git",
     "merge_guard",
     "merge_store",
+    "monitor_guard",
     "navigation_map",
     "orient",
     "read_guard",
