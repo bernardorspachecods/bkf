@@ -143,8 +143,8 @@ class BKFVisualTest(unittest.TestCase):
                 json.dumps({"visual": {"version": 1, "targets": {"a": {"capture": "true", "tamanho": 1}}}}),
                 "tamanho",
             ),
-            "scale 3": (
-                json.dumps({"visual": {"version": 1, "targets": {"a": {"capture": "true", "scale": 3}}}}),
+            "scale 4": (
+                json.dumps({"visual": {"version": 1, "targets": {"a": {"capture": "true", "scale": 4}}}}),
                 "visual.targets.a.scale",
             ),
             "scale as text": (
@@ -325,7 +325,7 @@ class BKFVisualTest(unittest.TestCase):
             ("target mode with --escala", ("report", "--escala", "2", "--dir", str(self.base))),
             ("target mode with --antes", ("report", "--antes", depois, "--dir", str(self.base))),
             ("target mode with --out", ("report", "--out", str(self.root / "o"), "--dir", str(self.base))),
-            ("scale 3", ("report", "--depois", depois, "--escala", "3", "--out", str(self.root / "o"))),
+            ("scale 4", ("report", "--depois", depois, "--escala", "4", "--out", str(self.root / "o"))),
         )
         for label, arguments in cases:
             with self.subTest(case=label):

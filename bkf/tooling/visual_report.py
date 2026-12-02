@@ -16,7 +16,7 @@ SUMMARY = "resumo.md"
 IMAGES = "img"
 SHOWN_FIRST_OPEN = 5
 HIDDEN = ("igual", "residual")
-SCALES = (1, 2)
+SCALES = (1, 2, 3)
 REST_ID = "sem-diferencas"
 
 PAGE_STYLE = """
@@ -60,7 +60,7 @@ FIGURE_STYLE = """
 .figuras-par { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: start; }
 .figuras-coluna { margin: 0; min-width: 0; }
 .figuras-coluna figcaption { font-size: 12px; color: var(--muted, #5b6370); margin-bottom: 4px; }
-.figuras-caixa { max-height: 80vh; overflow: auto; border: 1px solid var(--border, #d9dde3); background: #fff; }
+.figuras-caixa { max-height: 85vh; overflow: auto; border: 1px solid var(--border, #d9dde3); background: #fff; }
 .figuras-caixa img { display: block; max-width: 100%; height: auto; }
 .figuras-vazio { margin: 0; padding: 8px 0; font-size: 12px; color: var(--muted, #5b6370); }
 .visor { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; background: var(--bg, #fff); color: var(--text, #1a1d21); }
@@ -341,28 +341,35 @@ def _href(path: str) -> str:
     return _escape(quote(path, safe="/"))
 
 
-def _link(kind: str, href: str, hidden: bool = False) -> str:
+def _link(kind: str, href: str, hidden: bool = False, width: int | None = None) -> str:
     attributes = " hidden" if hidden else ""
+    style = f' style="width: {width}px"' if width is not None else ""
     return (
         f'<a href="{_href(href)}" title="Abrir em tamanho real" data-ver{attributes}>'
-        f'<img loading="lazy" alt="{_caption(kind)}" src="{_href(href)}"></a>'
+        f'<img loading="lazy" alt="{_caption(kind)}" src="{_href(href)}"{style}></a>'
     )
 
 
-def _figure(kind: str, href: str) -> str:
+def _figure(kind: str, href: str, width: int | None) -> str:
     caption = _caption(kind)
-    return f'<figure class="figuras-coluna"><figcaption>{caption}</figcaption><div class="figuras-caixa" data-sincro>{_link(kind, href)}</div></figure>'
+    return f'<figure class="figuras-coluna"><figcaption>{caption}</figcaption><div class="figuras-caixa" data-sincro>{_link(kind, href, width=width)}</div></figure>'
 
 
-def _column(kind: str, href: str | None) -> str:
+def _column(kind: str, href: str | None, width: int | None) -> str:
     if href is None:
         return f'<div class="figuras-coluna"><p class="figuras-vazio">sem {_caption(kind).lower()}</p></div>'
-    return _figure(kind, href)
+    return _figure(kind, href, width)
 
 
-def _grid(images: list[tuple[str, str]]) -> str:
+def _real_width(size: tuple[int, int] | None, scale: int) -> int | None:
+    return None if size is None else size[0] // scale
+
+
+def _grid(images: list[tuple[str, str]], result: Result, scale: int) -> str:
     by_kind = dict(images)
-    pair = f'<div class="figuras-par">{_column("antes", by_kind.get("antes"))}{_column("depois", by_kind.get("depois"))}</div>'
+    antes = _column("antes", by_kind.get("antes"), _real_width(result.size_antes, scale))
+    depois = _column("depois", by_kind.get("depois"), _real_width(result.size_depois, scale))
+    pair = f'<div class="figuras-par">{antes}{depois}</div>'
     diff = _link("diff", by_kind["diff"], True) if "diff" in by_kind else ""
     return pair + diff
 
@@ -371,7 +378,7 @@ def _item_html(result: Result, label: str, note: str | None, images: list[tuple[
     title = f"{result.path} · {label}"
     opened = " open" if index < SHOWN_FIRST_OPEN else ""
     note_html = f'<p class="nota">{_escape(note)}</p>' if note else ""
-    grid = _grid(images)
+    grid = _grid(images, result, scale)
     return (
         f'<details id="item-{index + 1}"{opened}>'
         f"<summary>{_escape(title)}</summary>"
@@ -464,7 +471,7 @@ def write_report(
     notas: dict[str, str] | None = None,
 ) -> Report:
     if escala not in SCALES:
-        raise ValueError(f"escala tem de ser 1 ou 2: {escala}")
+        raise ValueError(f"escala tem de ser 1, 2 ou 3: {escala}")
     antes = Path(antes) if antes is not None else None
     depois = Path(depois)
     out = Path(out)
