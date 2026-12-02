@@ -20,7 +20,7 @@ Write the goal once, as `align-intent` defines the intent, and have the user con
 
 **Gates** follow the rules in SKILL.md. Run each gate line once before the first unit, and include the repository's quick check, if it has one.
 
-**Review the briefs before the start checkpoint.** An agent other than the coordinator, with fresh context, reads the plan and briefs. It answers whether the plan serves the goal, any brief is incomplete, any unit is too large, independent units remain in sequence, and an implementer can build each unit on the first attempt from its brief. Put its findings in the plan.
+**Review the briefs before the start checkpoint.** An agent other than the coordinator, with fresh context, reads the plan and briefs. It answers whether the plan serves the goal, any brief is incomplete, any unit is too large, independent units remain in sequence, and an implementer can build each unit on the first attempt from its brief. Put its findings in the plan; the coordinator itself fixes the briefs from them.
 
 ## 2. The full brief
 
