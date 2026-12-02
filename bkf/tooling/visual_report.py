@@ -48,8 +48,8 @@ summary { cursor: pointer; padding: 8px 12px; overflow-wrap: anywhere; }
 .nota { margin: 0 0 8px; color: var(--muted); }
 .rest li { padding: 2px 0; }
 .path { color: var(--muted); }
-[id] { scroll-margin-top: 5rem; }
-.indice { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; gap: 4px 14px; max-height: 4rem; overflow-y: auto; margin: 0 -16px 8px; padding: 6px 16px; background: var(--bg); border-bottom: 1px solid var(--border); font-size: 13px; line-height: 1.4; }
+[id] { scroll-margin-top: 6rem; }
+.indice { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; gap: 4px 14px; max-height: calc(3 * 1.4em + 2 * 4px + 12px); overflow-y: auto; margin: 0 -16px 8px; padding: 6px 16px; background: var(--bg); border-bottom: 1px solid var(--border); font-size: 13px; line-height: 1.4; }
 .indice a { color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
 .indice a:hover { color: var(--accent); }
 """
@@ -57,12 +57,14 @@ summary { cursor: pointer; padding: 8px 12px; overflow-wrap: anywhere; }
 FIGURE_STYLE = """
 .figuras-item { margin: 8px 0 16px; }
 .figuras-item h3 { font-size: 14px; margin: 0 0 6px; overflow-wrap: anywhere; }
-.figuras-grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 8px; align-items: start; }
-.figuras-grade figure { margin: 0; min-width: 0; }
-.figuras-grade figcaption { font-size: 12px; color: var(--muted, #5b6370); margin-bottom: 4px; }
-.figuras-grade img { display: block; max-width: 100%; height: auto; border: 1px solid var(--border, #d9dde3); background: #fff; }
-.figuras-grade .sem-imagem { color: var(--muted, #5b6370); }
-@media (max-width: 700px) { .figuras-grade { grid-template-columns: 1fr; } }
+.figuras-par { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: start; }
+.figuras-coluna, .figuras-diff { margin: 0; min-width: 0; }
+.figuras-coluna figcaption, .figuras-diff figcaption { font-size: 12px; color: var(--muted, #5b6370); margin-bottom: 4px; }
+.figuras-caixa { max-height: 80vh; overflow: auto; border: 1px solid var(--border, #d9dde3); background: #fff; }
+.figuras-caixa img { display: block; max-width: 100%; height: auto; }
+.figuras-diff { width: 50%; margin-top: 8px; }
+.figuras-diff img { display: block; max-width: 100%; height: auto; border: 1px solid var(--border, #d9dde3); background: #fff; }
+.figuras-vazio { margin: 0; padding: 8px 0; font-size: 12px; color: var(--muted, #5b6370); }
 .visor { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; background: var(--bg, #fff); color: var(--text, #1a1d21); }
 .visor[hidden] { display: none; }
 .visor-cabecalho { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 12px; border-bottom: 1px solid var(--border, #d9dde3); background: var(--surface, #f5f6f8); }
@@ -192,6 +194,27 @@ VIEWER_SCRIPT = """<script>
     evento.preventDefault();
     abre(link);
   });
+
+  function alinha(origem, outra, posicao, total, visivel) {
+    var maximoOutra = outra[total] - outra[visivel];
+    if (maximoOutra <= 0) return;
+    var maximo = origem[total] - origem[visivel];
+    var fracao = maximo > 0 ? origem[posicao] / maximo : 0;
+    var destino = Math.round(fracao * maximoOutra);
+    if (Math.abs(outra[posicao] - destino) > 1) outra[posicao] = destino;
+  }
+
+  document.addEventListener("scroll", function (evento) {
+    var origem = evento.target;
+    if (!origem.hasAttribute || !origem.hasAttribute("data-sincro")) return;
+    var par = origem.closest(".figuras-par");
+    if (!par) return;
+    Array.prototype.forEach.call(par.querySelectorAll("[data-sincro]"), function (outra) {
+      if (outra === origem) return;
+      alinha(origem, outra, "scrollTop", "scrollHeight", "clientHeight");
+      alinha(origem, outra, "scrollLeft", "scrollWidth", "clientWidth");
+    });
+  }, true);
 })();
 </script>"""
 
@@ -320,20 +343,35 @@ def _href(path: str) -> str:
     return _escape(quote(path, safe="/"))
 
 
-def _figure(kind: str, href: str) -> str:
+def _figure(kind: str, href: str, boxed: bool) -> str:
     caption = _caption(kind)
-    return (
-        f'<figure><figcaption>{caption}</figcaption>'
+    link = (
         f'<a href="{_href(href)}" title="Abrir em tamanho real" data-ver>'
-        f'<img loading="lazy" alt="{caption}" src="{_href(href)}"></a></figure>'
+        f'<img loading="lazy" alt="{caption}" src="{_href(href)}"></a>'
     )
+    if boxed:
+        return f'<figure class="figuras-coluna"><figcaption>{caption}</figcaption><div class="figuras-caixa" data-sincro>{link}</div></figure>'
+    return f'<figure class="figuras-diff"><figcaption>{caption}</figcaption>{link}</figure>'
+
+
+def _column(kind: str, href: str | None) -> str:
+    if href is None:
+        return f'<div class="figuras-coluna"><p class="figuras-vazio">sem {_caption(kind).lower()}</p></div>'
+    return _figure(kind, href, True)
+
+
+def _grid(images: list[tuple[str, str]]) -> str:
+    by_kind = dict(images)
+    pair = f'<div class="figuras-par">{_column("antes", by_kind.get("antes"))}{_column("depois", by_kind.get("depois"))}</div>'
+    diff = _figure("diff", by_kind["diff"], False) if "diff" in by_kind else ""
+    return pair + diff
 
 
 def _item_html(result: Result, label: str, note: str | None, images: list[tuple[str, str]], scale: int, index: int) -> str:
     title = f"{result.path} · {label}"
     opened = " open" if index < SHOWN_FIRST_OPEN else ""
     note_html = f'<p class="nota">{_escape(note)}</p>' if note else ""
-    grid = "".join(_figure(kind, href) for kind, href in images)
+    grid = _grid(images)
     return (
         f'<details id="item-{index + 1}"{opened}>'
         f"<summary>{_escape(title)}</summary>"

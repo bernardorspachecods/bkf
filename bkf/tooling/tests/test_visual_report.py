@@ -229,6 +229,41 @@ class VisualReportTest(unittest.TestCase):
         self.assertIn("1. a&lt;x&gt;.png</a>", page)
         self.assertNotIn("1. a<x>.png", page)
 
+    def test_pair_is_side_by_side_with_diff_below(self) -> None:
+        paint(self.antes, "mudou.png")
+        paint(self.depois, "mudou.png", color=(0, 0, 0))
+        report = visual_report.write_report(self.antes, self.depois, self.out)
+        page = self.read(report.path)
+        pair = page.index('<div class="figuras-par">')
+        antes = page.index("Antes</figcaption>")
+        depois = page.index("Depois</figcaption>")
+        diff = page.index('<figure class="figuras-diff">')
+        self.assertLess(pair, antes)
+        self.assertLess(antes, depois)
+        self.assertLess(depois, diff)
+        self.assertLess(page.index("Diff</figcaption>"), page.index("</section>"))
+        self.assertEqual(page.count('class="figuras-caixa" data-sincro'), 2)
+
+    def test_one_sided_items_keep_both_columns(self) -> None:
+        self.build_pair()
+        report = visual_report.write_report(self.antes, self.depois, self.out)
+        page = self.read(report.path)
+        self.assertIn('<p class="figuras-vazio">sem depois</p>', page)
+        self.assertIn('<p class="figuras-vazio">sem antes</p>', page)
+        self.assertEqual(page.count('class="figuras-par"'), 3)
+        self.assertEqual(page.count('class="figuras-caixa" data-sincro'), 4)
+
+    def test_every_image_is_a_viewer_link_in_its_item(self) -> None:
+        self.build_pair()
+        report = visual_report.write_report(self.antes, self.depois, self.out)
+        page = self.read(report.path)
+        sections = page.split('<section class="figuras-item"')[1:]
+        self.assertEqual(len(sections), 3)
+        for section in sections:
+            body = section[:section.index("</section>")]
+            self.assertEqual(body.count("<img "), body.count("<a href="))
+            self.assertEqual(body.count("<a href="), body.count("data-ver"))
+
 
 if __name__ == "__main__":
     unittest.main()
