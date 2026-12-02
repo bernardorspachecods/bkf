@@ -61,6 +61,7 @@ def _probe(event: str) -> None:
         importlib.import_module("git_guard")
         importlib.import_module("merge_guard")
         importlib.import_module("monitor_guard")
+        importlib.import_module("agent_guard")
     elif event == "log":
         importlib.import_module("log_entry")
     elif event == "audit":
@@ -570,13 +571,14 @@ def main(argv: list[str]) -> int:
 
             output = comments_handle(data)
         elif event == "guard":
+            import agent_guard
             import git_guard
             import merge_guard
             import monitor_guard
             from launch_guard import check
             from read_guard import guard
 
-            output = guard(data) or check(data) or monitor_guard.check(data) or merge_guard.check(data) or git_guard.check(data)
+            output = guard(data) or check(data) or monitor_guard.check(data) or merge_guard.check(data) or git_guard.check(data) or agent_guard.check(data)
     except Exception as exc:
         if event == "stop":
             exc = RuntimeError(f"validation did not run: {exc}")

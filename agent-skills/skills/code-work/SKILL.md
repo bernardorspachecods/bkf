@@ -27,4 +27,5 @@ description: "Use whenever you write or fix code: the principles for building it
 - A test must also survive a change that only touches internals: assert what the code's users can observe, with the expected value taken from the requirement.
 - Explain a number before acting on it. Before measuring, write down the result that would change the decision; after, rule out what else the number could be measuring.
 - What code cannot decide is reported as unverified, not passed. Report what ran and what came out, failures included.
+- Wait for a long command once: start it in the background and let its exit notify you. When several must run, chain them into that one command instead of starting several in the background, so you are woken once, when there is something to act on.
 - Exempt: prototypes, exploration, documentation, visual experiments, trivial config.

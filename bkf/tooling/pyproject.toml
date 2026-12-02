@@ -30,6 +30,7 @@ bkf = "bkf_cli:main"
 
 [tool.setuptools]
 py-modules = [
+    "agent_guard",
     "agent_modes",
     "audit",
     "bkf_cli",

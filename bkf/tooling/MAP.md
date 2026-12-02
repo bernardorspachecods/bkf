@@ -60,6 +60,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [task_window.py](/bkf/tooling/task_window.py) — Owns the tmux window option that names a task; open it when a command finds the wrong task.
 - [merge_guard.py](/bkf/tooling/merge_guard.py) — Keeps subagents out of the merge queue; open it when a call is wrongly denied or allowed.
 - [monitor_guard.py](/bkf/tooling/monitor_guard.py) — Keeps subagents from waiting with Monitor and points them to the background-run form; open it when a call is wrongly denied or allowed.
+- [agent_guard.py](/bkf/tooling/agent_guard.py) — Denies an Agent launch that is not `run_in_background: false` (remote agents excepted); open it when a launch is wrongly denied or allowed.
 - [bkf_hooks.py](/bkf/tooling/bkf_hooks.py) — Previews, installs and reports the hook groups for Claude Code and Codex; open it to register a hook.
 - [context_hook.py](/bkf/tooling/context_hook.py) — Warns before context compaction and restores the session continuation note after compaction.
 - [default_rules.txt](/bkf/tooling/default_rules.txt) — Holds the default standing rules that `bkf hooks install --write` copies to `~/.agent-hooks/rules.md` when that file is missing.

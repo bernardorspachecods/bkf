@@ -134,7 +134,7 @@ class HooksTest(unittest.TestCase):
             self.assertEqual(hooks["UserPromptSubmit"][2]["hooks"][0]["command"], f"{self.command} hooks run audit")
             self.assertEqual(hooks["UserPromptSubmit"][3]["hooks"][0]["command"], f"{self.command} hooks run warnings")
             self.assertEqual(hooks["PreToolUse"][0]["matcher"], "*")
-            self.assertEqual(hooks["PreToolUse"][1]["matcher"], "Read|Bash|Monitor")
+            self.assertEqual(hooks["PreToolUse"][1]["matcher"], "Read|Bash|Monitor|Agent")
             self.assertEqual(hooks["PreToolUse"][1]["hooks"][0]["command"], f"{self.command} hooks run guard")
             self.assertEqual(hooks["SessionStart"][0]["hooks"][0]["command"], f"{self.command} orient")
             self.assertEqual(len(hooks["SessionStart"]), 6 if directory == ".claude" else 5)
@@ -429,7 +429,7 @@ class HooksTest(unittest.TestCase):
         run("install", "--write", "--only", "guard", "--home", self.home)
         hooks = self.config(".claude", "settings.json")["hooks"]
         self.assertEqual(set(hooks), {"PreToolUse"})
-        self.assertEqual(hooks["PreToolUse"][0]["matcher"], "Read|Bash|Monitor")
+        self.assertEqual(hooks["PreToolUse"][0]["matcher"], "Read|Bash|Monitor|Agent")
         self.assertEqual(hooks["PreToolUse"][0]["hooks"][0]["command"], f"{self.command} hooks run guard")
         self.assertEqual(run("status", "--only", "guard", "--home", self.home)[0], 0)
 
