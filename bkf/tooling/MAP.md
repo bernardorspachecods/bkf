@@ -55,10 +55,9 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [updates.py](/bkf/tooling/updates.py) — Prints the format update documents needed by one or more BKF bundles.
 - [hook_events.py](/bkf/tooling/hook_events.py) — Handles every `bkf hooks run` event; open it to change what a hook does.
 - [comments_fix.py](/bkf/tooling/comments_fix.py) — Implements `bkf comments --fix`: removes the reported comments from one source, proves the result unchanged apart from them, and writes only the proven files.
+- [merge_hook.py](/bkf/tooling/merge_hook.py) — Handles the `merge` hook: renews the merge lease on each prompt, stop and tool use; open it when a queued branch's lease lapses.
 - [comments_hook.py](/bkf/tooling/comments_hook.py) — Handles the `comments` hook: after an edit, blocks while the edited files hold comments the rules do not allow, when `bkf comments --enforce on` is set.
 - [session_number.py](/bkf/tooling/session_number.py) — Chooses the `<repo><N>` name (`bkf1`, `bkf2`) that the `tabname` hook gives an interactive Claude session on its first prompt.
-- [task_session.py](/bkf/tooling/task_session.py) — Gives each interactive Claude session its window's task; open it when a session has the wrong task or name.
-- [task_window.py](/bkf/tooling/task_window.py) — Owns the tmux window option that names a task; open it when a command finds the wrong task.
 - [merge_guard.py](/bkf/tooling/merge_guard.py) — Keeps subagents out of the merge queue; open it when a call is wrongly denied or allowed.
 - [monitor_guard.py](/bkf/tooling/monitor_guard.py) — Keeps subagents from waiting with Monitor and points them to the background-run form; open it when a call is wrongly denied or allowed.
 - [agent_guard.py](/bkf/tooling/agent_guard.py) — Denies an Agent launch that is not `run_in_background: false` (remote agents excepted); open it when a launch is wrongly denied or allowed.
@@ -72,15 +71,14 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [search.py](/bkf/tooling/search.py) — Maintains the persistent per-bundle SQLite FTS5 search index and falls back to an in-memory index when the cache is unavailable.
 - [search_eval.py](/bkf/tooling/search_eval.py) — Evaluates document search rankings against TSV questions and graded JSON relevance judgments.
 - [search_attached.py](/bkf/tooling/search_attached.py) — Loads attached-text search configuration and cuts sidecars into located passages.
-- [bkf_launch.py](/bkf/tooling/bkf_launch.py) — Opens an interactive Claude or Codex session in tmux with its task, worktree and prompt copy.
-- [bkf_task.py](/bkf/tooling/bkf_task.py) — Handles the task command arguments and the exit statuses.
-- [task_store.py](/bkf/tooling/task_store.py) — Owns the machine-wide store of agent tasks: one folder per task, atomic locked writes, the task transitions, and the one-time migration of the legacy statuses.
-- [merge_store.py](/bkf/tooling/merge_store.py) — Holds the merge queue of a repository: its schema 1 file, the turn rules, and the recovery of a stale turn or a dormant waiter; changes no git state or task.
+- [bkf_launch.py](/bkf/tooling/bkf_launch.py) — Opens an interactive Claude or Codex session in tmux with its worktree and prompt copy.
+- [bkf_store.py](/bkf/tooling/bkf_store.py) — The store folder, lock, atomic writes and repository identity; open it when a store write or lock misbehaves.
+- [merge_store.py](/bkf/tooling/merge_store.py) — Holds the merge queue of a repository: its schema 2 file, the turn rules, and the recovery of a stale turn or a dormant waiter; changes no git state.
 - [merge_git.py](/bkf/tooling/merge_git.py) — Reads the git state the merge queue checks (heads, cleanliness, ancestry, the target branch) and fast-forwards the target on land.
 - [bkf_merge.py](/bkf/tooling/bkf_merge.py) — Implements `bkf merge`: the queue commands, their exit statuses, and the status JSON the app reads.
-- [task_tmux.py](/bkf/tooling/task_tmux.py) — Opens a window for a task's shell command in tmux, iTerm2 or Terminal.app, grouped by repository, and names each repository's tmux session.
-- [task_worktree.py](/bkf/tooling/task_worktree.py) — Creates or reuses the git worktree of a task under the main checkout's `.claude/worktrees` and records it on the task.
-- [task_prepare.py](/bkf/tooling/task_prepare.py) — Implements `bkf task prepare`; open it when a worktree is not prepared, is prepared again, or leaves a notice.
+- [session_tmux.py](/bkf/tooling/session_tmux.py) — Opens a window in tmux, iTerm2 or Terminal.app, grouped by repository, and names each repository's session; open it when a window lands in the wrong place.
+- [session_worktree.py](/bkf/tooling/session_worktree.py) — Creates or reuses the git worktree of a task under the main checkout's `.claude/worktrees` and records it on the task.
+- [session_prepare.py](/bkf/tooling/session_prepare.py) — Implements `bkf prepare`; open it when a folder is not prepared, is prepared again, or leaves a notice.
 - [audit.py](/bkf/tooling/audit.py) — Builds the whole-repository report of git changes and bundle health that the `bkf:` prompt prefix returns.
 - [read_guard.py](/bkf/tooling/read_guard.py) — Denies the first whole-file read of a large Markdown document with a navigation map and returns the map's section links.
 - [log_entry.py](/bkf/tooling/log_entry.py) — Appends user ideas and feedback to the selected bundle's ideas or feedback file.

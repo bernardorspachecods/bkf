@@ -2,23 +2,22 @@ from __future__ import annotations
 
 import os
 import re
+import secrets
 import subprocess
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import task_store
-from task_store import Task, TaskError
+import bkf_store
 
 
 WORKTREE_DIR = Path(".claude") / "worktrees"
 EXCLUDE_LINE = "/.claude/worktrees/"
 SLUG_LIMIT = 30
-PREPARABLE_STATUSES = ("todo", "working", "failed")
 
 
-class WorktreeError(TaskError):
+class WorktreeError(bkf_store.StoreError):
     pass
 
 
@@ -29,21 +28,19 @@ class Prepared:
     created: bool
 
 
-def slug(title: str, task_id: str) -> str:
+def slug(title: str, key: str) -> str:
     folded = unicodedata.normalize("NFKD", title)
     folded = "".join(char for char in folded if not unicodedata.combining(char))
     words = re.sub(r"[^a-z0-9]+", "-", folded.lower()).strip("-")[:SLUG_LIMIT].rstrip("-")
-    return f"{words or 'task'}-{task_id[-4:]}"
+    return f"{words or 'task'}-{key[-4:]}"
 
 
-def prepare(store: Path, task_id: str, *, base: str | None = None) -> Prepared:
-    task = task_store.read(store, task_id)
-    if task.status not in PREPARABLE_STATUSES:
-        raise WorktreeError(f"a worktree needs a todo, working or failed task, and {task.id} is {task.status}")
-    repo = task.repo
+def prepare(repo: str, title: str, *, key: str | None = None, base: str | None = None) -> Prepared:
+    if key is None:
+        key = secrets.token_hex(2)
     _require_repository(repo)
 
-    name = slug(task.title, task.id)
+    name = slug(title, key)
     path = str(Path(repo) / WORKTREE_DIR / name)
     branch = f"task/{name}"
     worktrees = _worktrees(repo)
@@ -72,12 +69,7 @@ def prepare(store: Path, task_id: str, *, base: str | None = None) -> Prepared:
         if result.returncode != 0:
             raise WorktreeError(f"git worktree add failed: {result.stderr.strip()}")
 
-    task_store.update(store, task.id, lambda current: _record(current, path, branch))
     return Prepared(path=path, branch=branch, created=created)
-
-
-def _record(task: Task, path: str, branch: str) -> None:
-    task.worktree = {"path": path, "branch": branch, "head": None}
 
 
 def _git(repo: str, *arguments: str) -> subprocess.CompletedProcess[str]:

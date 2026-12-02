@@ -17,11 +17,13 @@ from unittest.mock import patch
 TOOLING = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLING))
 import bkf_comments
+import bkf_store
 import comments_hook
 import generate_inventory
 import hook_events
-import task_hook
-import task_store
+import merge_hook
+import merge_store
+import session_tmux
 import validate_bundle
 
 MAP = (
@@ -30,11 +32,6 @@ MAP = (
     "<!-- BKF:GENERATED-MEMBER-INVENTORY:END -->\n"
 )
 DOC = "---\nbkf: document\ndescription: A guide.\ntags: [test]\n---\n\n# Guide\n"
-
-
-def run_in_window(task_id: str | None, environ: dict, stream: io.StringIO) -> int:
-    with patch("task_window.current_task", return_value=task_id):
-        return task_hook.run(environ=environ, stream=stream)
 
 
 class HookEventsTest(unittest.TestCase):
@@ -645,108 +642,51 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class TaskHookTest(unittest.TestCase):
+class MergeHookTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.store = Path(self.tmp.name) / "tasks"
-        self.env = {"BKF_TASKS_DIR": str(self.store), "HOME": self.tmp.name}
+        self.env = {"BKF_STATE_DIR": str(Path(self.tmp.name) / "store"), "HOME": self.tmp.name, "TMUX_PANE": "%1"}
+        window = patch("session_tmux.where", return_value=session_tmux.Where("s", "@1", "w"))
+        window.start()
+        self.addCleanup(window.stop)
 
-    def make(self, kind: str = "task", status: str | None = None) -> str:
-        task = task_store.create(self.store, repo="/repo", title="Fix the parser", kind=kind)
-        if status == "to-merge":
-            task_store.update(self.store, task.id, task_store.start)
-            task_store.update(self.store, task.id, task_store.enter_merge)
-        return task.id
+    def fire(self, raw: str, env: dict) -> tuple[int, object]:
+        with patch("merge_store.touch_from_hook") as touch:
+            code = merge_hook.run(env, io.StringIO(raw))
+        return code, touch
 
-    def run_hook(self, task_id: str) -> tuple[int, str]:
-        output = io.StringIO()
-        with patch.dict(os.environ, {**self.env, "TMUX_PANE": "%1"}), contextlib.redirect_stdout(output):
-            with patch("task_window.current_task", return_value=task_id):
-                code = task_hook.run(environ=None, stream=io.StringIO(""))
-        return code, output.getvalue()
+    def test_renews_the_lease_of_the_window_for_every_session_kind(self) -> None:
+        raw = json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": "hello"})
+        for entrypoint in (None, "cli", "sdk-cli"):
+            env = dict(self.env)
+            if entrypoint is not None:
+                env["CLAUDE_CODE_ENTRYPOINT"] = entrypoint
+            code, touch = self.fire(raw, env)
+            self.assertEqual(code, 0)
+            touch.assert_called_once_with(bkf_store.store_dir(env), "@1", env)
 
-    def test_session_start_prints_nothing_for_any_kind_or_status(self) -> None:
-        for task_id in (self.make(), self.make(status="to-merge"), self.make(kind="handoff"), self.make(kind="unit")):
-            self.assertEqual(self.run_hook(task_id), (0, ""))
-
-    def test_hook_exits_zero_and_prints_nothing_for_a_corrupt_task(self) -> None:
-        task_id = self.make()
-        (self.store / task_id / "task.json").write_text("[]", encoding="utf-8")
-        self.assertEqual(self.run_hook(task_id), (0, ""))
-
-    def test_without_a_pane_the_hook_reads_no_input_and_touches_no_store(self) -> None:
-        class Unreadable(io.StringIO):
-            def read(self, size: int = -1) -> str:
-                raise AssertionError("the hook read its input without a tmux pane")
-
-        environ = {**self.env, "CLAUDE_CODE_ENTRYPOINT": "cli"}
-        environ.pop("TMUX_PANE", None)
-        with contextlib.redirect_stdout(io.StringIO()) as output:
-            code = task_hook.run(environ=environ, stream=Unreadable(""))
-        self.assertEqual((code, output.getvalue()), (0, ""))
-        self.assertFalse(self.store.exists())
-
-
-class TaskTurnHookTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.store = Path(self.tmp.name) / "tasks"
-        self.env = {"BKF_TASKS_DIR": str(self.store), "HOME": self.tmp.name}
-
-    def make(self, kind: str = "task", status: str = "working") -> str:
-        task = task_store.create(self.store, repo="/repo", title="Fix the parser", kind=kind)
-        if status in ("working", "to-merge", "failed"):
-            task_store.update(self.store, task.id, task_store.start)
-        if status == "to-merge":
-            task_store.update(self.store, task.id, task_store.enter_merge)
-        elif status == "failed":
-            task_store.update(self.store, task.id, task_store.mark_failed)
-        return task.id
-
-    def fire(self, event: str, task_id: str | None, raw: str | None = None) -> tuple[int, str]:
-        env = dict(self.env)
-        if task_id is not None:
-            env["TMUX_PANE"] = "%1"
-        text = raw if raw is not None else json.dumps({"hook_event_name": event, "session_id": "s", "transcript_path": "/claude/s.jsonl"})
+    def test_bad_input_still_renews_and_prints_nothing(self) -> None:
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            code = run_in_window(task_id, env, io.StringIO(text))
-        return code, output.getvalue()
+            code, touch = self.fire("not json", self.env)
+        self.assertEqual((code, output.getvalue()), (0, ""))
+        touch.assert_called_once()
 
-    def test_stop_and_prompt_print_nothing_even_for_a_text_task(self) -> None:
-        task_id = self.make()
-        for event in ("Stop", "UserPromptSubmit"):
-            self.assertEqual(self.fire(event, task_id), (0, ""))
+    def test_without_a_pane_nothing_is_renewed(self) -> None:
+        env = {key: value for key, value in self.env.items() if key != "TMUX_PANE"}
+        code, touch = self.fire("{}", env)
+        self.assertEqual(code, 0)
+        touch.assert_not_called()
 
-    def test_session_start_prints_nothing(self) -> None:
-        task_id = self.make()
-        self.assertEqual(self.fire("SessionStart", task_id), (0, ""))
+    def test_errors_are_swallowed(self) -> None:
+        with patch("merge_store.touch_from_hook", side_effect=OSError("locked")):
+            self.assertEqual(merge_hook.run(self.env, io.StringIO("{}")), 0)
 
-    def test_empty_or_invalid_input_prints_nothing(self) -> None:
-        task_id = self.make()
-        for raw in ("", "not json", "[1, 2]", json.dumps({"no": "event"})):
-            self.assertEqual(self.fire("", task_id, raw=raw), (0, ""), raw)
-
-    def test_unknown_or_missing_task_is_silent_and_exits_zero(self) -> None:
-        for task_id in (None, "", "t20990101-000000-ffff", "../escape"):
-            for event in ("Stop", "UserPromptSubmit", "SessionStart"):
-                self.assertEqual(self.fire(event, task_id), (0, ""), (event, task_id))
-        self.assertEqual(task_store.list_tasks(self.store).tasks, [])
-
-    def test_corrupt_task_is_swallowed_on_stop(self) -> None:
-        task_id = self.make()
-        (self.store / task_id / "task.json").write_text("{not json", encoding="utf-8")
-        self.assertEqual(self.fire("Stop", task_id), (0, ""))
-        self.assertEqual(self.fire("UserPromptSubmit", task_id), (0, ""))
-
-    def test_events_no_longer_registered_leave_the_task_alone(self) -> None:
-        task_id = self.make()
-        before = task_store.read(self.store, task_id).to_json()
-        for event in ("PermissionRequest", "PreToolUse", "StopFailure"):
-            self.assertEqual(self.fire(event, task_id), (0, ""), event)
-        self.assertEqual(task_store.read(self.store, task_id).to_json(), before)
+    def test_the_event_reaches_the_merge_hook_through_hook_events(self) -> None:
+        with patch("merge_store.touch_from_hook") as touch, patch("sys.stdin", io.StringIO("{}")), patch.dict(os.environ, self.env):
+            self.assertEqual(hook_events.main(["merge"]), 0)
+        touch.assert_called_once()
 
 
 def _git(cwd: Path, *arguments: str) -> None:

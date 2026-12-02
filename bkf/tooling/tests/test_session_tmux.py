@@ -11,8 +11,8 @@ import time
 import unittest
 import uuid
 
-import task_tmux
-from task_tmux import Result, TmuxError, default_runner, open_window, repo_key, repo_session_name
+import session_tmux
+from session_tmux import Result, TmuxError, default_runner, open_window, repo_session_name
 from unittest.mock import patch
 
 
@@ -132,9 +132,9 @@ class PlacementTests(unittest.TestCase):
         osascripts = runner.osascript_calls()
         self.assertEqual(len(osascripts), 2)
         self.assertEqual(osascripts[0][0], ["osascript", "-", "1"])
-        self.assertEqual(osascripts[0][1], task_tmux.ITERM_FOCUS_SCRIPT)
+        self.assertEqual(osascripts[0][1], session_tmux.ITERM_FOCUS_SCRIPT)
         self.assertEqual(osascripts[1][0], ["osascript", "-", "4", "5", "2"])
-        self.assertEqual(osascripts[1][1], task_tmux.ITERM_RESTORE_SCRIPT)
+        self.assertEqual(osascripts[1][1], session_tmux.ITERM_RESTORE_SCRIPT)
         positions = [i for i, (args, _) in enumerate(runner.calls) if args[0] == "osascript"]
         new_window_at = next(i for i, (args, _) in enumerate(runner.calls) if "new-window" in args)
         self.assertLess(positions[0], new_window_at)
@@ -173,13 +173,13 @@ class PlacementTests(unittest.TestCase):
         name = repo_session_name("/work/a")
         commands = runner.tmux_commands()
         self.assertEqual(commands[0], ["tmux", "has-session", "-t", f"={name}"])
-        self.assertEqual(commands[1], ["tmux", "list-panes", "-a", "-F", task_tmux.PANE_FORMAT])
+        self.assertEqual(commands[1], ["tmux", "list-panes", "-a", "-F", session_tmux.PANE_FORMAT])
         self.assertEqual(commands[2], ["tmux", "new-session", "-d", "-P", "-F", "#{window_id}",
                                        "-s", name, "-x", "120", "-y", "40", "-n", "crew",
                                        "-c", "/work/a", "-e", "A_FIRST=two", "-e", "Z_LAST=1",
                                        wrapped("crew")])
         self.assertFalse(any(args[1:2] == ["new-window"] for args in commands))
-        self.assertEqual(window, task_tmux.Window(session=name, window_id="@9", needs_attach=True))
+        self.assertEqual(window, session_tmux.Window(session=name, window_id="@9", needs_attach=True))
 
     def test_outside_tmux_new_session_without_size_name_or_environment(self):
         runner = FakeTmux(session_exists=False)
@@ -228,7 +228,7 @@ class PlacementTests(unittest.TestCase):
         name = repo_session_name("/work/a")
         calls = runner.osascript_calls()
         self.assertEqual(calls, [(["osascript", "-", f"tmux -CC attach -t ={name}"],
-                                  task_tmux.ITERM_NEW_WINDOW_SCRIPT)])
+                                  session_tmux.ITERM_NEW_WINDOW_SCRIPT)])
         self.assertFalse(window.needs_attach)
 
     def test_terminal_attaches_with_do_script(self):
@@ -237,7 +237,7 @@ class PlacementTests(unittest.TestCase):
                              environ={"TERM_PROGRAM": "Apple_Terminal"}, runner=runner)
         name = repo_session_name("/work/a")
         self.assertEqual(runner.osascript_calls(),
-                         [(["osascript", "-", f"tmux attach -t ={name}"], task_tmux.TERMINAL_DO_SCRIPT)])
+                         [(["osascript", "-", f"tmux attach -t ={name}"], session_tmux.TERMINAL_DO_SCRIPT)])
         self.assertFalse(window.needs_attach)
 
     def test_the_socket_is_part_of_the_attach_command(self):
@@ -332,12 +332,12 @@ class OutsideTmuxSessionTests(unittest.TestCase):
         ])
         runner = FakeTmux(session_exists=False, listing=listing)
         window = self.open(runner)
-        self.assertEqual(runner.tmux_commands()[1], ["tmux", "list-panes", "-a", "-F", task_tmux.PANE_FORMAT])
+        self.assertEqual(runner.tmux_commands()[1], ["tmux", "list-panes", "-a", "-F", session_tmux.PANE_FORMAT])
         self.assertFalse(any("new-session" in args for args in runner.tmux_commands()))
         self.assertEqual(new_window_args(runner),
                          ["new-window", "-d", "-P", "-F", "#{window_id}", "-a", "-t", "@5",
                           "-c", "/work/a", wrapped("crew")])
-        self.assertEqual(window, task_tmux.Window(session=self.legacy, window_id="@9", needs_attach=True))
+        self.assertEqual(window, session_tmux.Window(session=self.legacy, window_id="@9", needs_attach=True))
 
     def test_the_joined_session_with_a_client_gets_no_second_terminal(self):
         listing = pane(self.legacy, 1, "@5", 0, "/work/a")
@@ -397,7 +397,7 @@ class OutsideTmuxSessionTests(unittest.TestCase):
         self.open(runner, environ={"TERM_PROGRAM": "other", "BKF_TMUX_SOCKET": "sock-x"})
         self.assertEqual(runner.tmux_commands()[0], ["tmux", "-L", "sock-x", "has-session", "-t", f"={self.canonical}"])
         self.assertEqual(runner.tmux_commands()[1], ["tmux", "-L", "sock-x", "list-panes", "-a", "-F",
-                                                     task_tmux.PANE_FORMAT])
+                                                     session_tmux.PANE_FORMAT])
         self.assertEqual(new_window_args(runner)[:2], ["new-window", "-d"])
         self.assertEqual(runner.tmux_commands()[2][:4], ["tmux", "-L", "sock-x", "new-window"])
 
@@ -406,7 +406,7 @@ class OutsideTmuxSessionTests(unittest.TestCase):
         self.open(runner, window_name="-t")
         self.assertEqual(new_window_args(runner)[:5], ["new-window", "-d", "-P", "-F", "#{window_id}"])
         self.assertEqual(new_window_args(runner)[8:10], ["-n", "-t"])
-        self.assertEqual(runner.tmux_commands()[1], ["tmux", "list-panes", "-a", "-F", task_tmux.PANE_FORMAT])
+        self.assertEqual(runner.tmux_commands()[1], ["tmux", "list-panes", "-a", "-F", session_tmux.PANE_FORMAT])
 
 
 class RepositoryNameTests(unittest.TestCase):
@@ -424,91 +424,11 @@ class RepositoryNameTests(unittest.TestCase):
         self.assertTrue(repo_session_name("/").startswith("repo-"))
 
     def test_repo_key_is_the_folder_holding_the_common_dir(self):
-        self.assertEqual(task_tmux._repo_key("/work/a-wt", FakeTmux()), "/work/a")
+        self.assertEqual(session_tmux._repo_key("/work/a-wt", FakeTmux()), "/work/a")
 
     def test_repo_key_outside_git_is_the_directory_itself(self):
         plain = os.path.realpath("/work/plain")
-        self.assertEqual(task_tmux._repo_key("/work/plain", FakeTmux()), plain)
-
-
-class SendKeysTests(unittest.TestCase):
-    def setUp(self):
-        self.calls: list[list[str]] = []
-        self.answer = Result(0, "", "")
-
-    def runner(self, args, stdin=None):
-        self.calls.append(list(args))
-        return self.answer
-
-    def send(self, text, **options):
-        return task_tmux.send_keys("repo-ab12cd", "@41", text, runner=self.runner, environ={}, **options)
-
-    def test_literal_text_then_enter_with_a_leading_dash_is_safe(self):
-        self.send("-rf --help; $(id)")
-        self.assertEqual(self.calls, [
-            ["tmux", "send-keys", "-t", "repo-ab12cd:@41", "-l", "--", "-rf --help; $(id)"],
-            ["tmux", "send-keys", "-t", "repo-ab12cd:@41", "Enter"],
-        ])
-
-    def test_no_enter_sends_only_the_text(self):
-        self.send("draft", enter=False)
-        self.assertEqual(self.calls, [["tmux", "send-keys", "-t", "repo-ab12cd:@41", "-l", "--", "draft"]])
-
-    def test_multi_line_text_goes_line_by_line_with_enter_between_and_after(self):
-        self.send("first\nsecond\n")
-        self.assertEqual(self.calls, [
-            ["tmux", "send-keys", "-t", "repo-ab12cd:@41", "-l", "--", "first"],
-            ["tmux", "send-keys", "-t", "repo-ab12cd:@41", "Enter"],
-            ["tmux", "send-keys", "-t", "repo-ab12cd:@41", "-l", "--", "second"],
-            ["tmux", "send-keys", "-t", "repo-ab12cd:@41", "Enter"],
-        ])
-
-    def test_multi_line_text_without_a_final_line_feed_ends_with_the_last_line(self):
-        self.send("one\ntwo", enter=False)
-        self.assertEqual([call[-1] for call in self.calls], ["one", "Enter", "two"])
-
-    def test_a_blank_line_is_an_enter_and_windows_line_endings_are_lines(self):
-        self.send("a\r\n\r\nb")
-        self.assertEqual([call[-1] for call in self.calls], ["a", "Enter", "Enter", "b", "Enter"])
-
-    def test_a_message_of_one_line_feed_is_one_enter(self):
-        self.send("\n")
-        self.assertEqual(self.calls, [["tmux", "send-keys", "-t", "repo-ab12cd:@41", "Enter"]])
-
-    def test_the_socket_of_the_environment_is_used(self):
-        task_tmux.send_keys("repo-ab12cd", "@41", "x", runner=self.runner, environ={"BKF_TMUX_SOCKET": "sock-x"})
-        self.assertEqual(self.calls[0][:3], ["tmux", "-L", "sock-x"])
-
-    def test_the_text_limit_is_inclusive(self):
-        self.send("x" * task_tmux.SEND_TEXT_LIMIT, enter=False)
-        self.assertEqual(len(self.calls), 1)
-        with self.assertRaises(task_tmux.TargetRefused):
-            self.send("x" * (task_tmux.SEND_TEXT_LIMIT + 1))
-        self.assertEqual(len(self.calls), 1)
-
-    def test_empty_text_and_control_characters_are_refused_before_tmux_runs(self):
-        for text in ("", "a\x1bb", "a\rb", "a\x00b", "a\x7fb"):
-            with self.subTest(text=text):
-                with self.assertRaises(task_tmux.TargetRefused):
-                    self.send(text)
-        self.assertEqual(self.calls, [])
-
-    def test_bad_targets_are_refused_before_tmux_runs(self):
-        for session, window in (("-x", "@41"), ("repo", "-@41"), ("repo", "@41:0"), ("re po", "@41"), ("re\npo", "@41")):
-            with self.subTest(session=session, window=window):
-                with self.assertRaises(task_tmux.TargetRefused):
-                    task_tmux.send_keys(session, window, "x", runner=self.runner, environ={})
-        self.assertEqual(self.calls, [])
-
-    def test_the_first_failing_call_stops_the_typing_and_is_returned(self):
-        self.answer = Result(1, "", "can't find window")
-        self.assertEqual(self.send("one\ntwo"), Result(1, "", "can't find window"))
-        self.assertEqual(len(self.calls), 1)
-
-    def test_a_missing_tmux_is_returned_with_status_127(self):
-        self.answer = Result(127, "", "tmux is not installed or not on PATH")
-        self.assertEqual(self.send("x").returncode, 127)
-        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(session_tmux._repo_key("/work/plain", FakeTmux()), plain)
 
 
 @unittest.skipUnless(shutil.which("tmux"), "tmux is not on PATH")
@@ -655,64 +575,33 @@ class RealTmuxTests(unittest.TestCase):
                                         [("p1", self.plain1), ("p2", self.plain2), ("p3", self.plain1)]),
                          "caller,p1,p2,new,p3")
 
-    def typing_window(self, marker: str) -> None:
-        self.tmux("new-session", "-d", "-s", "chat", "-n", "w", f'cat > "{marker}"')
 
-    def read_until(self, path: str, expected: str) -> str:
-        text = ""
-        for _ in range(100):
-            if os.path.exists(path):
-                with open(path, encoding="utf-8") as handle:
-                    text = handle.read()
-                if text == expected:
-                    break
-            time.sleep(0.05)
-        return text
+class WherePaneTests(unittest.TestCase):
+    def test_only_a_pane_id_counts_as_a_pane(self):
+        self.assertEqual(session_tmux.pane_of({"TMUX_PANE": "%12"}), "%12")
+        for value in ("", "12", "%", "%1;kill", "@3", "%1 ", " %1"):
+            self.assertIsNone(session_tmux.pane_of({"TMUX_PANE": value}), value)
+        self.assertIsNone(session_tmux.pane_of({}))
 
-    def test_send_keys_types_a_line_that_starts_with_a_dash_and_submits_it(self):
-        marker = os.path.join(self.tmp.name, "typed")
-        self.typing_window(marker)
-        result = task_tmux.send_keys("chat", "w", "-rf --help", environ=self.environ)
-        self.assertEqual(result.returncode, 0)
-        self.assertEqual(self.read_until(marker, "-rf --help\n"), "-rf --help\n")
+    def test_without_a_pane_no_tmux_call_is_made(self):
+        calls = []
 
-    def test_send_keys_text_arrives_as_characters_and_no_shell_runs_it(self):
-        marker = os.path.join(self.tmp.name, "typed")
-        evil = os.path.join(self.tmp.name, "evil")
-        self.typing_window(marker)
-        text = f"$(touch {evil}); echo `touch {evil}`"
-        task_tmux.send_keys("chat", "w", text, environ=self.environ)
-        self.assertEqual(self.read_until(marker, text + "\n"), text + "\n")
-        self.assertFalse(os.path.exists(evil))
+        def runner(args, stdin=None):
+            calls.append(list(args))
+            return Result(0, "", "")
 
-    def test_send_keys_multi_line_text_arrives_as_separate_lines(self):
-        marker = os.path.join(self.tmp.name, "typed")
-        self.typing_window(marker)
-        task_tmux.send_keys("chat", "w", "one\ntwo\n", environ=self.environ)
-        self.assertEqual(self.read_until(marker, "one\ntwo\n"), "one\ntwo\n")
+        with self.assertRaises(session_tmux.WindowError):
+            session_tmux.where({}, runner)
+        self.assertEqual(calls, [])
 
-    def test_send_keys_without_enter_leaves_the_line_unsubmitted_until_an_enter_follows(self):
-        marker = os.path.join(self.tmp.name, "typed")
-        self.typing_window(marker)
-        task_tmux.send_keys("chat", "w", "draft", enter=False, environ=self.environ)
-        for _ in range(100):
-            if "draft" in task_tmux.capture_pane("chat", "w", environ=self.environ).stdout:
-                break
-            time.sleep(0.05)
-        self.assertIn("draft", task_tmux.capture_pane("chat", "w", environ=self.environ).stdout)
-        time.sleep(0.3)
-        self.assertTrue(not os.path.exists(marker) or os.path.getsize(marker) == 0)
-        task_tmux.send_keys("chat", "w", "\n", environ=self.environ)
-        self.assertEqual(self.read_until(marker, "draft\n"), "draft\n")
+    def test_where_reads_session_window_and_name(self):
+        def runner(args, stdin=None):
+            return Result(0, "main\t@3\tAgentic work\n", "")
 
-    def test_send_keys_to_a_missing_window_returns_the_tmux_failure(self):
-        self.tmux("new-session", "-d", "-s", "chat", "-n", "w", "sleep 600")
-        result = task_tmux.send_keys("chat", "gone", "x", environ=self.environ)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("can't find window", result.stderr)
-        result = task_tmux.send_keys("nosession", "w", "x", environ=self.environ)
-        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(session_tmux.where({"TMUX_PANE": "%4"}, runner),
+                         session_tmux.Where("main", "@3", "Agentic work"))
 
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_a_failing_tmux_call_is_a_window_error_and_a_tmux_error(self):
+        self.assertTrue(issubclass(session_tmux.WindowError, TmuxError))
+        with self.assertRaises(session_tmux.WindowError):
+            session_tmux.where({"TMUX_PANE": "%4"}, lambda args, stdin=None: Result(1, "", "no server running"))

@@ -37,7 +37,7 @@ class HooksTest(unittest.TestCase):
             "args = sys.argv[1:]\n"
             "mode = os.environ.get('BKF_STUB_MODE', 'ok')\n"
             "if args[:2] == ['hooks', 'run']:\n"
-            "    if args[2:3] in (['rules'], ['task']): raise SystemExit(0)\n"
+            "    if args[2:3] in (['rules'], ['task'], ['merge']): raise SystemExit(0)\n"
             "    if mode == 'sleep': time.sleep(1)\n"
             "    if mode == 'traceback': print('Traceback (most recent call last):')\n"
             "    elif mode == 'none': pass\n"
@@ -123,12 +123,10 @@ class HooksTest(unittest.TestCase):
         for directory, name in ((".claude", "settings.json"), (".codex", "hooks.json")):
             hooks = self.config(directory, name)["hooks"]
             expected_events = {"UserPromptSubmit", "PreToolUse", "SessionStart", "PostToolUse", "Stop"}
-            if directory == ".claude":
-                expected_events.add("SessionEnd")
             self.assertEqual(set(hooks), expected_events)
             self.assertEqual(len(hooks["UserPromptSubmit"]), 7 if directory == ".claude" else 6)
+            self.assertEqual(hooks["UserPromptSubmit"][5]["hooks"][0]["command"], f"{self.command} hooks run merge")
             self.assertEqual(hooks["UserPromptSubmit"][4]["hooks"][0]["command"], f"{self.command} hooks run tabname")
-            self.assertEqual(hooks["UserPromptSubmit"][5]["hooks"][0]["command"], f"{self.command} hooks run task")
             self.assertEqual(hooks["UserPromptSubmit"][0]["hooks"][0]["command"], "python3 " + str((self.home / ".agent-hooks" / "mode.py").resolve()))
             self.assertEqual(hooks["UserPromptSubmit"][1]["hooks"][0]["command"], f"{self.command} hooks run log")
             self.assertEqual(hooks["UserPromptSubmit"][2]["hooks"][0]["command"], f"{self.command} hooks run audit")
@@ -137,13 +135,12 @@ class HooksTest(unittest.TestCase):
             self.assertEqual(hooks["PreToolUse"][1]["matcher"], "Read|Bash|Monitor|Agent")
             self.assertEqual(hooks["PreToolUse"][1]["hooks"][0]["command"], f"{self.command} hooks run guard")
             self.assertEqual(hooks["SessionStart"][0]["hooks"][0]["command"], f"{self.command} orient")
-            self.assertEqual(len(hooks["SessionStart"]), 6 if directory == ".claude" else 5)
-            self.assertEqual(hooks["SessionStart"][4]["hooks"][0]["command"], f"{self.command} hooks run tabname")
+            self.assertEqual(len(hooks["SessionStart"]), 5 if directory == ".claude" else 4)
+            self.assertEqual(hooks["SessionStart"][3]["hooks"][0]["command"], f"{self.command} hooks run tabname")
             self.assertEqual(hooks["Stop"][2]["hooks"][0]["command"], f"{self.command} hooks run tabname")
-            self.assertEqual(hooks["Stop"][3]["hooks"][0]["command"], f"{self.command} hooks run task")
+            self.assertEqual(hooks["Stop"][3]["hooks"][0]["command"], f"{self.command} hooks run merge")
             self.assertEqual(hooks["SessionStart"][1]["hooks"][0]["command"], f"{self.command} hooks run rules")
-            self.assertEqual(hooks["SessionStart"][2]["hooks"][0]["command"], f"{self.command} hooks run task")
-            self.assertEqual(hooks["SessionStart"][3]["hooks"][0]["command"], f"{self.command} hooks run snapshot")
+            self.assertEqual(hooks["SessionStart"][2]["hooks"][0]["command"], f"{self.command} hooks run snapshot")
             self.assertEqual(hooks["PostToolUse"][0]["matcher"], "Edit|Write|NotebookEdit|MultiEdit|apply_patch")
             self.assertEqual(hooks["PostToolUse"][0]["hooks"][0]["command"], f"{self.command} hooks run record")
             self.assertEqual(hooks["Stop"][0]["hooks"][0]["command"], f"{self.command} hooks run stop")
@@ -176,63 +173,23 @@ class HooksTest(unittest.TestCase):
         run("install", "--only", "rules", "--home", self.home)
         self.assertFalse((self.home / ".agent-hooks" / "rules.md").exists())
 
-    TASK_EVENTS = {
-        "claude": ("SessionStart", "UserPromptSubmit", "Stop", "PostToolUse", "SessionEnd"),
-        "codex": ("SessionStart", "UserPromptSubmit", "Stop", "PostToolUse"),
-    }
+    def test_installing_another_group_leaves_stale_task_entries_alone(self) -> None:
+        owned = {"type": "command", "command": f"{self.command} hooks run task"}
+        settings = self.home / ".claude" / "settings.json"
+        settings.write_text(json.dumps({"hooks": {"StopFailure": [{"hooks": [owned]}]}}))
+        run("install", "--write", "--only", "modes", "--home", self.home)
+        self.assertIn("StopFailure", self.config(".claude", "settings.json")["hooks"])
 
-    def test_install_task_registers_its_events_for_both_tools(self) -> None:
-        code, output = run("install", "--only", "task", "--home", self.home)
-        self.assertEqual(code, 0)
-        for tool, events in self.TASK_EVENTS.items():
-            for event in events:
-                self.assertIn(f"missing  {tool:<7} {event}", output)
-        self.assertIn("preview only", output)
-        self.assertFalse((self.home / ".claude" / "settings.json").exists())
-        code, _ = run("install", "--write", "--only", "task", "--home", self.home)
-        self.assertEqual(code, 0)
-        for directory, name, tool in ((".claude", "settings.json", "claude"), (".codex", "hooks.json", "codex")):
-            hooks = self.config(directory, name)["hooks"]
-            self.assertEqual(set(hooks), set(self.TASK_EVENTS[tool]))
-            for event in self.TASK_EVENTS[tool]:
-                self.assertEqual(hooks[event][0]["hooks"][0]["command"], f"{self.command} hooks run task")
-                self.assertNotIn("matcher", hooks[event][0])
-        self.assertEqual(run("status", "--only", "task", "--home", self.home)[0], 0)
-
-    def test_task_hook_is_not_registered_for_the_attention_only_events(self) -> None:
-        run("install", "--write", "--only", "task", "--home", self.home)
-        claude = self.config(".claude", "settings.json")["hooks"]
-        self.assertNotIn("PermissionRequest", claude)
-        self.assertNotIn("StopFailure", claude)
-        self.assertNotIn("StopFailure", self.config(".codex", "hooks.json")["hooks"])
-
-    def test_task_hook_status_reports_the_new_events_as_missing_then_ok(self) -> None:
-        code, output = run("status", "--only", "task", "--home", self.home)
-        self.assertEqual(code, 1)
-        self.assertIn("missing  claude  UserPromptSubmit", output)
-        self.assertIn("missing  codex   Stop", output)
-        self.assertIn("missing  codex   PostToolUse", output)
-        run("install", "--write", "--only", "task", "--home", self.home)
-        code, output = run("status", "--only", "task", "--home", self.home)
-        self.assertEqual(code, 0)
-        self.assertIn("ok       claude  UserPromptSubmit", output)
-        self.assertIn("ok       codex   Stop", output)
-        self.assertIn("ok       codex   PostToolUse", output)
-
-    def test_task_hook_is_not_registered_for_codex_permission_requests(self) -> None:
-        run("install", "--write", "--only", "task", "--home", self.home)
-        self.assertNotIn("PermissionRequest", self.config(".codex", "hooks.json")["hooks"])
-
-    def test_task_install_keeps_other_hooks_on_the_same_events(self) -> None:
+    def test_install_keeps_other_hooks_on_the_same_events(self) -> None:
         settings = self.home / ".claude" / "settings.json"
         other = {"type": "command", "command": "echo mine"}
         settings.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [other]}]}}))
-        run("install", "--write", "--only", "task", "--home", self.home)
+        run("install", "--write", "--only", "check", "--home", self.home)
         stop = self.config(".claude", "settings.json")["hooks"]["Stop"]
         self.assertEqual(stop[0]["hooks"], [other])
-        self.assertEqual(stop[1]["hooks"][0]["command"], f"{self.command} hooks run task")
+        self.assertEqual(stop[1]["hooks"][0]["command"], f"{self.command} hooks run stop")
 
-    def test_task_install_removes_its_entries_on_events_it_no_longer_registers(self) -> None:
+    def test_install_removes_retired_task_entries_on_every_event(self) -> None:
         owned = {"type": "command", "command": f"{self.command} hooks run task"}
         mine = {"type": "command", "command": "/usr/local/bin/my-question-hook"}
         settings = self.home / ".claude" / "settings.json"
@@ -243,48 +200,49 @@ class HooksTest(unittest.TestCase):
         }}))
         codex = self.home / ".codex" / "hooks.json"
         codex.write_text(json.dumps({"hooks": {"PreToolUse": [{"hooks": [owned, mine]}]}}))
-        code, output = run("status", "--only", "task", "--home", self.home)
+        code, output = run("status", "--home", self.home)
         self.assertEqual(code, 1)
         self.assertIn("remove   claude  PermissionRequest", output)
         self.assertIn("remove   codex   PreToolUse", output)
-        code, _ = run("install", "--write", "--only", "task", "--home", self.home)
+        code, _ = run("install", "--write", "--home", self.home)
         self.assertEqual(code, 0)
         hooks = self.config(".claude", "settings.json")["hooks"]
         self.assertNotIn("PermissionRequest", hooks)
         self.assertNotIn("StopFailure", hooks)
-        self.assertEqual(hooks["PreToolUse"], [{"matcher": "AskUserQuestion", "hooks": [mine]}])
-        self.assertEqual(self.config(".codex", "hooks.json")["hooks"]["PreToolUse"], [{"hooks": [mine]}])
+        self.assertEqual(hooks["PreToolUse"][0], {"matcher": "AskUserQuestion", "hooks": [mine]})
+        self.assertEqual(self.config(".codex", "hooks.json")["hooks"]["PreToolUse"][0], {"hooks": [mine]})
 
-    def test_a_second_task_install_after_the_removal_changes_nothing(self) -> None:
+    def test_a_second_install_after_the_retired_entries_are_removed_changes_nothing(self) -> None:
         owned = {"type": "command", "command": f"{self.command} hooks run task"}
         settings = self.home / ".claude" / "settings.json"
         settings.write_text(json.dumps({"hooks": {"StopFailure": [{"hooks": [owned]}]}}))
-        run("install", "--write", "--only", "task", "--home", self.home)
+        run("install", "--write", "--home", self.home)
         before = settings.read_text(encoding="utf-8")
-        code, output = run("status", "--only", "task", "--home", self.home)
+        code, output = run("status", "--home", self.home)
         self.assertEqual(code, 0)
         self.assertNotIn("remove", output)
-        code, output = run("install", "--write", "--only", "task", "--home", self.home)
+        code, output = run("install", "--write", "--home", self.home)
         self.assertEqual((code, "remove" in output), (0, False))
         self.assertEqual(settings.read_text(encoding="utf-8"), before)
 
-    def test_installing_another_group_leaves_stale_task_entries_alone(self) -> None:
-        owned = {"type": "command", "command": f"{self.command} hooks run task"}
-        settings = self.home / ".claude" / "settings.json"
-        settings.write_text(json.dumps({"hooks": {"StopFailure": [{"hooks": [owned]}]}}))
-        run("install", "--write", "--only", "modes", "--home", self.home)
-        self.assertIn("StopFailure", self.config(".claude", "settings.json")["hooks"])
+    def test_the_task_group_is_retired_from_the_group_choices(self) -> None:
+        self.assertNotIn("task", bkf_hooks.HOOK_NAMES)
 
-    def test_task_hook_is_probed_with_empty_input_and_no_task(self) -> None:
-        run("install", "--write", "--only", "task", "--home", self.home)
-        with patch.dict(os.environ, {"TMUX_PANE": "%1"}):
-            code, output = run("status", "--only", "task", "--home", self.home)
+    def test_merge_hook_registers_its_events_for_both_tools(self) -> None:
+        code, _ = run("install", "--write", "--only", "merge", "--home", self.home)
         self.assertEqual(code, 0)
-        self.assertIn("ok       claude  SessionStart", output)
+        for directory, name in ((".claude", "settings.json"), (".codex", "hooks.json")):
+            hooks = self.config(directory, name)["hooks"]
+            self.assertEqual(set(hooks), {"UserPromptSubmit", "Stop", "PostToolUse"})
+            for event in hooks:
+                self.assertEqual(hooks[event][0]["hooks"][0]["command"], f"{self.command} hooks run merge")
+                self.assertNotIn("matcher", hooks[event][0])
+        with patch.dict(os.environ, {"TMUX_PANE": "%1"}):
+            self.assertEqual(run("status", "--only", "merge", "--home", self.home)[0], 0)
 
-    def test_task_hook_is_listed_in_the_group_choices(self) -> None:
-        self.assertIn("task", bkf_hooks.HOOK_NAMES)
-        self.assertEqual(bkf_hooks.build_parser().parse_args(["status", "--only", "task"]).only, "task")
+    def test_merge_hook_is_listed_in_the_group_choices(self) -> None:
+        self.assertIn("merge", bkf_hooks.HOOK_NAMES)
+        self.assertEqual(bkf_hooks.build_parser().parse_args(["status", "--only", "merge"]).only, "merge")
 
     def test_status_reports_rules_registration_and_file_size(self) -> None:
         run("install", "--write", "--only", "rules", "--home", self.home)
@@ -306,7 +264,7 @@ class HooksTest(unittest.TestCase):
         config = json.loads(once)
         self.assertEqual(config["theme"], "dark")
         self.assertIn(other, config["hooks"]["SessionStart"][0]["hooks"])
-        self.assertEqual(len(config["hooks"]["SessionStart"]), 7)
+        self.assertEqual(len(config["hooks"]["SessionStart"]), 6)
         code, output = run("install", "--write", "--home", self.home)
         self.assertIn("nothing to do", output)
         self.assertEqual(settings.read_text(), once)

@@ -24,7 +24,7 @@ AUDIT_PREFIX = re.compile(r"^\s*bkf\s*:", re.IGNORECASE)
 REPORT_DIR = Path.home() / ".agent-hooks" / "reports"
 PASTE_TAG = re.compile(r"^[ \t]*</?pasted_content\b[^>\n]*>[ \t]*\n?|</?pasted_content\b[^>\n]*>", re.MULTILINE)
 PATCH_FILE = re.compile(r"^\*\*\* (?:Update|Add|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.MULTILINE)
-EVENTS = {"record", "snapshot", "last", "log", "stop", "guard", "audit", "warnings", "tabname", "context", "comments"}
+EVENTS = {"record", "snapshot", "last", "log", "stop", "guard", "audit", "warnings", "tabname", "context", "comments", "merge"}
 TITLE_TAIL_BYTES = 2_000_000
 TAB_NAME_LIMIT = 80
 STOP_HEADER = "BKF check failed for files changed in this session. Fix these before finishing:"
@@ -69,6 +69,8 @@ def _probe(event: str) -> None:
         importlib.import_module("context_hook")
     elif event == "comments":
         importlib.import_module("comments_hook")
+    elif event == "merge":
+        importlib.import_module("merge_hook")
     elif event == "stop":
         for module in ("generate_inventory", "validate_bundle", "bkf_common", "navigation_map"):
             importlib.import_module(module)
@@ -527,6 +529,15 @@ def main(argv: list[str]) -> int:
             _probe(event)
         except Exception as exc:
             report_failure(event, exc)
+        return 0
+
+    if event == "merge":
+        try:
+            import merge_hook
+
+            merge_hook.run(os.environ, io.StringIO(raw))
+        except Exception:
+            pass
         return 0
 
     kind = _prompt_kind(data.get("prompt")) if event == "log" else None

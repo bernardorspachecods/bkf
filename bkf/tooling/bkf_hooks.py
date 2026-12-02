@@ -18,9 +18,9 @@ import context_hook
 
 
 SCRIPT_NAME = "mode.py"
-HOOK_NAMES = ("modes", "orient", "check", "log", "rules", "task", "guard", "audit", "tabname", "context", "comments")
+HOOK_NAMES = ("modes", "orient", "check", "log", "rules", "guard", "audit", "tabname", "context", "comments", "merge")
 EDIT_TOOLS = "Edit|Write|NotebookEdit|MultiEdit|apply_patch"
-TASK_OWNER = re.compile(r"(^|/)bkf hooks run task$")
+RETIRED_TASK = re.compile(r"(^|/)bkf hooks run task$")
 TIMEOUT = 10
 RULES_LIMIT = 4000
 INTERACTIVE_PREFIX = "[interactive] "
@@ -89,7 +89,6 @@ def registrations(home: Path, only: str | None) -> list[Registration]:
         Registration("guard", "PreToolUse", "Read|Bash|Monitor|Agent", f"{bkf_command(home)} hooks run guard", re.compile(r"(^|/)bkf hooks run guard$")),
         Registration("orient", "SessionStart", None, f"{bkf_command(home)} orient", orient_owner),
         Registration("rules", "SessionStart", None, f"{bkf_command(home)} hooks run rules", re.compile(r"(^|/)bkf hooks run rules$")),
-        Registration("task", "SessionStart", None, f"{bkf_command(home)} hooks run task", re.compile(r"(^|/)bkf hooks run task$")),
         Registration("check", "SessionStart", None, f"{bkf_command(home)} hooks run snapshot", re.compile(r"(^|/)bkf hooks run snapshot$")),
         Registration("check", "PostToolUse", EDIT_TOOLS, f"{bkf_command(home)} hooks run record", re.compile(r"(^|/)bkf hooks run record$")),
         Registration("comments", "PostToolUse", EDIT_TOOLS, f"{bkf_command(home)} hooks run comments", re.compile(r"(^|/)bkf hooks run comments$")),
@@ -102,10 +101,9 @@ def registrations(home: Path, only: str | None) -> list[Registration]:
     tabname = f"{bkf_command(home)} hooks run tabname"
     tabname_owner = re.compile(r"(^|/)bkf hooks run tabname$")
     wanted += [Registration("tabname", event, None, tabname, tabname_owner) for event in ("SessionStart", "UserPromptSubmit", "Stop")]
-    task = f"{bkf_command(home)} hooks run task"
-    task_owner = TASK_OWNER
-    wanted += [Registration("task", event, None, task, task_owner) for event in ("UserPromptSubmit", "Stop", "PostToolUse")]
-    wanted.append(Registration("task", "SessionEnd", None, task, task_owner, claude_only=True))
+    merge = f"{bkf_command(home)} hooks run merge"
+    merge_owner = re.compile(r"(^|/)bkf hooks run merge$")
+    wanted += [Registration("merge", event, None, merge, merge_owner) for event in ("UserPromptSubmit", "Stop", "PostToolUse")]
     context = f"{bkf_command(home)} hooks run context"
     context_owner = re.compile(r"(^|/)bkf hooks run context$")
     for event in ("PostToolUse", "UserPromptSubmit", "SessionStart"):
@@ -164,14 +162,14 @@ def apply_registration(config: dict, registration: Registration) -> None:
     _append_group(config, registration, entry)
 
 
-def _remove_stale_task_entries(config: dict, target: Target, wanted_events: set[str], lines: list[str]) -> bool:
+def _remove_stale_task_entries(config: dict, target: Target, lines: list[str]) -> bool:
     hooks = config.get("hooks")
     if not isinstance(hooks, dict):
         return False
     removed = False
     for event in list(hooks):
         groups = hooks[event]
-        if event in wanted_events or not isinstance(groups, list):
+        if not isinstance(groups, list):
             continue
         event_removed = False
         for group in list(groups):
@@ -183,7 +181,7 @@ def _remove_stale_task_entries(config: dict, target: Target, wanted_events: set[
                 if not isinstance(entry, dict) or entry.get("type") != "command":
                     continue
                 command = entry.get("command", "")
-                if not isinstance(command, str) or not TASK_OWNER.search(command):
+                if not isinstance(command, str) or not RETIRED_TASK.search(command):
                     continue
                 entries.remove(entry)
                 lines.append(f"{'remove':<8} {target.name:<7} {event:<17} {command}")
@@ -272,7 +270,7 @@ def write_json(path: Path, config: dict) -> None:
 def _probe_command(command: str, registration: Registration, home: Path) -> str | None:
     if registration.hook == "modes":
         probe_input = json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "bkf-probe", "prompt": "probe"})
-    elif registration.hook in ("orient", "rules", "task"):
+    elif registration.hook in ("orient", "rules", "merge"):
         probe_input = ""
     else:
         probe_input = json.dumps({"hook_event_name": "BKFProbe", "probe": True})
@@ -359,9 +357,8 @@ def report(
             if state != "ok":
                 apply_registration(config, registration)
                 changed = True
-        if only in (None, "task"):
-            wanted_task_events = {item.event for item in registrations_for_target if item.hook == "task"}
-            stale = _remove_stale_task_entries(config, target, wanted_task_events, lines)
+        if only is None:
+            stale = _remove_stale_task_entries(config, target, lines)
             current &= not stale
             changed |= stale
         if target.name == "claude" and context_values is not None:
@@ -415,9 +412,7 @@ def main(argv: list[str] | None = None) -> int:
                 home = (args.home or Path.home()).expanduser().resolve()
                 return run_rules(home)
             if args.event == "task":
-                import task_hook
-
-                return task_hook.run()
+                return 0
             import hook_events as handler
 
             return handler.main([args.event or ""])

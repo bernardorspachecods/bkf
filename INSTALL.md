@@ -12,6 +12,8 @@ Run core setup from the repository root. Requirements are `uv` and Python 3.10 o
 
    Expected result: `bkf` is installed from this checkout, with its executable under `~/.local/bin`. If `bkf` is not found, run `uv tool update-shell` and reopen the shell. If the checkout moves, reinstall from its new location. After pulling a checkout that adds commands or dependencies, run the same install command with `--reinstall` so the new command is picked up.
 
+BKF keeps its local state (the merge queues, the preparation notices and their lock) in `$XDG_STATE_HOME/bkf`, else `~/.local/state/bkf`. Set `BKF_STATE_DIR` to use another folder. Earlier versions used a `tasks` folder under that path; BKF does not move or delete it.
+
 For optional vector and hybrid search, install the `embeddings` extra with
 `uv tool install --editable ./bkf/tooling --with fastembed --reinstall`.
 
@@ -56,7 +58,7 @@ For optional vector and hybrid search, install the `embeddings` extra with
    bkf hooks install --write
    ```
 
-   Expected result: hooks are registered in `~/.claude/settings.json` and `~/.codex/hooks.json` where those tools are present, and hook files are placed under `~/.agent-hooks/`. A `task` hook entry that an earlier version left on an event the task hook no longer uses is removed (the preview shows it as `remove`). Installation creates `~/.agent-hooks/rules.md` from BKF's default rules only when the file is missing, and never overwrites it; after that the file is yours to edit. The `--only modes|orient|check|log|rules|guard|audit` option limits installation to selected groups, and `--home PATH` targets another home directory.
+   Expected result: hooks are registered in `~/.claude/settings.json` and `~/.codex/hooks.json` where those tools are present, and hook files are placed under `~/.agent-hooks/`. A `bkf hooks run task` entry that an earlier version left is removed by a full `bkf hooks install --write` (no `--only`) (the preview shows it as `remove`). Installation creates `~/.agent-hooks/rules.md` from BKF's default rules only when the file is missing, and never overwrites it; after that the file is yours to edit. The `--only modes|orient|check|log|rules|guard|audit|tabname|context|comments|merge` option limits installation to selected groups, and `--home PATH` targets another home directory.
 
    What each hook group does is in the [`bkf hooks` reference](bkf/tooling/commands.md#bkf-hooks). Edit `~/.agent-hooks/rules.md` to hold your own standing instructions; the `rules` hook prints it at every session start and cuts a long file, so keep it short. Start a line with `[interactive] ` when it only makes sense in a chat with you (for example, asking you to confirm something): agents the harness starts do not see it.
 
