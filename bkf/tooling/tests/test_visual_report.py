@@ -132,7 +132,21 @@ class VisualReportTest(unittest.TestCase):
     def test_invalid_scale(self) -> None:
         paint(self.depois, "a.png")
         with self.assertRaises(ValueError):
-            visual_report.write_report(None, self.depois, self.out, escala=3)
+            visual_report.write_report(None, self.depois, self.out, escala=4)
+
+    def test_scale_three_accepted(self) -> None:
+        paint(self.depois, "a.png")
+        report = visual_report.write_report(None, self.depois, self.out, escala=3)
+        self.assertIn("Escala de captura: 3x.", self.read(report.path))
+
+    def test_side_by_side_width_is_real_size(self) -> None:
+        paint(self.antes, "tela.png", width=1206, height=2622)
+        paint(self.depois, "tela.png", width=1206, height=2622, color=(0, 0, 0))
+        report = visual_report.write_report(self.antes, self.depois, self.out, escala=3)
+        self.assertIn('style="width: 402px"', self.read(report.path))
+        flat = self.root / "flat"
+        report = visual_report.write_report(self.antes, self.depois, flat, escala=1)
+        self.assertIn('style="width: 1206px"', self.read(report.path))
 
     def test_empty_messages(self) -> None:
         report = visual_report.write_report(None, self.depois, self.out)

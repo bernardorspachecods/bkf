@@ -406,9 +406,9 @@ The declaration is the `visual` section of the repository's
   becomes a folder, so no other name is accepted.
 - `capture` is a non-empty shell command, run with `bash -c` from the top of the
   working tree.
-- `scale` is `1` or `2` and defaults to `1`: the number of image pixels per
-  screen point the capture was taken at (2 for a retina screen). The report's
-  real-size viewer divides each image by it.
+- `scale` is `1`, `2` or `3` and defaults to `1`: the number of image pixels per
+  screen point the capture was taken at (2 for a retina screen, 3 for a phone
+  capture). The report's real-size viewer divides each image by it.
 
 Any other key, a wrong type, a missing file or no `visual` section is an error
 (exit `2`) that names the file and the key. The file `.plan-run.json` is read the

@@ -19,7 +19,7 @@ import visual_report
 
 VERSION = 1
 SIDES = ("antes", "depois")
-SCALES = (1, 2)
+SCALES = (1, 2, 3)
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
 SCALE_FILE = ".scale"
 REPORT_FOLDER = "report"
@@ -91,7 +91,7 @@ def _target(name: str, key: str, spec: object) -> Target:
         raise VisualError(f"{name}: {where}.capture must be a non-empty string")
     scale = spec.get("scale", 1)
     if type(scale) is not int or scale not in SCALES:
-        raise VisualError(f"{name}: {where}.scale must be 1 or 2")
+        raise VisualError(f"{name}: {where}.scale must be 1, 2 or 3")
     return Target(key, capture, scale)
 
 
