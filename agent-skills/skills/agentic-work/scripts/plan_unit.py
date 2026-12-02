@@ -30,15 +30,14 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import plan  # noqa: E402  (limits and tier: one source with the script-run plan)
-import plan_inputs  # noqa: E402
+import unit_review  # noqa: E402
 from harness.engine.backend import require_backend  # noqa: E402
 from harness.engine.checkout import add_worktree, prepare_tree, remove_worktree  # noqa: E402
 from harness.engine.diffbase import make_patch, snapshot_base, snapshot_commit, write_base  # noqa: E402
 from harness.engine.pipeline import _check_reviewer  # noqa: E402
 from harness.engine.review import run_review  # noqa: E402
 from harness.engine.run import RunError  # noqa: E402
-from harness.gate import run_gate  # noqa: E402
+from harness.gate import gate_commands, run_gate  # noqa: E402
 from harness.receipt import forget_receipt, receipt_gate_file, receipt_passes, write_receipt  # noqa: E402
 
 PASS, BACK, ESCALATE, ERROR = 0, 1, 2, 3
@@ -75,7 +74,7 @@ def _require_begun(unit_dir):
 def _brief_commands(brief):
     if not Path(brief).is_file():
         raise RunError("missing brief: {0}".format(brief))
-    return plan_inputs.gate_commands([str(brief)])
+    return gate_commands([str(brief)])
 
 
 def _worktree_owner(unit_dir):
@@ -449,7 +448,7 @@ def gate(args):
         forget_receipt(unit_dir)
         print("receipt: none (no gate commands)")
         return PASS
-    data = write_receipt(unit_dir, checkout, commands, plan._limits().gate_timeout)
+    data = write_receipt(unit_dir, checkout, commands, unit_review.gate_timeout())
     if data["red"]:
         print("receipt: FAIL ({0} of {1})".format(data["red"], len(commands)))
         return BACK
@@ -482,7 +481,7 @@ def check(args):
         gate_file = receipt_gate_file(unit_dir)
         gate_text = "pass (receipt, {0} command(s))".format(len(commands))
     elif commands:
-        data = run_gate(checkout, plan._limits().gate_timeout, str(round_dir / "gate"), commands)
+        data = run_gate(checkout, unit_review.gate_timeout(), str(round_dir / "gate"), commands)
         gate_file = round_dir / "gate" / "gate.md"
         if data["red"]:
             forget_receipt(unit_dir)
@@ -499,21 +498,21 @@ def check(args):
 
     previous = unit_dir / "rounds" / str(number - 1) / "problems.md"
     previous = str(previous) if number > 1 and previous.is_file() else ""
-    guides = os.environ.get("PLAN_GUIDES") or plan_inputs.guides_path(os.environ)
+    guides = unit_review.guides_path()
     session = unit_dir / "session-review.json"
 
     def build_prompt(attempt):
-        return plan_inputs.review_prompt(guides, str(brief), str(patch), previous, attempt, str(gate_file))
+        return unit_review.review_prompt(guides, str(brief), str(patch), previous, attempt, str(gate_file))
 
     def build_continuation(attempt):
-        return plan_inputs.review_continuation(
+        return unit_review.review_continuation(
             str(brief), False, str(patch), previous or None, attempt,
             str(gate_file) if gate_file else "", previous or None,
         )
 
     result = run_review(
         notes, unit_dir.name, checkout, str(round_dir), build_prompt, args.review_model, args.review_effort,
-        plan._plan_tier(), plan._limits().min_checked, previous or None, allow_brief=True,
+        unit_review.codex_tier(), unit_review.min_checked(), previous or None, allow_brief=True,
         session=str(session), build_continuation=build_continuation if session.is_file() else None,
         backend=args.review_backend,
     )

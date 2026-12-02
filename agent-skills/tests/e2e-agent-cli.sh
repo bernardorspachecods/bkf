@@ -246,28 +246,6 @@ print(d["schema"] == 2 and [x["branch"] for x in e] == ["merge-a", "merge-b"] an
   end
 }
 
-case_plan() {
-  begin "plan run"
-  local repo plan_dir plan_runs
-  repo=$(mkrepo plan)
-  plan_dir=$work/plan
-  mkdir -p "$plan_dir" "$work/guides" "$work/state/plan"
-  printf 'Goal\n' >"$plan_dir/goal.md"
-  printf 'guide\n' >"$work/guides/agentic-work-implementation.md"
-  printf 'guide\n' >"$work/guides/agentic-work-review.md"
-  printf '## Result\nImplement it.\n' >"$plan_dir/unit.md"
-  printf 'unit.md\n' >"$plan_dir/plan.txt"
-  plan_runs=$work/plan-runs
-  (
-    cd "$repo" && PLAN_RUNS_DIR=$plan_runs PLAN_GUIDES=$work/guides FAKE_STATE=$work/state/plan \
-      FAKE_IMPLS='{}' FAKE_REVIEW_VERDICTS='["pass"]' HARNESS_BACKEND=codex \
-      bash "$bkf_root/agent-skills/skills/agentic-work/scripts/plan-run.sh" start --in-place sample \
-      "$plan_dir/goal.md" "$plan_dir/plan.txt" >"$work/plan.out" 2>"$work/plan.err"
-  )
-  eq "$?" 0 "plan-run exits 0 ($(head -1 "$work/plan.err"))"
-  end
-}
-
 suite() {
   local name=$1 log
   log=$work/suite-$(echo "$name" | tr -c 'a-z0-9' '-').log
@@ -295,7 +273,7 @@ case_no_leftovers() {
 
 if [ -n "$bkf_missing" ]; then
   for c in "handoff from inside tmux" "app-style launch from outside tmux" \
-    "delegate run" "merge queue" "plan run"; do
+    "delegate run" "merge queue"; do
     skip "$c" "$bkf_missing"
   done
   skip "bkf suites" "$bkf_missing"
@@ -305,14 +283,12 @@ else
   case_app_style
   case_delegate
   case_merge_queue
-  case_plan
 
   suite "bkf tooling tests" env PYTHONPATH=bkf/tooling "$py" -m unittest discover -s bkf/tooling/tests
   suite "harness tests" env PYTHONPATH=agent-skills/harness python3 -m unittest discover -s agent-skills/harness/tests
   suite "harness inject shell test" bash agent-skills/harness/tests/test-inject.sh
   suite "agentic-work tests" env PYTHONPATH=agent-skills/harness python3 -m unittest discover -s agent-skills/skills/agentic-work/tests
   suite "agentic-work delegate shell test" bash agent-skills/skills/agentic-work/tests/test-delegate-run.sh
-  suite "agentic-work plan gate shell test" bash agent-skills/skills/agentic-work/tests/test-plan-run-gate.sh
   suite "bkf skills check" bkf skills --check .
   suite "bkf validate" bkf validate .
 fi

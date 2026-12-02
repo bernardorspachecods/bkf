@@ -11,10 +11,9 @@ Work handed to agents is split into units, each implemented, reviewed (and gated
 
 | Role | Exists to | Protects | Sees |
 | --- | --- | --- | --- |
-| Coordinator | Own the goal and the contracts: write the briefs and checks, decide within the agreed intent, close small gaps, integrate parallel units in a conversation run, write the report | That the user's intent survives the run | Everything |
+| Coordinator | Own the goal and the contracts: write the briefs and checks, decide within the agreed intent, close small gaps, integrate parallel units, write the report | That the user's intent survives the run | Everything |
 | Author | Do the piece of work its brief names and nothing around it | Scope: other pieces rely on what it left alone | Its brief, and its earlier handoff on a retry |
 | Reviewer | Stand in for the user on one question: does this work do what the brief asked | Independent judgment | The brief, the work and the check results; never the author's reasoning or handoff |
-| Integrator | Only for parallel groups in the script run: make the pieces fit without redoing them | The contracts between pieces | The pieces' briefs and the goal |
 
 You are the coordinator; a unit's author is its implementer. You may hold any other role, never authoring and reviewing the same piece. Only the review of a brief goes to another agent: the coordinator writes and corrects briefs itself, whatever model the user names for reviews or implementers. Every piece is reviewed; only the user can waive a review, and the report says so. A failed or escalated unit is not a block: read the rounds, fix the cause (usually the brief or the inputs), and resume. If an agent cannot proceed without missing guidance or a major assumption, ask the user.
 
@@ -57,8 +56,6 @@ The tools read the `gate` fence and the Removes and Creates sections; a section 
 Plan state and briefs never go in the scratchpad; [plan.md](plan.md) says where they live.
 
 **Gates are optional.** Use one only where the repository clearly already has tests or checks that can decide the unit, commands you have seen (a documented script, a test suite, CI). Never invent a gate: no new harness, no ad-hoc `grep` or script, no command guessed from the stack. With nothing that applies, the reviewer alone judges the unit (so does a unit that creates the tests). **The gate runs once:** the implementer runs it last, through a tool that leaves a receipt; the check and the reviewer use the receipt and never repeat it. Any later edit, yours too, brings the gate back. Never run a unit's gate commands by hand outside the check.
-
-A script driver exists ([script-run.md](script-run.md)); never offer it or read it unless the user asks for a script run.
 
 ## What the user receives
 

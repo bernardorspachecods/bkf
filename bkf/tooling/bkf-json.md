@@ -17,8 +17,9 @@ Each section is one tool's contract; the document named here owns it.
 
 - `worktree`: how a session or a unit's worktree is prepared. Owned by
   [the harness](/agent-skills/harness/harness.md).
-- `bridge`: the pnpm scripts a Codex unit may run outside its sandbox. Owned by
-  [the script run](/agent-skills/skills/agentic-work/script-run.md#the-bridge).
+- `bridge`: the pnpm scripts a Codex unit may run outside its sandbox, through
+  `.plan-porteiro/ponte`. Owned by
+  [the Codex launcher](/agent-skills/skills/agentic-work/codex-launch.md).
 - `comments`: the paths `bkf comments` and the comments hook pass over. Owned by
   [the commands](/bkf/tooling/commands.md#bkf-comments).
 - `visual`: how the repository captures the screens `bkf visual` compares. Owned by

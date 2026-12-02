@@ -27,13 +27,11 @@ class LaunchGuardTests(unittest.TestCase):
 
     def test_each_launcher_in_the_foreground_is_blocked(self):
         for command in (
-            "plan-run.sh start r goal.md plan.txt",
-            "plan-run.sh resume r",
             "delegate-run.sh name brief.md",
             "codex exec -m m -",
-            "~/.claude/skills/agentic-work/scripts/plan-run.sh start r g p",
-            "cd /repo && /abs/plan-run.sh resume -p none r",
-            "FOO=1 bash scripts/plan-run.sh start a b",
+            "~/.claude/skills/agentic-work/scripts/delegate-run.sh n b",
+            "cd /repo && /abs/delegate-run.sh n b HEAD",
+            "FOO=1 bash scripts/delegate-run.sh a b",
             "DELEGATE_IN_PLACE=1 delegate-run.sh n b",
         ):
             with self.subTest(command=command):
@@ -41,8 +39,7 @@ class LaunchGuardTests(unittest.TestCase):
 
     def test_a_background_call_is_allowed(self):
         for command in (
-            "plan-run.sh start r g p",
-            "cd /repo && ~/.claude/skills/agentic-work/scripts/plan-run.sh resume -p none r",
+            "cd /repo && ~/.claude/skills/agentic-work/scripts/delegate-run.sh n b",
             "delegate-run.sh n b integration gpt-6-luna high",
             "codex exec -m m -",
         ):
@@ -50,9 +47,9 @@ class LaunchGuardTests(unittest.TestCase):
                 self.assertAllowed(command, background=True)
 
     def test_backgrounding_by_hand_is_blocked_even_with_the_flag(self):
-        self.assertBlocked("nohup plan-run.sh start r g p >o 2>&1 &", background=True)
-        self.assertBlocked("plan-run.sh start r g p &", background=True)
-        self.assertBlocked("sleep 1; plan-run.sh start r g p &", background=True)
+        self.assertBlocked("nohup delegate-run.sh n b >o 2>&1 &", background=True)
+        self.assertBlocked("delegate-run.sh n b &", background=True)
+        self.assertBlocked("sleep 1; delegate-run.sh n b &", background=True)
         self.assertBlocked("nohup codex exec - < p.md > out &")
 
     def test_the_loop_that_hid_three_delegations_is_blocked(self):
@@ -81,18 +78,14 @@ class LaunchGuardTests(unittest.TestCase):
 
     def test_commands_that_only_read_or_mention_the_names_are_allowed(self):
         for command in (
-            "plan-run.sh status r",
-            "plan-run.sh board r",
-            "plan-run.sh gates plan.txt",
-            "plan-run.sh finish r",
-            "grep -rn plan-run.sh .",
+            "grep -rn delegate-run.sh .",
             "cat scripts/delegate-run.sh",
-            "ls -la | grep plan-run.sh",
+            "ls -la | grep delegate-run.sh",
             "tail -f /tmp/x.log",
-            "echo 'plan-run.sh start r'",
+            "echo 'delegate-run.sh n b'",
             "codex --help",
             "codex login status",
-            "bash scripts/test-plan-run-gate.sh",
+            "bash scripts/test-delegate-run.sh",
             "git log --oneline -3",
         ):
             with self.subTest(command=command):
@@ -101,16 +94,16 @@ class LaunchGuardTests(unittest.TestCase):
     def test_text_fed_to_a_command_by_a_heredoc_is_not_a_launch(self):
         command = (
             "cat > run.sh <<'EOF'\n"
-            "bash plan-run.sh start x goal.md plan.txt\n"
+            "bash delegate-run.sh x brief.md\n"
             "codex exec -\n"
             "EOF\n"
             "echo done"
         )
         self.assertAllowed(command)
-        self.assertBlocked(command + "\nbash plan-run.sh start x g p")
+        self.assertBlocked(command + "\nbash delegate-run.sh x b")
 
     def test_other_tools_and_bad_input_are_ignored(self):
-        self.assertIsNone(call("plan-run.sh start r g p", tool="Read"))
+        self.assertIsNone(call("delegate-run.sh n b", tool="Read"))
         self.assertIsNone(check({"tool_name": "Bash"}))
         self.assertIsNone(check({"tool_name": "Bash", "tool_input": {"command": ""}}))
         self.assertIsNone(check({"tool_name": "Bash", "tool_input": {"command": "echo 'unterminated"}}))
@@ -127,7 +120,7 @@ class LaunchGuardTests(unittest.TestCase):
         return status, stdout.getvalue()
 
     def test_the_hook_entry_point_prints_the_deny_payload(self):
-        data = {"tool_name": "Bash", "tool_input": {"command": "plan-run.sh start r g p"}, "session_id": "t"}
+        data = {"tool_name": "Bash", "tool_input": {"command": "delegate-run.sh n b"}, "session_id": "t"}
         status, output = self.run_event(data)
         self.assertEqual(status, 0)
         payload = json.loads(output)
@@ -137,7 +130,7 @@ class LaunchGuardTests(unittest.TestCase):
     def test_the_hook_entry_point_stays_silent_for_a_background_launch(self):
         data = {
             "tool_name": "Bash",
-            "tool_input": {"command": "plan-run.sh start r g p", "run_in_background": True},
+            "tool_input": {"command": "delegate-run.sh n b", "run_in_background": True},
             "session_id": "t",
         }
         status, output = self.run_event(data)

@@ -6,10 +6,6 @@ The gate result you are given comes from a receipt (the implementer's whole gate
 
 **When the unit changes behavior,** find the one fact its safety depends on and prove it with a run, such as the old and the new code on the same input, without changing the checkout. A behavior defect goes back with the command, what it printed and what the brief requires; a suspicion you did not run is reported as unchecked. A gap against the brief needs only the file and line.
 
-## The integration review
+## The review of a conflict resolution
 
-Judge only what no unit review could see, and whether the integration went past the conflicts.
-
-## The final review
-
-Write the report the user reads first: whether the goal is met (yes, in part or no) and why, and the weak points.
+Judge the resolution diff against both briefs: only what no unit review could see, and whether the resolution went past the conflicts.
