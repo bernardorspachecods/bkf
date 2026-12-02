@@ -12,7 +12,7 @@ VALIDATOR = TOOLING / "validate_bundle.py"
 INVENTORY = TOOLING / "generate_inventory.py"
 
 ROOT_MAP = (
-    '---\nbkf_version: "0.2"\n---\n\n# Bundle\n\n'
+    '---\nbkf_version: "0.3"\n---\n\n# Bundle\n\n'
     "## Member inventory\n\n"
     "<!-- BKF:GENERATED-MEMBER-INVENTORY:START -->\n"
     "<!-- BKF:GENERATED-MEMBER-INVENTORY:END -->\n"
@@ -29,14 +29,14 @@ def run(script: Path, *args: object) -> subprocess.CompletedProcess[str]:
     )
 
 
-def make_bundle(root: Path, *, nested_library: bool = False) -> Path:
+def make_bundle(root: Path, *, library_map: bool = False) -> Path:
     root.mkdir(parents=True, exist_ok=True)
     (root / "MAP.md").write_text(ROOT_MAP, encoding="utf-8")
     library = root / "repo-library"
     library.mkdir()
-    if nested_library:
+    if library_map:
         (library / "MAP.md").write_text(
-            '---\ndescription: Nested library bundle.\nbkf_version: "0.2"\n---\n\n'
+            "---\ndescription: Library area.\n---\n\n"
             "# Library\n\n## Member inventory\n\n"
             "<!-- BKF:GENERATED-MEMBER-INVENTORY:START -->\n"
             "<!-- BKF:GENERATED-MEMBER-INVENTORY:END -->\n",
@@ -138,11 +138,11 @@ class RepoLibraryLinkTests(unittest.TestCase):
 
                 self.check_no_warning(validate(root))
 
-    def test_nested_bundle_and_plain_folder_are_checked(self) -> None:
-        for nested in (False, True):
-            with self.subTest(nested=nested), tempfile.TemporaryDirectory() as directory:
+    def test_library_with_and_without_its_own_map_is_checked(self) -> None:
+        for library_map in (False, True):
+            with self.subTest(library_map=library_map), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
-                make_bundle(root, nested_library=nested)
+                make_bundle(root, library_map=library_map)
 
                 result = validate(root)
 
@@ -158,14 +158,14 @@ class RepoLibraryLinkTests(unittest.TestCase):
 
             self.check_no_warning(validate(root))
 
-    def test_link_from_another_nested_bundle_does_not_count(self) -> None:
+    def test_link_from_an_area_counts(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             make_bundle(root)
             inner = root / "inner"
             inner.mkdir()
             (inner / "MAP.md").write_text(
-                '---\ndescription: Separate nested bundle.\nbkf_version: "0.2"\n---\n\n'
+                "---\ndescription: Separate area.\n---\n\n"
                 "# Inner\n\n## Member inventory\n\n"
                 "<!-- BKF:GENERATED-MEMBER-INVENTORY:START -->\n"
                 "<!-- BKF:GENERATED-MEMBER-INVENTORY:END -->\n",
@@ -177,7 +177,7 @@ class RepoLibraryLinkTests(unittest.TestCase):
             result = validate(root)
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("WARNING REPO_LIBRARY_ENTRY_UNLINKED repo-library/modules/x.md", result.stdout)
+        self.assertNotIn("REPO_LIBRARY_ENTRY_UNLINKED", result.stdout)
         self.assertNotIn("LINK_TARGET_MISSING", result.stdout)
 
 

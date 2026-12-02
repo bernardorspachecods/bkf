@@ -91,12 +91,12 @@ class UpgradeTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_nested_links_get_prefix_and_both_bundles_become_current(self) -> None:
+    def test_former_nested_links_get_prefix_and_its_version_is_removed(self) -> None:
         status, out, err = main_upgrade(self.root, str(self.root))
         self.assertEqual(status, 0, err)
         self.assertIn("upgraded: ", out)
-        self.assertEqual(version_of(self.root / "MAP.md"), 'bkf_version: "0.2"')
-        self.assertEqual(version_of(self.root / "bkf" / "MAP.md"), 'bkf_version: "0.2"')
+        self.assertEqual(version_of(self.root / "MAP.md"), 'bkf_version: "0.3"')
+        self.assertNotIn("bkf_version", (self.root / "bkf" / "MAP.md").read_text(encoding="utf-8"))
         guide = (self.root / "bkf" / "guide.md").read_text(encoding="utf-8")
         self.assertIn("[manual](/bkf/manual/x.md#top)", guide)
         self.assertIn('[self](/bkf/guide.md "T")', guide)
@@ -113,6 +113,7 @@ class UpgradeTests(unittest.TestCase):
         output = result.stdout + result.stderr
         self.assertNotIn("LINK_TARGET_MISSING", output)
         self.assertNotIn("MAP_INVENTORY_STALE", output)
+        self.assertNotIn("NESTED_BUNDLE_REMOVED", output)
         self.assertEqual(run(INVENTORY, "--check", self.root).returncode, 0)
 
     def test_second_run_changes_nothing(self) -> None:
@@ -135,13 +136,22 @@ class UpgradeTests(unittest.TestCase):
         status, _, _ = main_upgrade(self.root, "--check", str(self.root))
         self.assertEqual(status, 0)
 
-    def test_nested_bundle_already_current_is_untouched(self) -> None:
+    def test_former_nested_at_0_2_gets_no_link_prefix(self) -> None:
         write_map(self.root / "bkf" / "MAP.md", CHILD_FRONT.replace('"0.1"', '"0.2"'))
         before = (self.root / "bkf" / "guide.md").read_bytes()
-        main_upgrade(self.root, str(self.root))
+        status, _, err = main_upgrade(self.root, str(self.root))
+        self.assertEqual(status, 0, err)
         self.assertEqual((self.root / "bkf" / "guide.md").read_bytes(), before)
+        self.assertNotIn("bkf_version", (self.root / "bkf" / "MAP.md").read_text(encoding="utf-8"))
 
-    def test_plain_outer_links_outside_nested_bundle_stay_plain(self) -> None:
+    def test_current_root_still_loses_a_former_nested_version(self) -> None:
+        write_map(self.root / "MAP.md", ROOT_FRONT.replace('"0.1"', '"0.3"'))
+        status, _, err = main_upgrade(self.root, str(self.root))
+        self.assertEqual(status, 0, err)
+        self.assertEqual(version_of(self.root / "MAP.md"), 'bkf_version: "0.3"')
+        self.assertNotIn("bkf_version", (self.root / "bkf" / "MAP.md").read_text(encoding="utf-8"))
+
+    def test_plain_outer_links_outside_former_nested_bundle_stay_plain(self) -> None:
         (self.root / "bkf" / "guide.md").write_text(
             document("Nested guide.", "Relative [up](../outer.md) and [plain](manual/x.md).\n"),
             encoding="utf-8",
@@ -157,7 +167,7 @@ class UpgradeTests(unittest.TestCase):
         main_upgrade(self.root, str(self.root))
         self.assertEqual(
             map_path.read_text(encoding="utf-8"),
-            original.replace('bkf_version: "0.1"', 'bkf_version: "0.2"'),
+            original.replace('bkf_version: "0.1"\n', ""),
         )
 
     def test_invalid_path_exits_two(self) -> None:
@@ -173,7 +183,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn("bkf_version", err)
         self.assertEqual((self.root / "MAP.md").read_bytes(), before)
 
-    def test_bundle_without_nested_bundles_only_bumps_version(self) -> None:
+    def test_bundle_without_former_nested_bundles_only_bumps_version(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             plain = Path(tmp).resolve()
             write_map(plain / "MAP.md", ROOT_FRONT)
@@ -182,9 +192,9 @@ class UpgradeTests(unittest.TestCase):
             status, _, err = main_upgrade(plain, str(plain))
             self.assertEqual(status, 0, err)
             self.assertEqual((plain / "doc.md").read_bytes(), before)
-            self.assertEqual(version_of(plain / "MAP.md"), 'bkf_version: "0.2"')
+            self.assertEqual(version_of(plain / "MAP.md"), 'bkf_version: "0.3"')
 
-    def test_two_nesting_levels_get_full_prefixes(self) -> None:
+    def test_two_former_nesting_levels_get_full_prefixes(self) -> None:
         deep = self.root / "bkf" / "a" / "b"
         write_map(deep / "MAP.md", CHILD_FRONT)
         (deep / "leaf.md").write_text(document("Leaf.", "[up](/leaf.md) [m](/x.md)\n"), encoding="utf-8")
@@ -194,7 +204,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn("[up](/bkf/a/b/leaf.md) [m](/bkf/a/b/x.md)", leaf)
         middle = (self.root / "bkf" / "guide.md").read_text(encoding="utf-8")
         self.assertIn("[manual](/bkf/manual/x.md#top)", middle)
-        self.assertEqual(version_of(deep / "MAP.md"), 'bkf_version: "0.2"')
+        self.assertNotIn("bkf_version", (deep / "MAP.md").read_text(encoding="utf-8"))
 
     def test_second_pass_does_not_double_prefix(self) -> None:
         main_upgrade(self.root, str(self.root))

@@ -144,8 +144,9 @@ by a field inside `ext` with `if` and `then`.
 
 ## Feedback file
 
-`bkf: feedback` selects the profile for the optional bundle-root
-`feedback.md`, where agents record what went wrong in their work. The
+`bkf: feedback` selects the profile for the optional `feedback.md` at the bundle
+root or in a folder with a `MAP.md`, where agents record what went wrong in their
+work. The
 [format specification](/bkf/format/format-specification.md#32-feedback-file) defines
 how it is used.
 
@@ -163,9 +164,10 @@ description: Collects evidence about problems in agent work for later review wit
 
 ## Ideas file
 
-`bkf: ideas` selects the profile for the optional bundle-root `ideas.md`, where
-the user or agents record ideas for later. The
-[format specification](/bkf/format/format-specification.md#34-ideas-file) defines
+`bkf: ideas` selects the profile for the optional `ideas.md` at the bundle root
+or in a folder with a `MAP.md`, where the user or agents record ideas for later.
+The
+[format specification](/bkf/format/format-specification.md#33-ideas-file) defines
 how it is used.
 
 ```yaml
@@ -191,7 +193,7 @@ defines the allowed fields and other map requirements.
 ### Tag vocabulary
 
 A bundle that wants one agreed set of tags keeps it in `tag-vocabulary.yaml` at
-the bundle root. A nested bundle uses its own root's file. The file is optional;
+the bundle root. The file is optional;
 a bundle without it does not check tags.
 
 ```yaml

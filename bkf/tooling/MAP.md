@@ -45,7 +45,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [relink.py](/bkf/tooling/relink.py) — Shares the link rewriting for `bkf mv` and `bkf relink`: Markdown and HTML link rules, bundle file discovery, and the move application.
 - [bkf_mv.py](/bkf/tooling/bkf_mv.py) — Implements `bkf mv`: validates the move, runs `git mv`, rewrites links, and refreshes inventories.
 - [bkf_comments.py](/bkf/tooling/bkf_comments.py) — Implements `bkf comments`: finds code comments with tree-sitter and reports those outside the allowed list.
-- [bkf_upgrade.py](/bkf/tooling/bkf_upgrade.py) — Implements `bkf upgrade`: migrates bundles to format 0.2 by prefixing nested bundles' links with their path from the outermost root and setting `bkf_version`.
+- [bkf_upgrade.py](/bkf/tooling/bkf_upgrade.py) — Implements `bkf upgrade`: migrates bundles to format 0.3, removing the `bkf_version` of each former nested folder.
 - [bkf_relink.py](/bkf/tooling/bkf_relink.py) — Implements `bkf relink`: finds moves by git rename detection, applies `--map` moves, reports unresolved links, and sets its exit statuses.
 - [generate_skill_catalog.py](/bkf/tooling/generate_skill_catalog.py) — Writes or prints the generated skill catalog.
 - [validate_skill_catalog.py](/bkf/tooling/validate_skill_catalog.py) — Validates skill metadata and catalog consistency.

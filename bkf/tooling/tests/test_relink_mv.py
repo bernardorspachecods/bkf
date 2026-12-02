@@ -11,12 +11,12 @@ from generate_inventory import main as _inventory
 from validate_bundle import Validator
 
 ROOT_MAP = (
-    '---\nbkf_version: "0.2"\n---\n\n# Bundle\n\n## Member inventory\n\n'
+    '---\nbkf_version: "0.3"\n---\n\n# Bundle\n\n## Member inventory\n\n'
     "<!-- BKF:GENERATED-MEMBER-INVENTORY:START -->\n"
     "<!-- BKF:GENERATED-MEMBER-INVENTORY:END -->\n"
 )
 INNER_MAP = (
-    '---\ndescription: Inner bundle.\nbkf_version: "0.2"\n---\n\n# Inner\n\n## Member inventory\n\n'
+    '---\ndescription: Inner area.\n---\n\n# Inner\n\n## Member inventory\n\n'
     "<!-- BKF:GENERATED-MEMBER-INVENTORY:START -->\n"
     "<!-- BKF:GENERATED-MEMBER-INVENTORY:END -->\n"
 )
@@ -83,7 +83,7 @@ class MvTests(unittest.TestCase):
         write(self.root, "inner/notes/a.md", document("Inner A.", "# Inner A\n"))
         git(self.root, "add", "-A")
         git(self.root, "commit", "-q", "-m", "fixture")
-        self.nested_before = (self.root / "inner/g.md").read_bytes()
+        self.area_before = (self.root / "inner/g.md").read_bytes()
 
     def tearDown(self) -> None:
         self._dir.cleanup()
@@ -123,7 +123,7 @@ class MvTests(unittest.TestCase):
         self.assertIn("moved: notes/sub/d.md -> archive/d.md", out.splitlines())
         self.assertIn("[c](/archive/c.md)", (self.root / "guide.md").read_text(encoding="utf-8"))
 
-    def test_nested_bundle_link_to_moved_file_is_fixed(self) -> None:
+    def test_area_bundle_link_to_moved_file_is_fixed(self) -> None:
         code, out, err = run(self.root, "notes/a.md", "archive/a.md")
 
         self.assertEqual(code, 0, err)
@@ -140,14 +140,14 @@ class MvTests(unittest.TestCase):
         validator.validate()
         return [finding.path for finding in validator.findings if finding.code == "LINK_TARGET_MISSING"]
 
-    def nested_move_fixture(self) -> None:
+    def area_move_fixture(self) -> None:
         write(self.root, "inner/g.md", document("G.", "[x](/notes/a.md)\n[n](/inner/notes/a.md)\n"))
         write(self.root, "peek.md", document("Peek.", "[i](/inner/notes/a.md)\n"))
         git(self.root, "add", "-A")
         git(self.root, "commit", "-q", "-m", "peek")
 
-    def test_nested_move_from_outer_root_fixes_both_links(self) -> None:
-        self.nested_move_fixture()
+    def test_area_move_from_outer_root_fixes_both_links(self) -> None:
+        self.area_move_fixture()
 
         code, out, err = run(self.root, "inner/notes/a.md", "inner/notes/b.md")
 
@@ -157,7 +157,7 @@ class MvTests(unittest.TestCase):
         self.assertIn("[i](/inner/notes/b.md)", (self.root / "peek.md").read_text(encoding="utf-8"))
         self.assertEqual(self.link_errors(), [])
 
-    def test_nested_move_leaves_every_inventory_fresh(self) -> None:
+    def test_area_move_leaves_every_inventory_fresh(self) -> None:
         self.assertEqual(inventory([str(self.root), "--write"]), 0)
         git(self.root, "add", "-A")
         git(self.root, "commit", "-q", "-m", "fresh inventories")
@@ -170,8 +170,8 @@ class MvTests(unittest.TestCase):
         validator.validate()
         self.assertNotIn("MAP_INVENTORY_STALE", [finding.code for finding in validator.findings])
 
-    def test_nested_move_from_inside_nested_folder_fixes_both_links(self) -> None:
-        self.nested_move_fixture()
+    def test_area_move_from_inside_area_folder_fixes_both_links(self) -> None:
+        self.area_move_fixture()
 
         code, out, err = run(self.root / "inner", "notes/a.md", "notes/b.md")
 
@@ -196,7 +196,7 @@ class MvTests(unittest.TestCase):
         write(self.root, "notes/MAP.md", ROOT_MAP)
         self.assert_refused("--root", str(self.root / "notes"), "../guide.md", "archive.md", cwd=self.root / "notes")
 
-    def test_move_out_of_nested_bundle_fixes_links(self) -> None:
+    def test_move_out_of_area_bundle_fixes_links(self) -> None:
         write(self.root, "peek.md", document("Peek.", "[g](/inner/g.md)\n"))
         self.commit_fixture()
 
@@ -207,7 +207,7 @@ class MvTests(unittest.TestCase):
         self.assertIn("[g](/notes/g.md)", (self.root / "peek.md").read_text(encoding="utf-8"))
         self.assertEqual(self.link_errors(), [])
 
-    def test_move_into_nested_bundle_fixes_links(self) -> None:
+    def test_move_into_area_bundle_fixes_links(self) -> None:
         code, out, err = run(self.root, "notes/a.md", "inner/a.md")
 
         self.assertEqual(code, 0, err)
@@ -215,7 +215,7 @@ class MvTests(unittest.TestCase):
         self.assertIn("[a](/inner/a.md#sec)", (self.root / "guide.md").read_text(encoding="utf-8"))
         self.assertEqual(self.link_errors(), [])
 
-    def test_file_moved_into_nested_bundle_and_back_keeps_links_valid(self) -> None:
+    def test_file_moved_into_area_bundle_and_back_keeps_links_valid(self) -> None:
         self.assertEqual(run(self.root, "notes/a.md", "inner/a.md")[0], 0)
         code, out, err = run(self.root, "inner/a.md", "notes/a.md")
 
@@ -225,7 +225,7 @@ class MvTests(unittest.TestCase):
         self.assertEqual(self.link_errors(), [])
         self.assertEqual(inventory([str(self.root), "--check"]), 0)
 
-    def test_whole_nested_bundle_folder_moved_keeps_links_and_inventories(self) -> None:
+    def test_whole_area_bundle_folder_moved_keeps_links_and_inventories(self) -> None:
         write(self.root, "peek.md", document("Peek.", "[g](/inner/g.md)\n"))
         self.commit_fixture()
 
@@ -236,10 +236,9 @@ class MvTests(unittest.TestCase):
         self.assertIn("[x](/notes/a.md)", (self.root / "moved/g.md").read_text(encoding="utf-8"))
         self.assertEqual(self.link_errors(), [])
         self.assertEqual(inventory([str(self.root), "--check"]), 0)
-        self.assertEqual(inventory([str(self.root / "moved"), "--check"]), 0)
-        moved = Validator(self.root / "moved")
-        moved.validate()
-        self.assertEqual([f.code for f in moved.findings if f.code in ("LINK_TARGET_MISSING", "MAP_INVENTORY_STALE")], [])
+        validator = Validator(self.root)
+        validator.validate()
+        self.assertEqual([f.code for f in validator.findings if f.code in ("LINK_TARGET_MISSING", "MAP_INVENTORY_STALE")], [])
 
     def test_linked_worktree_inside_the_root_is_never_rewritten(self) -> None:
         write(self.root, ".claude/worktrees/w/.git", "gitdir: elsewhere\n")

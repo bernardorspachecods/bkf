@@ -22,7 +22,7 @@ os.environ["BKF_SEARCH_CACHE"] = _SEARCH_CACHE.name
 
 
 def map_text(*, root: bool = False) -> str:
-    front = 'bkf_version: "0.2"\n' if root else ""
+    front = 'bkf_version: "0.3"\n' if root else ""
     return f"---\n{front}description: Bundle map.\n---\n\n# Map\n"
 
 
@@ -457,19 +457,19 @@ Last content.
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("/AGENTS.md", result.stdout)
 
-    def test_nested_bundle_paths_are_relative_to_outer_root(self) -> None:
+    def test_area_paths_are_relative_to_the_bundle_root(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             make_bundle(root)
-            nested = root / "nested"
-            nested.mkdir()
-            (nested / "MAP.md").write_text(map_text(root=True), encoding="utf-8")
-            (nested / "guide.md").write_text(document("Nested", "needle in nested bundle."), encoding="utf-8")
+            area = root / "area"
+            area.mkdir()
+            (area / "MAP.md").write_text(map_text(), encoding="utf-8")
+            (area / "guide.md").write_text(document("Area", "needle in the area."), encoding="utf-8")
 
-            result = run(nested, "needle")
+            result = run(area, "needle")
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("/nested/guide.md", result.stdout)
+        self.assertIn("/area/guide.md", result.stdout)
 
     def test_limit_and_output_cap(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

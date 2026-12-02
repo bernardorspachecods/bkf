@@ -11,9 +11,8 @@ TOOLING = Path(__file__).resolve().parents[1]
 VALIDATOR = TOOLING / "validate_bundle.py"
 INVENTORY = TOOLING / "generate_inventory.py"
 
-ROOT_FRONT = '---\nbkf_version: "0.2"\n---\n\n'
+ROOT_FRONT = '---\nbkf_version: "0.3"\n---\n\n'
 CHILD_FRONT = '---\ndescription: Inner folder map for the test.\n---\n\n'
-NESTED_FRONT = '---\ndescription: Nested bundle for the test.\nbkf_version: "0.2"\n---\n\n'
 WARNING = "WARNING MAP_TOO_SMALL inner/MAP.md: map covers {size} items (limit 4)."
 
 
@@ -139,13 +138,6 @@ class MapSizeTests(unittest.TestCase):
             )
 
             self.assertNotIn("MAP_TOO_SMALL MAP.md", validate(root))
-
-    def test_nested_bundle_root_does_not_warn(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            build(root, inner_front=NESTED_FRONT, documents=1)
-
-            self.assertNotIn("MAP_TOO_SMALL", validate(root))
 
 
 if __name__ == "__main__":

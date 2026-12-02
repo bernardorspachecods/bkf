@@ -2,9 +2,10 @@
 
 Usage: bkf upgrade [--check] [PATH]...
 
-Before format 0.2 each nested bundle wrote its root-absolute links from its own root. From 0.2 every
-link resolves from the outermost bundle root, so a nested bundle's links gain its prefix. Only link
-destinations and the bkf_version value change; a file that is already current is left alone.
+Format 0.3 has one bundle per repository. A folder inside it whose MAP.md still declares bkf_version
+was a former nested bundle: its bkf_version line is removed. Before 0.2 such a folder wrote its root-absolute
+links from its own root, so its links first gain its path prefix (the 0.2 rewrite). Only link
+destinations and bkf_version lines change; a file that is already current is left alone.
 """
 
 from __future__ import annotations
@@ -19,10 +20,8 @@ from pathlib import Path
 from bkf_common import (
     MAP_NAME,
     BKFInputError,
-    find_bundles,
-    in_nested_bundle,
+    discover_maps,
     is_bundle_root_map,
-    outermost_bundle_root,
     parse_markdown,
     read_text_preserving_newlines,
 )
@@ -43,7 +42,6 @@ class UpgradeError(Exception):
 @dataclass(frozen=True)
 class _Plan:
     bundle: Path
-    top: Path
     edits: list[tuple[Path, str, int]]
 
 
@@ -89,41 +87,68 @@ def _with_version(text: str, map_path: Path) -> str:
     raise UpgradeError(f"{_display(map_path)}: cannot find the bkf_version line to replace")
 
 
-def _plan_bundle(bundle: Path, top: Path) -> _Plan | None:
-    if _declared_version(bundle) >= TARGET_VERSION:
-        return None
+def _without_version(text: str, map_path: Path) -> str:
+    lines = text.splitlines(keepends=True)
+    closing = next((i for i, line in enumerate(lines[1:], 1) if line.rstrip("\r\n") == "---"), None)
+    for index in range(1, closing or 0):
+        if _VERSION_LINE.match(lines[index].rstrip("\r\n")):
+            del lines[index]
+            return "".join(lines)
+    raise UpgradeError(f"{_display(map_path)}: cannot find the bkf_version line to remove")
 
+
+def _in_former_bundle(bundle: Path, path: Path) -> bool:
+    for parent in path.relative_to(bundle).parents:
+        if parent == Path("."):
+            continue
+        map_path = bundle / parent / MAP_NAME
+        if map_path.is_file() and is_bundle_root_map(map_path):
+            return True
+    return False
+
+
+def _plan_bundle(root: Path) -> _Plan | None:
     edits: dict[Path, tuple[str, int]] = {}
-    if top != bundle:
-        prefix = bundle.relative_to(top).as_posix()
-        for rel in bundle_files(bundle):
-            path = bundle / rel
-            if not rel.endswith(".md") or in_nested_bundle(bundle, path):
-                continue
-            text = read_text_preserving_newlines(path)
-            new, count = prefix_markdown_links_counted(text, prefix, _exists_under(bundle))
-            if new != text:
-                edits[path] = (new, count)
+    for former_map in discover_maps(root):
+        if former_map == root / MAP_NAME or not is_bundle_root_map(former_map):
+            continue
+        former = former_map.parent
+        if _declared_version(former) < (0, 2):
+            prefix = former.relative_to(root).as_posix()
+            for rel in bundle_files(former):
+                path = former / rel
+                if not rel.endswith(".md") or _in_former_bundle(former, path):
+                    continue
+                text = read_text_preserving_newlines(path)
+                new, count = prefix_markdown_links_counted(text, prefix, _exists_under(former))
+                if new != text:
+                    edits[path] = (new, count)
+        text, count = edits.get(former_map, (read_text_preserving_newlines(former_map), 0))
+        edits[former_map] = (_without_version(text, former_map), count)
 
-    map_path = bundle / MAP_NAME
-    text, count = edits.get(map_path, (read_text_preserving_newlines(map_path), 0))
-    edits[map_path] = (_with_version(text, map_path), count)
+    root_map = root / MAP_NAME
+    if _declared_version(root) < TARGET_VERSION:
+        text, count = edits.get(root_map, (read_text_preserving_newlines(root_map), 0))
+        edits[root_map] = (_with_version(text, root_map), count)
+    if not edits:
+        return None
     return _Plan(
-        bundle=bundle,
-        top=top,
+        bundle=root,
         edits=[(path, new, count) for path, (new, count) in edits.items()],
     )
 
 
 def _bundles_under(path: Path) -> list[Path]:
-    found = []
-    for bundle in find_bundles(path):
-        if not is_bundle_root_map(bundle / MAP_NAME):
-            continue
-        if "node_modules" in bundle.relative_to(path).parts:
-            continue
-        found.append(bundle)
-    return found
+    bundles = [
+        map_path.parent
+        for map_path in discover_maps(path)
+        if is_bundle_root_map(map_path) and "node_modules" not in map_path.relative_to(path).parts
+    ]
+    return _without_roots_inside_others(bundles)
+
+
+def _without_roots_inside_others(bundles: list[Path]) -> list[Path]:
+    return [bundle for bundle in bundles if not any(other in bundle.parents for other in bundles)]
 
 
 def _plan(paths: list[Path]) -> list[_Plan]:
@@ -134,7 +159,7 @@ def _plan(paths: list[Path]) -> list[_Plan]:
             if bundle in seen:
                 continue
             seen.add(bundle)
-            plan = _plan_bundle(bundle, outermost_bundle_root(bundle))
+            plan = _plan_bundle(bundle)
             if plan is not None:
                 plans.append(plan)
     return plans
@@ -182,8 +207,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"updated: {_display(path)} ({count} links)")
 
     try:
-        for top in sorted({plan.top for plan in plans}):
-            if refresh_inventories(top) != 0:
+        for bundle in sorted({plan.bundle for plan in plans}):
+            if refresh_inventories(bundle) != 0:
                 print("error: the bundles were upgraded, but refreshing the inventories failed", file=sys.stderr)
                 return 2
     except BKFInputError as exc:

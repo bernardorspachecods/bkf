@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import search
-from bkf_common import BKFInputError, find_outermost_bundle_root
+from bkf_common import BKFInputError, find_bundle_root
 from search_attached import load_search_config
 
 
@@ -245,7 +245,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"bkf search-eval: warning: question {qid!r} has no qrels; skipped", file=sys.stderr)
 
         cwd = (args.cwd or Path.cwd()).resolve()
-        root = find_outermost_bundle_root(cwd)
+        root = find_bundle_root(cwd)
         if root is None:
             raise BKFInputError(f"no BKF bundle contains {cwd}")
         scope = None

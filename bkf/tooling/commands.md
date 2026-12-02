@@ -84,13 +84,11 @@ says which anchors count.
   tell the agent to run `bkf updates <bundle-root>` on that bundle. An
   unrecognized version gets best-effort validation, and the finding says
   whether to update the validator or move the bundle to a supported version.
-- Nested bundles (see [nested bundles](/bkf/format/format-specification.md#33-nested-bundles))
-  are validated each as a bundle, with membership and conformance per bundle and
-  findings grouped by bundle; their links resolve from the
-  [outermost bundle root](/bkf/format/glossary.md#outermost-bundle-root). `bkf validate`
-  on a folder inside a bundle finds that root by climbing parent folders and
-  stops at the first directory that contains `.git`. The exit status is the
-  highest. `--this-bundle` skips them.
+- A `MAP.md` below the bundle root that declares `bkf_version` is
+  `NESTED_BUNDLE_REMOVED`, an error: a repository has one bundle. The finding
+  says to run `bkf upgrade <bundle-root>`, which removes the line, and lists the
+  root-only files of that folder (`readme.md`, notes files, `ext-schema.yaml`,
+  `tag-vocabulary.yaml`, `search.yaml`) that must be merged into the root by hand.
 - A tracked description containing `open when` or `use when` is a warning, as
   is a document over 350 body lines or 2,000 words without a `## Navigation
   map` table (`NAVIGATION_MAP_REVIEW`). A document with that table gets
@@ -100,8 +98,7 @@ says which anchors count.
   The `feedback` and `ideas` logs are exempt from the navigation map warnings.
   When any navigation map warning is printed, one paragraph on writing the map
   ends the findings.
-- A `MAP.md` that is neither the bundle root nor a nested bundle root gets
-  `MAP_TOO_SMALL` when it covers 4 or fewer items: its tracked documents and
+- A `MAP.md` below the bundle root gets `MAP_TOO_SMALL` when it covers 4 or fewer items: its tracked documents and
   child maps in scope, plus its artifact references and `## Task routes` rows.
   The finding asks the agent to delete the map when its parent can list the
   contents, or to ask the user when that is not obvious. It is a warning, and
@@ -111,7 +108,7 @@ says which anchors count.
   ([frontmatter profiles](/bkf/format/frontmatter-profiles.md#tag-vocabulary)).
 - A bundle with a `search.yaml` gets `SEARCH_CONFIG_INVALID` for an unusable
   file (see [`search.yaml`](#searchyaml)).
-- A [notes file](/bkf/format/format-specification.md#35-notes-files) with a `bkf`
+- A [notes file](/bkf/format/format-specification.md#34-notes-files) with a `bkf`
   field is `NOTES_TRACKED`, and a link to one from a document or a map is
   `NOTES_LINKED`; both are errors. The validator reads only a notes file's
   frontmatter, and frontmatter it cannot parse is not a finding.
@@ -125,9 +122,8 @@ says which anchors count.
 
 ## bkf updates
 
-`bkf updates [PATH]...` finds every bundle under each path, including a bundle
-at the path itself and nested bundles, using the same bundle discovery as
-`bkf validate`. With no paths, it uses `.`. It reports every found bundle in
+`bkf updates [PATH]...` finds every folder whose `MAP.md` declares `bkf_version`
+under each path, including the path itself. With no paths, it uses `.`. It reports every found bundle in
 one run. For each bundle, it prints the bundle path, its declared version, the
 version supported by the installed `bkf`, and one status:
 
@@ -158,22 +154,22 @@ It finds the bundles at or inside each path, as `bkf updates` does, and skips
 `node_modules` and linked git worktrees. It runs on any directory tree and does
 not need git.
 
-Before format 0.2 a nested bundle wrote its root-absolute links from its own
-root. From 0.2 every link resolves from the outermost bundle root, so for each
-nested bundle that declares an older version, `upgrade` adds the bundle's path
-from the outermost root to every root-absolute Markdown link and image in its
-`.md` files, excluding files inside deeper nested bundles, which are migrated
-with their own prefix. A destination that already starts with that prefix is
-left alone when the path after it does not exist under the nested bundle's own
-root, because it was already written from the outermost root. Links inside code
-spans and fenced code, external links, `#` links, relative paths, and HTML files
-are not changed. Then it sets `bkf_version` in the bundle's `MAP.md` to `"0.2"`,
-replacing only that value, and regenerates the map inventories of the chain. The
-outermost bundle needs no link changes, only the version. Each changed file is
-printed as `updated:` with its link count.
+Format 0.3 has one bundle per repository, so a folder inside the bundle whose
+`MAP.md` still declares `bkf_version` is a former nested bundle. `upgrade` removes
+that line from the folder's `MAP.md`. First, if the folder declares a version older
+than 0.2, it applies the 0.2 rewrite: it adds the folder's path from the bundle
+root to every root-absolute Markdown link and image in its `.md` files, excluding
+files inside deeper former nested folders, which are migrated with their own
+prefix. A destination that already starts with that prefix is left alone when the
+path after it does not exist under the folder itself, because it was already
+written from the bundle root. Links inside code spans and fenced code, external
+links, `#` links, relative paths, and HTML files are not changed. Then `upgrade`
+sets `bkf_version` in the bundle's `MAP.md` to `"0.3"`, replacing only that value,
+and regenerates the map inventories. Each changed file is printed as `updated:`
+with its link count.
 
-A bundle already at 0.2 or later is left alone, so a second run changes nothing
-and prints `already current`. `--check` changes nothing: it prints
+A bundle already at 0.3 with no former nested folder is left alone, so a second
+run changes nothing and prints `already current`. `--check` changes nothing: it prints
 `would upgrade:` and `would update:` lines, with link counts, and exits `1` when
 anything would change. Exit `0` means the bundles are current, `1` (with
 `--check`) means something would change, and `2` means a path is not a
@@ -188,8 +184,7 @@ It edits files in place. Commit or back up the bundles first, and run
 
 `bkf inventory <bundle-root>` previews a unified diff for every stale map
 inventory. `--write` updates the maps; `--check` fails when any is stale. The
-root must contain its `MAP.md`; nested maps and nested bundles are processed in
-the same run, and `--this-bundle` limits it to the selected bundle.
+root must contain its `MAP.md`; every nested map is processed in the same run.
 
 It validates every map and in-scope tracked member before writing anything, and
 follows the table, ordering, marker, and line-ending rules of the
@@ -214,11 +209,10 @@ because it would not resolve from the skill. The block is replaced when the sour
 `bkf mv [--check] [--root DIR] <source> <target>` moves a tracked file or
 folder with `git mv`, then rewrites the links that point to it and regenerates
 the map inventories of every bundle. `--check` lists the moves and the link
-updates without changing anything. `--root` names the top bundle root; by
-default it is the outermost ancestor whose `MAP.md` is a bundle root. Every
-link in every bundle resolves from that one root, and a file has one address,
-so nested bundles are rewritten in the same pass and a move may cross a bundle
-boundary or move a whole nested bundle.
+updates without changing anything. `--root` names the bundle root; by
+default it is the bundle root found by climbing from the current directory to the
+git root. Every link resolves from that one root, and a file has one address, so
+a move may cross a folder boundary or move a whole folder.
 
 It rewrites root-absolute Markdown links and images to the moved files,
 keeping their fragments, and relative `href` and `src` values in HTML, both the
@@ -239,8 +233,7 @@ tree. Detection stages the working tree into a temporary copy of the index, so
 the real index is never touched.
 
 Each detected move is rewritten as `mv` rewrites links, in one pass over the
-whole outermost root, nested bundles included, and the inventories of every
-bundle are regenerated. `--map OLD=NEW` adds an explicit move, with paths
+whole bundle, and the inventories are regenerated. `--map OLD=NEW` adds an explicit move, with paths
 relative to the root, for a case detection cannot settle; `OLD` must no longer
 exist and `NEW` must be a file. `--check` prints `would relink:` and
 `would update:` lines without changing anything.
@@ -496,7 +489,7 @@ generated skill catalog. Use it after changing a skill or a module a skill injec
 ## bkf log
 
 `bkf log idea|feedback TEXT [--cwd PATH] [--context TEXT]` inserts one entry
-at the top of the selected bundle's `ideas.md` or `feedback.md`, below its
+at the top of the selected `ideas.md` or `feedback.md`, below its
 introduction. `--cwd` defaults to the
 process directory. `--context` is optional and holds the agent's last message;
 the full message is quoted as an excerpt up to 5,000 characters. Longer messages
@@ -504,10 +497,11 @@ keep the end, starting at a whitespace boundary, with a first quote line such as
 `> [message truncated: 123 earlier characters omitted]` reporting the exact
 number omitted.
 
-The target is the nearest enclosing bundle root that contains the selected
-file. If none exists above the working directory, the only matching file in a
-bundle below it is used. With no target file or several matches, nothing is
-written and the command explains why.
+The target is the nearest `ideas.md` or `feedback.md` above the working directory,
+in the bundle root or in a folder with a `MAP.md`, searching no higher than the
+bundle root or the git root. If none exists above, the only matching file in a folder below it
+is used. With no target file or several matches, nothing is written and the
+command explains why.
 
 An entry includes the date, a heading, the user's working folder, and the
 original text when the heading is shortened or spans multiple lines. Inside a
@@ -529,7 +523,7 @@ selection failure or invalid command arguments.
 `bkf orient [--cwd PATH] [--debug]` prints a short orientation
 block for the selected directory. `--cwd` defaults to the process working
 directory. The output starts with `orientation (from PATH)`, followed by the
-map chain from the outermost bundle root through
+map chain from the bundle root through
 the nearest map at or above the directory. Each map path is followed by its
 member inventory rows. Output is capped at 6,000 characters; omitted rows are
 reported with a `read <map-path>` marker. It does not run validation: the `check`
@@ -617,9 +611,8 @@ manage eleven hook groups. Registration targets Claude Code
   hook's JSON from stdin and is not meant to be run by hand. The snapshot keeps
   the repository's `HEAD` and hashes for its dirty paths at session start. At
   `Stop`, the recorder paths are combined with paths that became dirty, changed,
-  were cleaned, or were committed since the snapshot. Each path is mapped to its
-  nearest enclosing bundle (a folder whose map declares `bkf_version`), and
-  that bundle alone is checked with `bkf validate --this-bundle` and `bkf
+  were cleaned, or were committed since the snapshot. Each path is mapped to the bundle
+  root above it, and that bundle is checked with `bkf validate` and `bkf
   inventory --check`. A failing check blocks the stop and gives the agent the
   output, including the `bkf inventory --write` fix for a stale inventory; a
   warning or an incomplete validation does not block. While [`bkf comments
@@ -793,8 +786,7 @@ one-time review of new hooks, so run `/hooks` in Codex after the first install.
 [--fusion passage|document] [--per-document N] [--max-chars N]
 [--heading-weight W] [--depth N] [--rrf-k K]
 [--json] [--full] [--debug]` searches passages in
-the outermost bundle containing the selected directory, including nested
-bundles. `--cwd` defaults to the current directory; `--limit` defaults to 5.
+the bundle containing the selected directory. `--cwd` defaults to the current directory; `--limit` defaults to 5.
 Repeat `--query TEXT` to search several sub-queries in one call. Positional
 words, when present, form the first sub-query; otherwise the first `--query`
 starts the list. Each sub-query uses the selected mode and filters, then
@@ -816,8 +808,8 @@ hybrid mode combines lexical and vector rankings with Reciprocal Rank Fusion.
 Use `--fusion document` with hybrid mode to fuse document rankings; the default
 `passage` method fuses passages before grouping documents.
 Use hybrid for questions and lexical for exact lookups of a claim, phrase, or
-identifier. Without `--mode`, search uses `embeddings.mode` from the outermost
-bundle's `search.yaml`, defaulting to lexical when that setting is absent.
+identifier. Without `--mode`, search uses `embeddings.mode` from the bundle's
+`search.yaml`, defaulting to lexical when that setting is absent.
 Without `--fusion`, search uses `embeddings.fusion` from that configuration,
 defaulting to `passage`; `--fusion` overrides it.
 Vector and hybrid ranking embed each section window with a 300-character prefix
@@ -905,7 +897,7 @@ stderr warning, while qrels ids without a question are an input error.
 top ranks.
 
 By default the command evaluates lexical mode, adding vector and hybrid when
-`fastembed` is installed and the outermost bundle's `search.yaml` has an
+`fastembed` is installed and the bundle's `search.yaml` has an
 `embeddings` section. Explicit vector or hybrid modes run when `fastembed` is
 installed, even without that section; otherwise they exit `1` with the
 installation command. `--heading-weight` defaults to `20` and may be repeated
@@ -935,7 +927,7 @@ duplicate keys and invalid YAML are errors.
 `embeddings` accepts `model`, a non-empty model name defaulting to
 `BAAI/bge-small-en-v1.5`, and `mode`, one of `lexical` (the default), `vector`,
 or `hybrid`. It also accepts `fusion`, one of `passage` (the default) or
-`document`. The model is selected from the outermost bundle root's configuration.
+`document`. The model is selected from the bundle root's configuration.
 `mode` sets the default for `--mode` and `fusion` sets the default for
 `--fusion` when those search options are available.
 

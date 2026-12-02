@@ -23,6 +23,7 @@ from ruamel.yaml.error import YAMLError
 from bkf_common import (
     BKFInputError,
     MAP_NAME,
+    NOTES_NAME_RE,
     ParsedMarkdown,
     README_NAME,
     SEARCH_CONFIG_NAME,
@@ -30,15 +31,11 @@ from bkf_common import (
     body_size,
     canonical_tag,
     discover_maps,
-    find_bundles,
     in_linked_worktree,
     inventory_entries,
-    is_bundle_root_map,
     is_notes_file,
     load_tag_vocabulary,
     needs_navigation_map,
-    nested_bundle_roots,
-    outermost_bundle_root,
     parse_markdown,
     read_text_preserving_newlines,
     render_inventory_entry,
@@ -48,7 +45,7 @@ from search_attached import load_search_config
 from navigation_map import GUIDANCE, LINK, WARNING_CODES, headings as bkf_headings, map_problems, navigation_rows
 
 
-SUPPORTED_VERSION = (0, 2)
+SUPPORTED_VERSION = (0, 3)
 VERSION_RE = re.compile(r"^(\d+)\.(\d+)$")
 DOCUMENT_NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\.md$")
 PERCENT_ESCAPE_RE = re.compile(r"%(?![0-9A-Fa-f]{2})")
@@ -135,9 +132,8 @@ class Finding:
 
 
 class Validator:
-    def __init__(self, root: Path, link_root: Path | None = None) -> None:
+    def __init__(self, root: Path) -> None:
         self.root = root
-        self.link_root = link_root if link_root is not None else outermost_bundle_root(root)
         self.findings: list[Finding] = []
         self.member_documents: dict[Path, ParsedMarkdown] = {}
         self.parsed_markdown_files: dict[Path, ParsedMarkdown] = {}
@@ -145,7 +141,6 @@ class Validator:
         self._ext_validator: Draft202012Validator | None = None
         self._ext_schema_reported = False
         self._tag_vocabulary: dict[str, list[str]] | None = None
-        self._bundle_root_folders: dict[Path, bool] = {}
         self._navigation_sources: set[Path] = set()
         self._anchor_cache: dict[Path, frozenset[str] | None] = {}
 
@@ -264,8 +259,8 @@ class Validator:
                     decoded = unquote(parsed.path, encoding="utf-8", errors="strict")
                 except (ValueError, UnicodeDecodeError):
                     continue
-                target = (self.link_root / decoded.lstrip("/")).resolve()
-                if target.is_relative_to(self.link_root) and target in entry_targets:
+                target = (self.root / decoded.lstrip("/")).resolve()
+                if target.is_relative_to(self.root) and target in entry_targets:
                     linked_entries.add(target)
 
         for entry in sorted(entries, key=lambda path: path.relative_to(self.root).as_posix()):
@@ -379,7 +374,15 @@ class Validator:
         self.parsed_markdown_files[path] = parsed
 
         if path != root_map:
-            if set(parsed.frontmatter) != {"description"}:
+            if "bkf_version" in parsed.frontmatter:
+                self.error(
+                    "NESTED_BUNDLE_REMOVED",
+                    path,
+                    "a nested MAP.md must not declare bkf_version: nested bundles were removed in format 0.3; "
+                    "run `bkf upgrade <bundle-root>` to remove it"
+                    + self._root_only_files_message(path.parent),
+                )
+            elif set(parsed.frontmatter) != {"description"}:
                 self.error(
                     "MAP_FRONTMATTER",
                     path,
@@ -440,7 +443,7 @@ class Validator:
                 "| What it is | Document |",
                 "| --- | --- |",
                 *(
-                render_inventory_entry(self.link_root, entry)
+                render_inventory_entry(self.root, entry)
                 for entry in inventory_entries(self.root, path)
                 ),
             ]
@@ -473,7 +476,7 @@ class Validator:
                 self._validate_artifact_references(path, body, section_start, self._next_heading_start(headings, section_start, len(lines)))
 
     def _validate_map_size(self, path: Path, root_map: Path) -> None:
-        if path == root_map or is_bundle_root_map(path):
+        if path == root_map:
             return
         try:
             entries = inventory_entries(self.root, path)
@@ -655,7 +658,6 @@ class Validator:
                 return
 
     def _discover_markdown_files(self) -> list[Path]:
-        nested_roots = nested_bundle_roots(self.root)
         cache: dict[Path, bool] = {}
         return sorted(
             (
@@ -663,7 +665,6 @@ class Validator:
                 if path.is_file() and path.suffix.lower() == ".md"
                 and not is_notes_file(self.root, path)
                 and not in_linked_worktree(self.root, path, cache)
-                and not any(path.is_relative_to(nested_root) for nested_root in nested_roots)
             ),
             key=lambda path: path.relative_to(self.root).as_posix(),
         )
@@ -685,15 +686,9 @@ class Validator:
                 )
 
     def _is_notes_target(self, target: Path) -> bool:
-        folder = target.parent
-        if folder not in self._bundle_root_folders:
-            map_path = folder / MAP_NAME
-            self._bundle_root_folders[folder] = map_path.is_file() and is_bundle_root_map(map_path)
-        if not self._bundle_root_folders[folder]:
-            return False
         return any(
-            is_notes_file(folder, folder / name) and os.path.samefile(folder / name, target)
-            for name in os.listdir(folder)
+            is_notes_file(self.root, self.root / name) and os.path.samefile(self.root / name, target)
+            for name in os.listdir(self.root)
         )
 
     def _validate_documents(self) -> None:
@@ -727,18 +722,18 @@ class Validator:
                 continue
 
             profile = metadata.get("bkf")
-            if path.name == "feedback.md" and path.parent != self.root:
-                self.error("FEEDBACK_LOCATION", path, "feedback.md is reserved for the bundle root")
-            if path == self.root / "feedback.md" and profile != "feedback":
-                self.error("FEEDBACK_PROFILE", path, "root feedback.md must use `bkf: feedback`")
-            if profile == "feedback" and path != self.root / "feedback.md":
-                self.error("FEEDBACK_PROFILE", path, "the `feedback` profile is reserved for the bundle-root feedback.md")
-            if path.name == "ideas.md" and path.parent != self.root:
-                self.error("IDEAS_LOCATION", path, "ideas.md is reserved for the bundle root")
-            if path == self.root / "ideas.md" and profile != "ideas":
-                self.error("IDEAS_PROFILE", path, "root ideas.md must use `bkf: ideas`")
-            if profile == "ideas" and path != self.root / "ideas.md":
-                self.error("IDEAS_PROFILE", path, "the `ideas` profile is reserved for the bundle-root ideas.md")
+            if path.name == "feedback.md" and not self._is_log_location(path):
+                self.error("FEEDBACK_LOCATION", path, "feedback.md belongs at the bundle root or in a folder with a MAP.md")
+            elif path.name == "feedback.md" and profile != "feedback":
+                self.error("FEEDBACK_PROFILE", path, "feedback.md must use `bkf: feedback`")
+            if profile == "feedback" and path.name != "feedback.md":
+                self.error("FEEDBACK_PROFILE", path, "the `feedback` profile is reserved for feedback.md")
+            if path.name == "ideas.md" and not self._is_log_location(path):
+                self.error("IDEAS_LOCATION", path, "ideas.md belongs at the bundle root or in a folder with a MAP.md")
+            elif path.name == "ideas.md" and profile != "ideas":
+                self.error("IDEAS_PROFILE", path, "ideas.md must use `bkf: ideas`")
+            if profile == "ideas" and path.name != "ideas.md":
+                self.error("IDEAS_PROFILE", path, "the `ideas` profile is reserved for ideas.md")
 
             if path.name != "AGENTS.md":
                 if not DOCUMENT_NAME_RE.fullmatch(path.name):
@@ -755,6 +750,9 @@ class Validator:
             if profile not in LOG_PROFILES:
                 self._validate_navigation_map(path, parsed.body)
                 self._navigation_sources.add(path.resolve())
+
+    def _is_log_location(self, path: Path) -> bool:
+        return path.parent == self.root or (path.parent / MAP_NAME).is_file()
 
     def _validate_agent_instructions_size(self) -> None:
         for path in self.markdown_files:
@@ -787,6 +785,21 @@ class Validator:
             return
         for problem in problems:
             self.warning("NAVIGATION_MAP_STALE", path, problem)
+
+    def _root_only_files_message(self, folder: Path) -> str:
+        names = sorted(
+            entry.name for entry in folder.iterdir()
+            if entry.is_file() and (
+                entry.name in {README_NAME, EXT_SCHEMA_NAME, TAG_VOCABULARY_NAME, SEARCH_CONFIG_NAME}
+                or NOTES_NAME_RE.fullmatch(entry.name)
+            )
+        )
+        if not names:
+            return ""
+        return (
+            f". Merge these bundle-root files into the root by hand, because only the root may hold them: "
+            f"{', '.join(names)}"
+        )
 
     def _validate_metadata(self, path: Path, metadata: dict[str, object], profile: str) -> None:
         fields = PROFILE_FIELDS[profile] if profile in PROFILE_FIELDS else GENERIC_FIELDS
@@ -958,9 +971,9 @@ class Validator:
         except UnicodeDecodeError:
             self.error("LINK_PATH", source, "internal path must use valid UTF-8 percent-encoding")
             return None
-        resolved = (self.link_root / decoded.lstrip("/")).resolve()
-        if not resolved.is_relative_to(self.link_root):
-            self.error("LINK_PATH", source, "internal target resolves outside the outermost bundle root")
+        resolved = (self.root / decoded.lstrip("/")).resolve()
+        if not resolved.is_relative_to(self.root):
+            self.error("LINK_PATH", source, "internal target resolves outside the bundle root")
             return None
         if not resolved.is_file():
             self.error("LINK_TARGET_MISSING", source, f"internal file target does not exist: {target}")
@@ -971,11 +984,6 @@ class Validator:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="bkf validate", description=__doc__)
     parser.add_argument("bundle_root", type=Path, help="directory containing the root MAP.md")
-    parser.add_argument(
-        "--this-bundle",
-        action="store_true",
-        help="check only the selected bundle, not the bundles nested inside it",
-    )
     return parser
 
 
@@ -1009,13 +1017,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: bundle root is not a directory: {root}", file=sys.stderr)
         return 2
 
-    bundles = find_bundles(root, walk_nested=not args.this_bundle)
-    status = 0
-    for bundle in bundles:
-        if len(bundles) > 1:
-            print(f"== {bundle.relative_to(root).as_posix()} ==")
-        status = max(status, validate_one(bundle))
-    return status
+    return validate_one(root)
 
 
 if __name__ == "__main__":

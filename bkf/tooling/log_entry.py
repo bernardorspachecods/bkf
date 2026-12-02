@@ -44,31 +44,26 @@ def display_path(path: Path, cwd: Path) -> str:
     return "~" + absolute[len(home):] if absolute == home or absolute.startswith(home + os.sep) else absolute
 
 
-def _all_bundle_roots(cwd: Path) -> list[Path]:
-    roots = [cwd] if bkf_common.is_bundle_root_map(cwd / bkf_common.MAP_NAME) else []
-    pending = bkf_common.nested_bundle_roots(cwd)
-    while pending:
-        root = pending.pop(0)
-        roots.append(root)
-        pending.extend(bkf_common.nested_bundle_roots(root))
-    return roots
-
-
 def _target_file(kind: str, cwd: Path) -> Path:
     filename = TARGETS[kind]
     for directory in (cwd, *cwd.parents):
-        if bkf_common.is_bundle_root_map(directory / bkf_common.MAP_NAME):
-            candidate = directory / filename
-            if candidate.is_file():
-                return candidate
+        candidate = directory / filename
+        if (directory / bkf_common.MAP_NAME).is_file() and candidate.is_file():
+            return candidate
+        if bkf_common.is_bundle_root_map(directory / bkf_common.MAP_NAME) or (directory / ".git").exists():
+            break
 
-    matches = [root / filename for root in _all_bundle_roots(cwd) if (root / filename).is_file()]
+    matches = [
+        map_path.parent / filename
+        for map_path in bkf_common.discover_maps(cwd)
+        if (map_path.parent / filename).is_file()
+    ]
     if len(matches) == 1:
         return matches[0]
     if not matches:
-        raise ValueError(f"no bundle containing {filename} was found above or below {cwd}")
+        raise ValueError(f"no folder with a MAP.md containing {filename} was found above or below {cwd}")
     paths = ", ".join(path.relative_to(cwd).as_posix() for path in matches)
-    raise ValueError(f"several bundles containing {filename} were found below {cwd}: {paths}")
+    raise ValueError(f"several folders with a MAP.md containing {filename} were found below {cwd}: {paths}")
 
 
 def _heading(text: str) -> tuple[str, bool]:

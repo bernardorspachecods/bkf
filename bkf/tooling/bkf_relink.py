@@ -20,7 +20,7 @@ from pathlib import Path
 from bkf_common import (
     MAP_NAME,
     BKFInputError,
-    find_outermost_bundle_root,
+    find_bundle_root,
     is_bundle_root_map,
     read_text_preserving_newlines,
 )
@@ -34,7 +34,7 @@ class RelinkError(Exception):
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="bkf relink", description=__doc__)
     parser.add_argument("--check", action="store_true", help="list the moves and link updates without changing anything")
-    parser.add_argument("--root", type=Path, help="bundle root (default: outermost ancestor whose MAP.md is a bundle root)")
+    parser.add_argument("--root", type=Path, help="bundle root (default: ancestor whose MAP.md is a bundle root)")
     parser.add_argument("--since", default="HEAD", metavar="REF", help="commit to compare the working tree with (default: HEAD)")
     parser.add_argument(
         "--map", action="extend", nargs="+", metavar="OLD=NEW",
@@ -169,7 +169,7 @@ def _untracked(root: Path) -> list[str]:
 
 def _run(args: argparse.Namespace) -> int:
     cwd = Path.cwd().resolve()
-    top = args.root.resolve() if args.root else find_outermost_bundle_root(cwd)
+    top = args.root.resolve() if args.root else find_bundle_root(cwd)
     if top is None:
         raise RelinkError("no bundle root MAP.md above the current directory; pass --root")
     if not is_bundle_root_map(top / MAP_NAME):

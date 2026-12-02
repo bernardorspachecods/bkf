@@ -14,7 +14,7 @@ from search_attached import EmbeddingsConfig, embeddings_config, load_search_con
 
 
 def make_bundle(root: Path) -> None:
-    (root / "MAP.md").write_text('---\nbkf_version: "0.2"\n---\n\n# Bundle\n', encoding="utf-8")
+    (root / "MAP.md").write_text('---\nbkf_version: "0.3"\n---\n\n# Bundle\n', encoding="utf-8")
 
 
 def document(title: str, body: str, tags: str = "topic") -> str:

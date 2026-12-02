@@ -244,9 +244,9 @@ class ReviewCaseTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("LINK_ANCHOR_MISSING", result.stdout)
 
-    def test_nested_bundle_links_resolve_from_the_outer_root(self) -> None:
-        nested_map = (
-            '---\ndescription: Nested.\nbkf_version: "0.2"\n---\n\n# Inner\n\n## Member inventory\n\n'
+    def test_area_links_resolve_from_the_bundle_root(self) -> None:
+        area_map = (
+            "---\ndescription: Area.\n---\n\n# Inner\n\n## Member inventory\n\n"
             "<!-- BKF:GENERATED-MEMBER-INVENTORY:START -->\n<!-- BKF:GENERATED-MEMBER-INVENTORY:END -->\n"
         )
         inner = "---\nbkf: document\ndescription: Inner.\ntags: [test]\n---\n\n## Deep\n"
@@ -255,13 +255,13 @@ class ReviewCaseTests(unittest.TestCase):
             root = Path(directory)
             make_bundle(root, {"target.md": document(TARGET), "linking.md": outer})
             (root / "sub").mkdir()
-            (root / "sub" / "MAP.md").write_text(nested_map, encoding="utf-8")
+            (root / "sub" / "MAP.md").write_text(area_map, encoding="utf-8")
             (root / "sub" / "inner.md").write_text(inner, encoding="utf-8")
             (root / "sub" / "back.md").write_text(document("[c](/target.md#set-up) [d](/target.md#nope2)\n"), encoding="utf-8")
             result = bkf("validate", root)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("LINK_ANCHOR_MISSING linking.md", result.stdout)
-        self.assertIn("LINK_ANCHOR_MISSING back.md", result.stdout)
+        self.assertIn("LINK_ANCHOR_MISSING sub/back.md", result.stdout)
         self.assertEqual(result.stdout.count("LINK_ANCHOR_MISSING"), 2, result.stdout)
 
     def test_github_slugs_of_rendered_headings(self) -> None:

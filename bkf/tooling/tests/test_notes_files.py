@@ -135,14 +135,15 @@ class NotesValidationTests(unittest.TestCase):
 
         self.assertIn("NOTES_LINKED guide.md", result.stdout)
 
-    def test_a_nested_bundle_root_reserves_its_own_notes_files(self) -> None:
+    def test_a_notes_file_in_an_area_is_an_ordinary_member(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            nested_map = ROOT_MAP.replace("Test bundle.", "Inner bundle.")
-            make_bundle(root, {"inner/MAP.md": nested_map, "inner/notes.md": TRACKED})
+            area_map = "---\ndescription: Inner area.\n---\n\n# Inner\n\n## Member inventory\n\n" \
+                "<!-- BKF:GENERATED-MEMBER-INVENTORY:START -->\n<!-- BKF:GENERATED-MEMBER-INVENTORY:END -->\n"
+            make_bundle(root, {"inner/MAP.md": area_map, "inner/notes.md": TRACKED})
             result = bkf("validate", root)
 
-        self.assertIn("NOTES_TRACKED notes.md", result.stdout)
+        self.assertNotIn("NOTES_TRACKED", result.stdout)
 
 
 class NotesReaderTests(unittest.TestCase):

@@ -305,15 +305,6 @@ def pending_warnings(data: dict, state_dir: Path | None = None) -> dict | None:
     }
 
 
-def bundle_root_of(path: Path) -> Path | None:
-    from bkf_common import MAP_NAME, is_bundle_root_map
-
-    for directory in (path, *path.parents):
-        if directory.is_dir() and (directory / MAP_NAME).is_file() and is_bundle_root_map(directory / MAP_NAME):
-            return directory
-    return None
-
-
 def _run(main, argv: list[str]) -> tuple[int, str]:
     output = io.StringIO()
     with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
@@ -414,6 +405,8 @@ def _reason(bundle: list[str], comments: str | None) -> str:
 
 
 def stop(data: dict, state_dir: Path | None = None) -> dict | None:
+    from bkf_common import find_bundle_root
+
     session_id = data.get("session_id", "")
     touched = _state(session_id, "touched", state_dir)
     blocks = _state(session_id, "blocks", state_dir)
@@ -436,7 +429,7 @@ def stop(data: dict, state_dir: Path | None = None) -> dict | None:
         current = _snapshot(current_repo)
         if current is not None and str(current_repo) == baseline.get("repo"):
             paths.update(_baseline_paths(baseline, current, current_repo))
-    roots = sorted({root for path in paths if (root := bundle_root_of(path)) is not None})
+    roots = sorted({root for path in paths if (root := find_bundle_root(path)) is not None})
     validators: dict[Path, Validator] = {}
     found = problems(roots, validators) if roots else []
     comments = _comments_problem(current_repo, paths)

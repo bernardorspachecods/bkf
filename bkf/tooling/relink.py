@@ -8,15 +8,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote
 
 import generate_inventory
-from bkf_common import (
-    MAP_NAME,
-    find_bundles,
-    find_outermost_bundle_root,
-    is_bundle_root_map,
-    is_linked_worktree,
-    outermost_bundle_root,
-    read_text_preserving_newlines,
-)
+from bkf_common import is_linked_worktree, read_text_preserving_newlines
 
 _MASK = "\x00"
 _FENCE_PREFIX = r"[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+[ \t>]*)*"
@@ -261,8 +253,5 @@ def apply_moves(top: Path, moves: dict[str, str], write: bool) -> list[str]:
 
 
 def refresh_inventories(top: Path) -> int:
-    status = 0
     with contextlib.redirect_stdout(io.StringIO()):
-        for bundle in find_bundles(top):
-            status = max(status, generate_inventory.process_bundle(bundle, None, False, True))
-    return status
+        return generate_inventory.process_bundle(top, None, False, True)

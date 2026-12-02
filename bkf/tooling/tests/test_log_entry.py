@@ -16,7 +16,8 @@ sys.path.insert(0, str(TOOLING))
 import log_entry
 
 
-MAP = '---\nbkf_version: "0.2"\ndescription: A test bundle.\n---\n\n# Map\n'
+MAP = '---\nbkf_version: "0.3"\ndescription: A test bundle.\n---\n\n# Map\n'
+AREA_MAP = "---\ndescription: A test area.\n---\n\n# Area\n"
 
 
 def today_heading(text: str) -> str:
@@ -224,13 +225,28 @@ class LogEntryTest(unittest.TestCase):
         self.assertNotIn("Not written", path.read_text())
         self.assertEqual(list(self.root.glob(".ideas.md.*.tmp")), [])
 
-    def test_nearest_bundle_above_wins(self) -> None:
-        nested = self.root / "nested"
-        nested.mkdir()
-        (nested / "MAP.md").write_text(MAP)
-        (nested / "ideas.md").write_text("nested\n")
-        result = log_entry.write_entry("idea", "Here", nested)
-        self.assertEqual(result, nested / "ideas.md")
+    def test_nearest_area_file_above_wins(self) -> None:
+        area = self.root / "area"
+        area.mkdir()
+        (area / "MAP.md").write_text(AREA_MAP)
+        (area / "ideas.md").write_text("area\n")
+        self.assertEqual(log_entry.write_entry("idea", "Here", area), area / "ideas.md")
+
+        deeper = area / "deeper"
+        deeper.mkdir()
+        self.assertEqual(log_entry.write_entry("idea", "Deeper", deeper), area / "ideas.md")
+
+    def test_area_without_its_own_file_falls_back_to_the_root_file(self) -> None:
+        area = self.root / "area"
+        area.mkdir()
+        (area / "MAP.md").write_text(AREA_MAP)
+        self.assertEqual(log_entry.write_entry("feedback", "Here", area), self.root / "feedback.md")
+
+    def test_file_in_a_folder_without_a_map_is_not_a_target(self) -> None:
+        plain = self.root / "plain"
+        plain.mkdir()
+        (plain / "ideas.md").write_text("plain\n")
+        self.assertEqual(log_entry.write_entry("idea", "Here", plain), self.root / "ideas.md")
 
     def test_unique_bundle_below_is_selected(self) -> None:
         cwd = self.base / "workspace"
@@ -243,7 +259,7 @@ class LogEntryTest(unittest.TestCase):
     def test_no_target_fails_without_writing(self) -> None:
         empty = self.base / "empty"
         empty.mkdir()
-        with self.assertRaisesRegex(ValueError, "no bundle containing ideas.md"):
+        with self.assertRaisesRegex(ValueError, "no folder with a MAP.md containing ideas.md"):
             log_entry.write_entry("idea", "Here", empty)
 
     def test_multiple_targets_fail_with_relative_paths(self) -> None:
@@ -282,7 +298,7 @@ class LogEntryTest(unittest.TestCase):
         empty.mkdir()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
             self.assertEqual(log_entry.main(["idea", "No target", "--cwd", str(empty)]), 1)
-        self.assertIn("no bundle", errors.getvalue())
+        self.assertIn("no folder with a MAP.md containing ideas.md", errors.getvalue())
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
             self.assertEqual(log_entry.main(["other", "Bad kind"]), 1)
 

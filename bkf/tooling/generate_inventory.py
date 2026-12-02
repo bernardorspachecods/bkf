@@ -16,9 +16,7 @@ from bkf_common import (
     BKFInputError,
     MAP_NAME,
     discover_maps,
-    find_bundles,
     inventory_entries,
-    outermost_bundle_root,
     render_inventory_entry,
     read_text_preserving_newlines,
 )
@@ -59,10 +57,9 @@ def update_map(
         raise BKFInputError("generated markers must directly follow the inventory heading")
 
     entries = inventory_entries(root, map_path, on_parse_error=on_parse_error)
-    link_root = outermost_bundle_root(root)
     newline = "\r\n" if "\r\n" in original else "\n"
     generated = [TABLE_HEADER + newline, TABLE_SEPARATOR + newline]
-    generated.extend(render_inventory_entry(link_root, entry) + newline for entry in entries)
+    generated.extend(render_inventory_entry(root, entry) + newline for entry in entries)
     updated = "".join(lines[: start + 1] + generated + lines[end:])
     return original, updated
 
@@ -188,11 +185,6 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--write", action="store_true", help="write refreshed inventories")
     mode.add_argument("--check", action="store_true", help="fail if any inventory is stale")
     parser.add_argument("--skills", type=Path, help="also expand inject directives in the SKILL.md files of this directory (selected bundle only)")
-    parser.add_argument(
-        "--this-bundle",
-        action="store_true",
-        help="process only the selected bundle, not the bundles nested inside it",
-    )
     return parser
 
 
@@ -272,14 +264,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: skills directory does not exist: {args.skills}", file=sys.stderr)
         return 2
 
-    bundles = find_bundles(root, walk_nested=not args.this_bundle)
-    status = 0
-    for bundle in bundles:
-        if len(bundles) > 1:
-            print(f"== {bundle.relative_to(root).as_posix()} ==")
-        skills = args.skills if bundle == root else None
-        status = max(status, process_bundle(bundle, skills, args.check, args.write))
-    return status
+    return process_bundle(root, args.skills, args.check, args.write)
 
 
 if __name__ == "__main__":

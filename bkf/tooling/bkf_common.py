@@ -175,24 +175,14 @@ def is_bundle_root_map(map_path: Path) -> bool:
         return False
 
 
-def outermost_bundle_root(bundle_root: Path) -> Path:
-    outermost = bundle_root
-    for directory in (bundle_root, *bundle_root.parents):
-        map_path = directory / MAP_NAME
-        if map_path.is_file() and is_bundle_root_map(map_path):
-            outermost = directory
+def find_bundle_root(path: Path) -> Path | None:
+    root = None
+    for directory in (path, *path.parents):
+        if is_bundle_root_map(directory / MAP_NAME):
+            root = directory
         if (directory / ".git").exists():
             break
-    return outermost
-
-
-def find_outermost_bundle_root(cwd: Path) -> Path | None:
-    for directory in (cwd, *cwd.parents):
-        if is_bundle_root_map(directory / MAP_NAME):
-            return outermost_bundle_root(directory)
-        if (directory / ".git").exists():
-            return None
-    return None
+    return root
 
 
 def is_linked_worktree(directory: Path) -> bool:
@@ -216,50 +206,13 @@ def in_linked_worktree(root: Path, path: Path, cache: dict[Path, bool] | None = 
     return False
 
 
-def nested_bundle_roots(root: Path) -> list[Path]:
-    found: list[Path] = []
-    for directory, directories, filenames in os.walk(root):
-        directories[:] = sorted(name for name in directories if not is_linked_worktree(Path(directory) / name))
-        directory_path = Path(directory)
-        if directory_path != root and MAP_NAME in filenames and is_bundle_root_map(directory_path / MAP_NAME):
-            found.append(directory_path)
-            directories.clear()
-    return sorted(found, key=lambda path: path.relative_to(root).as_posix())
-
-
-def find_bundles(root: Path, walk_nested: bool = True) -> list[Path]:
-    bundles = [root]
-    if walk_nested:
-        for nested in nested_bundle_roots(root):
-            bundles.extend(find_bundles(nested))
-    return sorted(bundles, key=lambda path: path.relative_to(root).as_posix())
-
-
-def in_nested_bundle(root: Path, path: Path) -> bool:
-    try:
-        parents = path.relative_to(root).parents
-    except ValueError:
-        return False
-    for parent in parents:
-        if parent == Path("."):
-            continue
-        map_path = root / parent / MAP_NAME
-        if map_path.is_file() and is_bundle_root_map(map_path):
-            return True
-    return False
-
-
-def rglob_in_bundle(root: Path, base: Path, pattern: str) -> list[Path]:
-    cache: dict[Path, bool] = {}
-    return [
-        path for path in base.rglob(pattern)
-        if not in_nested_bundle(root, path) and not in_linked_worktree(root, path, cache)
-    ]
-
-
 def discover_maps(root: Path) -> list[Path]:
+    cache: dict[Path, bool] = {}
     return sorted(
-        rglob_in_bundle(root, root, MAP_NAME),
+        (
+            path for path in root.rglob(MAP_NAME)
+            if not in_linked_worktree(root, path, cache)
+        ),
         key=lambda path: path.relative_to(root).as_posix(),
     )
 

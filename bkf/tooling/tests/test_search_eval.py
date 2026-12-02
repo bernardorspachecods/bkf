@@ -15,7 +15,7 @@ import search_eval
 
 def make_bundle(root: Path) -> None:
     root.mkdir(parents=True)
-    (root / "MAP.md").write_text('---\nbkf_version: "0.2"\n---\n\n# Bundle\n', encoding="utf-8")
+    (root / "MAP.md").write_text('---\nbkf_version: "0.3"\n---\n\n# Bundle\n', encoding="utf-8")
     for name in ("a", "b", "zero"):
         (root / f"{name}.md").write_text(
             f"---\nbkf: document\ndescription: Test document.\ntags: [test]\n---\n\n# {name}\n\nBody.\n",

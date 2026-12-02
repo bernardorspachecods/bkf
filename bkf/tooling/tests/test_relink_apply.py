@@ -6,12 +6,12 @@ from pathlib import Path
 from relink import apply_moves
 
 ROOT_MAP = (
-    '---\nbkf_version: "0.2"\n---\n\n# Bundle\n\n## Member inventory\n\n'
+    '---\nbkf_version: "0.3"\n---\n\n# Bundle\n\n## Member inventory\n\n'
     "<!-- BKF:GENERATED-MEMBER-INVENTORY:START -->\n"
     "<!-- BKF:GENERATED-MEMBER-INVENTORY:END -->\n"
 )
 INNER_MAP = (
-    '---\ndescription: Inner bundle.\nbkf_version: "0.2"\n---\n\n# Inner\n\n## Member inventory\n\n'
+    "---\ndescription: Inner area.\n---\n\n# Inner\n\n## Member inventory\n\n"
     "<!-- BKF:GENERATED-MEMBER-INVENTORY:START -->\n"
     "<!-- BKF:GENERATED-MEMBER-INVENTORY:END -->\n"
 )
@@ -81,7 +81,7 @@ class ApplyMovesTests(unittest.TestCase):
         self.assertEqual(self.read("page.html"), '<a href="deep/x/a.html">a</a>\n')
         self.assertEqual(self.read("deep/x/a.html"), '<a href="../../guide.md">g</a><img src="../../notes/sub/c.png">\n')
 
-    def test_nested_bundle_links_to_a_moved_file_are_rewritten(self) -> None:
+    def test_area_links_to_a_moved_file_are_rewritten(self) -> None:
         move(self.root, "notes/a.md", "archive/a.md")
 
         changed = apply_moves(self.root, {"notes/a.md": "archive/a.md"}, True)
@@ -89,7 +89,7 @@ class ApplyMovesTests(unittest.TestCase):
         self.assertIn("inner/g.md", changed)
         self.assertEqual(self.read("inner/g.md"), "[x](/archive/a.md)\n")
 
-    def test_file_moved_inside_nested_bundle_is_linked_from_the_top_root(self) -> None:
+    def test_file_moved_inside_an_area_is_linked_from_the_root(self) -> None:
         write(self.root, "inner/x.md", "# X\n")
         write(self.root, "inner/g.md", "[x](/inner/x.md)\n")
         move(self.root, "inner/x.md", "inner/y.md")
@@ -99,7 +99,7 @@ class ApplyMovesTests(unittest.TestCase):
         self.assertEqual(changed, ["inner/g.md"])
         self.assertEqual(self.read("inner/g.md"), "[x](/inner/y.md)\n")
 
-    def test_file_moved_across_a_bundle_boundary_is_linked_everywhere(self) -> None:
+    def test_file_moved_across_an_area_boundary_is_linked_everywhere(self) -> None:
         move(self.root, "notes/a.md", "inner/a.md")
 
         changed = apply_moves(self.root, {"notes/a.md": "inner/a.md"}, True)
@@ -136,14 +136,14 @@ class ApplyMovesTests(unittest.TestCase):
 
 
 
-class OutermostBundleRootStopsAtGitTests(unittest.TestCase):
+class BundleRootStopsAtGitTests(unittest.TestCase):
     def test_worktree_inside_another_checkout_does_not_climb_into_it(self) -> None:
         import tempfile
         from pathlib import Path
 
-        import relink
+        from bkf_common import find_bundle_root
 
-        map_text = '---\nbkf_version: "0.2"\n---\n\n# M\n'
+        map_text = '---\nbkf_version: "0.3"\n---\n\n# M\n'
         with tempfile.TemporaryDirectory() as tmp:
             main = Path(tmp).resolve()
             (main / ".git").mkdir()
@@ -156,9 +156,9 @@ class OutermostBundleRootStopsAtGitTests(unittest.TestCase):
             nested.mkdir()
             (nested / "MAP.md").write_text(map_text, encoding="utf-8")
 
-            self.assertEqual(relink.find_outermost_bundle_root(worktree), worktree)
-            self.assertEqual(relink.find_outermost_bundle_root(nested), worktree)
-            self.assertEqual(relink.find_outermost_bundle_root(main), main)
+            self.assertEqual(find_bundle_root(worktree), worktree)
+            self.assertEqual(find_bundle_root(nested), worktree)
+            self.assertEqual(find_bundle_root(main), main)
 
 
 if __name__ == "__main__":

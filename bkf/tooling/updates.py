@@ -7,7 +7,7 @@ import re
 import sys
 from pathlib import Path
 
-from bkf_common import BKFInputError, find_bundles, is_bundle_root_map, parse_markdown
+from bkf_common import BKFInputError, discover_maps, is_bundle_root_map, parse_markdown
 from validate_bundle import SUPPORTED_VERSION, VERSION_RE
 
 
@@ -107,10 +107,10 @@ def main(argv: list[str] | None = None, *, updates_dir: Path | None = None) -> i
     bundles: list[Path] = []
     seen: set[Path] = set()
     for root in roots:
-        for bundle in find_bundles(root):
-            if not is_bundle_root_map(bundle / "MAP.md"):
+        for map_path in discover_maps(root):
+            if not is_bundle_root_map(map_path):
                 continue
-            resolved = bundle.resolve()
+            resolved = map_path.parent.resolve()
             if resolved not in seen:
                 bundles.append(resolved)
                 seen.add(resolved)

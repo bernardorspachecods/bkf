@@ -17,11 +17,9 @@ thesis: []
 """
 
 
-def make_bundle(root: Path, vocabulary: str | None = VOCABULARY, *, nested: bool = False) -> None:
+def make_bundle(root: Path, vocabulary: str | None = VOCABULARY) -> None:
     (root / "MAP.md").write_text(
-        "---\nbkf_version: \"0.2\"\n"
-        + ("description: A nested bundle.\n" if nested else "")
-        + "---\n\n# Bundle\n\n## Member inventory\n\n"
+        "---\nbkf_version: \"0.3\"\n---\n\n# Bundle\n\n## Member inventory\n\n"
         "<!-- BKF:GENERATED-MEMBER-INVENTORY:START -->\n"
         "<!-- BKF:GENERATED-MEMBER-INVENTORY:END -->\n",
         encoding="utf-8",
@@ -101,20 +99,28 @@ class TagVocabularyTests(unittest.TestCase):
 
         self.assertTrue(output.startswith("0\n"), output)
 
-    def test_nested_bundle_uses_its_own_vocabulary(self) -> None:
+    def test_area_documents_are_checked_against_the_root_vocabulary(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             make_bundle(root)
             write_document(root, "ai")
-            nested = root / "nested"
-            nested.mkdir()
-            make_bundle(nested, "other: []\n", nested=True)
-            write_document(nested, "other")
-            write_document(nested, "ai", "wrong.md")
+            area = root / "area"
+            area.mkdir()
+            (area / "MAP.md").write_text(
+                "---\ndescription: An area.\n---\n\n# Area\n\n## Member inventory\n\n"
+                "<!-- BKF:GENERATED-MEMBER-INVENTORY:START -->\n"
+                "<!-- BKF:GENERATED-MEMBER-INVENTORY:END -->\n",
+                encoding="utf-8",
+            )
+            (area / "wrong.md").write_text(
+                "---\nbkf: document\ndescription: A topic.\ntags: [other]\n---\n\n# Topic\n",
+                encoding="utf-8",
+            )
+            subprocess.run([sys.executable, str(INVENTORY), "--write", str(root)], check=True, capture_output=True, text=True)
 
             output = validate(root)
 
-        self.assertIn("ERROR TAG_UNKNOWN wrong.md", output)
+        self.assertIn("ERROR TAG_UNKNOWN area/wrong.md", output)
         self.assertNotIn("ERROR TAG_UNKNOWN topic.md", output)
 
     def test_invalid_vocabularies_report_the_problem_on_the_file(self) -> None:

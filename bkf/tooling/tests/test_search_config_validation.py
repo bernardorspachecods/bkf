@@ -16,7 +16,7 @@ INVENTORY = TOOLING / "generate_inventory.py"
 
 def make_bundle(root: Path, search_config: str) -> None:
     (root / "MAP.md").write_text(
-        "---\nbkf_version: \"0.2\"\n---\n\n# Bundle\n\n## Member inventory\n\n"
+        "---\nbkf_version: \"0.3\"\n---\n\n# Bundle\n\n## Member inventory\n\n"
         "<!-- BKF:GENERATED-MEMBER-INVENTORY:START -->\n"
         "<!-- BKF:GENERATED-MEMBER-INVENTORY:END -->\n",
         encoding="utf-8",

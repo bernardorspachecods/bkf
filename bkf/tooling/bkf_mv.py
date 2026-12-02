@@ -12,7 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from bkf_common import MAP_NAME, BKFInputError, find_outermost_bundle_root, is_bundle_root_map
+from bkf_common import MAP_NAME, BKFInputError, find_bundle_root, is_bundle_root_map
 from relink import apply_moves, planned_updates, refresh_inventories
 
 
@@ -23,14 +23,14 @@ class MoveRefused(Exception):
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="bkf mv", description=__doc__)
     parser.add_argument("--check", action="store_true", help="list the moves and link updates without changing anything")
-    parser.add_argument("--root", type=Path, help="bundle root (default: outermost ancestor whose MAP.md is a bundle root)")
+    parser.add_argument("--root", type=Path, help="bundle root (default: ancestor whose MAP.md is a bundle root)")
     parser.add_argument("source", help="tracked file or directory to move")
     parser.add_argument("target", help="new path; it must not exist")
     return parser
 
 
 def _find_root(cwd: Path) -> Path:
-    root = find_outermost_bundle_root(cwd)
+    root = find_bundle_root(cwd)
     if root is None:
         raise MoveRefused("no bundle root MAP.md above the current directory; pass --root")
     return root

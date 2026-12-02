@@ -18,13 +18,6 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _nearest_bundle_root(directory: Path, is_bundle_root_map) -> Path:
-    for candidate in [directory, *directory.parents]:
-        if (candidate / "MAP.md").is_file() and is_bundle_root_map(candidate / "MAP.md"):
-            return candidate
-    return directory
-
-
 def _render(root: Path, cwd: Path, map_paths: list[Path], entries_by_map: list[list[object]]) -> str:
     relative_cwd = cwd.relative_to(root).as_posix() or "."
     omitted = [0] * len(map_paths)
@@ -63,9 +56,9 @@ def _render(root: Path, cwd: Path, map_paths: list[Path], entries_by_map: list[l
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        from bkf_common import MAP_NAME, find_outermost_bundle_root, inventory_entries, is_bundle_root_map
+        from bkf_common import MAP_NAME, find_bundle_root, inventory_entries
         cwd = (args.cwd or Path.cwd()).resolve()
-        root = find_outermost_bundle_root(cwd)
+        root = find_bundle_root(cwd)
         if root is None:
             return 0
 
@@ -73,10 +66,7 @@ def main(argv: list[str] | None = None) -> int:
         if cwd.is_relative_to(root):
             directories.append(cwd)
         map_paths = [directory / MAP_NAME for directory in directories if (directory / MAP_NAME).is_file()]
-        entries_by_map = [
-            inventory_entries(_nearest_bundle_root(map_path.parent, is_bundle_root_map), map_path)
-            for map_path in map_paths
-        ]
+        entries_by_map = [inventory_entries(root, map_path) for map_path in map_paths]
         reconfigure = getattr(sys.stdout, "reconfigure", None)
         if reconfigure is not None:
             reconfigure(encoding="utf-8")

@@ -11,12 +11,12 @@ from generate_inventory import main as _inventory
 from validate_bundle import Validator
 
 ROOT_MAP = (
-    '---\nbkf_version: "0.2"\n---\n\n# Bundle\n\n## Member inventory\n\n'
+    '---\nbkf_version: "0.3"\n---\n\n# Bundle\n\n## Member inventory\n\n'
     "<!-- BKF:GENERATED-MEMBER-INVENTORY:START -->\n"
     "<!-- BKF:GENERATED-MEMBER-INVENTORY:END -->\n"
 )
 INNER_MAP = (
-    '---\ndescription: Inner bundle.\nbkf_version: "0.2"\n---\n\n# Inner\n\n## Member inventory\n\n'
+    '---\ndescription: Inner area.\n---\n\n# Inner\n\n## Member inventory\n\n'
     "<!-- BKF:GENERATED-MEMBER-INVENTORY:START -->\n"
     "<!-- BKF:GENERATED-MEMBER-INVENTORY:END -->\n"
 )
@@ -237,7 +237,7 @@ class RelinkTests(unittest.TestCase):
     def link_errors(self) -> list[str]:
         return [finding.path for finding in self.findings() if finding.code == "LINK_TARGET_MISSING"]
 
-    def test_nested_bundle_move_is_relinked_from_the_root(self) -> None:
+    def test_area_bundle_move_is_relinked_from_the_root(self) -> None:
         move(self.root, "inner/g.md", "inner/h.md")
 
         code, out, err = run(self.root)
@@ -246,15 +246,15 @@ class RelinkTests(unittest.TestCase):
         self.assertIn("relinked: inner/g.md -> inner/h.md", out.splitlines())
         self.assertEqual(self.read("inner/h.md"), document("G.", "[x](/notes/a.md)\n"))
 
-    def nested_fixture(self) -> None:
+    def area_fixture(self) -> None:
         write(self.root, "inner/dir/doc.md", document("Doc.", "# Doc\n"))
         write(self.root, "inner/g.md", document("G.", "[d](/inner/dir/doc.md)\n"))
         write(self.root, "guide.md", document("Guide.", "# Guide\n\n[d](/inner/dir/doc.md)\n"))
-        self.commit("nested links")
+        self.commit("area links")
         move(self.root, "inner/dir/doc.md", "inner/dir/new.md")
 
-    def test_nested_move_fixes_nested_and_outer_links(self) -> None:
-        self.nested_fixture()
+    def test_area_move_fixes_area_and_outer_links(self) -> None:
+        self.area_fixture()
 
         code, out, err = run(self.root)
 
@@ -263,8 +263,8 @@ class RelinkTests(unittest.TestCase):
         self.assertIn("[d](/inner/dir/new.md)", self.read("guide.md"))
         self.assertEqual(self.link_errors(), [])
 
-    def test_run_from_inside_nested_bundle_uses_the_outermost_root(self) -> None:
-        self.nested_fixture()
+    def test_run_from_inside_area_bundle_uses_the_bundle_root(self) -> None:
+        self.area_fixture()
 
         code, out, err = run(self.root / "inner")
 
@@ -274,7 +274,7 @@ class RelinkTests(unittest.TestCase):
         self.assertEqual(self.link_errors(), [])
 
     def test_explicit_root_is_the_same_coordinate_base(self) -> None:
-        self.nested_fixture()
+        self.area_fixture()
 
         code, out, err = run(self.root / "inner", "--root", str(self.root))
 
@@ -292,7 +292,7 @@ class RelinkTests(unittest.TestCase):
         self.assertNotIn("skipped", out)
         self.assertEqual(self.link_errors(), [])
 
-    def test_file_moved_by_hand_into_nested_bundle_is_relinked(self) -> None:
+    def test_file_moved_by_hand_into_area_bundle_is_relinked(self) -> None:
         move(self.root, "notes/a.md", "inner/a.md")
 
         code, out, err = run(self.root)
@@ -302,7 +302,7 @@ class RelinkTests(unittest.TestCase):
         self.assertIn("[x](/inner/a.md)", self.read("inner/g.md"))
         self.assertEqual(self.link_errors(), [])
 
-    def test_whole_nested_bundle_folder_moved_by_hand_keeps_both_bundles_conformant(self) -> None:
+    def test_whole_area_bundle_folder_moved_by_hand_keeps_the_bundle_conformant(self) -> None:
         write(self.root, "peek.md", document("Peek.", "[g](/inner/g.md)\n"))
         self.commit("peek")
         move(self.root, "inner", "moved")
@@ -312,12 +312,11 @@ class RelinkTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("[g](/moved/g.md)", self.read("peek.md"))
         self.assertEqual(self.link_errors(), [])
-        for bundle in (self.root, self.root / "moved"):
-            validator = Validator(bundle)
-            validator.validate()
-            self.assertEqual(
-                [f.code for f in validator.findings if f.code in ("LINK_TARGET_MISSING", "MAP_INVENTORY_STALE")], [],
-            )
+        validator = Validator(self.root)
+        validator.validate()
+        self.assertEqual(
+            [f.code for f in validator.findings if f.code in ("LINK_TARGET_MISSING", "MAP_INVENTORY_STALE")], [],
+        )
 
     def test_linked_worktree_inside_the_root_is_never_rewritten(self) -> None:
         write(self.root, ".claude/worktrees/w/.git", "gitdir: elsewhere\n")
@@ -330,7 +329,7 @@ class RelinkTests(unittest.TestCase):
         self.assertIn("[a](/archive/a.md#sec)", self.read("guide.md"))
         self.assertEqual(self.read(".claude/worktrees/w/guide.md"), document("Copy.", "[a](/notes/a.md)\n"))
 
-    def test_nested_move_leaves_every_inventory_fresh(self) -> None:
+    def test_area_move_leaves_every_inventory_fresh(self) -> None:
         write(self.root, "inner/dir/zed.md", document("Zed.", "# Zed\n"))
         write(self.root, "inner/g.md", document("G.", "[d](/inner/dir/zed.md)\n"))
         self.assertEqual(inventory([str(self.root), "--write"]), 0)
@@ -347,7 +346,7 @@ class RelinkTests(unittest.TestCase):
         write(self.root, "inner/b.md", document("B.", "# B\n"))
         write(self.root, "inner/c.md", document("C.", "[b](/inner/b.md)\n[x](/inner/x.md)\n"))
         write(self.root, "inner/x.md", document("X.", "[b](/inner/b.md)\n[c](/inner/c.md)\n"))
-        self.commit("linked nested documents")
+        self.commit("linked area documents")
         move(self.root, "inner/x.md", "y.md")
 
         code, out, err = run(self.root)
@@ -356,7 +355,7 @@ class RelinkTests(unittest.TestCase):
         self.assertEqual(out.splitlines(), ["relinked: inner/x.md -> y.md", "updated: inner/c.md"])
         self.assertIn("[x](/y.md)", self.read("inner/c.md"))
 
-    def test_unresolved_link_in_nested_bundle_is_reported_in_top_coordinates(self) -> None:
+    def test_unresolved_link_in_area_bundle_is_reported_in_top_coordinates(self) -> None:
         write(self.root, "inner/g.md", document("G.", "[gone](/gone.md)\n"))
         self.commit("broken")
 

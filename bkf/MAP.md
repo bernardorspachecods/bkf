@@ -1,5 +1,4 @@
 ---
-bkf_version: "0.2"
 description: Defines the BKF document, map, and bundle format and provides tooling to generate inventories and check conformance.
 ---
 
@@ -21,4 +20,5 @@ description: Defines the BKF document, map, and bundle format and provides tooli
 | Compares BKF with three common ways to give agents repository knowledge (a single AGENTS.md, editor rule files, and skill collections): what each does well, what BKF adds, what it costs, and when not to use it. Does not explain how BKF works (what-is-bkf) or how to adopt it (build-repo-organization). | [why-bkf.md](/bkf/manual/why-bkf.md) |
 | Defines the BKF command interfaces and implements tools that generate inventories, and validate bundles. | [MAP.md](/bkf/tooling/MAP.md) |
 | Describes the move to BKF format 0.2, in which every link in a nested bundle resolves from the outermost bundle root, and the steps to migrate a bundle with bkf upgrade. | [0-2.md](/bkf/updates/0-2.md) |
+| Describes the move to BKF format 0.3, in which a repository has one bundle and no nested bundles, and the steps to migrate a bundle with bkf upgrade. | [0-3.md](/bkf/updates/0-3.md) |
 <!-- BKF:GENERATED-MEMBER-INVENTORY:END -->

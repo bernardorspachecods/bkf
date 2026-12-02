@@ -79,14 +79,13 @@ def git_changes(repo: Path) -> list[Change]:
 
 
 def bundle_roots(repo: Path) -> list[Path]:
-    from bkf_common import find_bundles, is_bundle_root_map, nested_bundle_roots
+    from bkf_common import discover_maps, is_bundle_root_map
 
-    if (repo / "MAP.md").is_file() and is_bundle_root_map(repo / "MAP.md"):
-        return find_bundles(repo)
-    roots: list[Path] = []
-    for nested in nested_bundle_roots(repo):
-        roots.extend(find_bundles(nested))
-    return roots
+    roots = sorted(
+        (map_path.parent for map_path in discover_maps(repo) if is_bundle_root_map(map_path)),
+        key=lambda root: (len(root.parts), root.as_posix()),
+    )
+    return roots[:1]
 
 
 def audit_bundle(root: Path) -> BundleAudit:

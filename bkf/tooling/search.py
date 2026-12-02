@@ -166,24 +166,15 @@ def _sections(body: str, path: str, description: str, tags: tuple[str, ...] = ()
     return sections
 
 
-def _vocabularies(root: Path, find_bundles) -> dict[Path, dict[str, list[str]]]:
+def _vocabularies(root: Path) -> dict[Path, dict[str, list[str]]]:
     from bkf_common import load_tag_vocabulary
 
-    result: dict[Path, dict[str, list[str]]] = {}
-    for bundle in find_bundles(root):
-        if any(part.startswith(".") for part in bundle.relative_to(root).parts):
-            continue
-        vocabulary = load_tag_vocabulary(bundle)
-        if vocabulary is not None:
-            result[bundle] = vocabulary
-    return result
+    vocabulary = load_tag_vocabulary(root)
+    return {} if vocabulary is None else {root: vocabulary}
 
 
 def _collect_sections(
     root: Path,
-    find_bundles,
-    is_bundle_root_map,
-    in_nested_bundle,
     vocabularies: dict[Path, dict[str, list[str]]] | None = None,
     scope: Path | None = None,
     required_tags: list[str] | None = None,
@@ -194,38 +185,30 @@ def _collect_sections(
 
     vocabularies = vocabularies or {}
     result: list[Section] = []
-    for bundle in find_bundles(root):
-        if any(part.startswith(".") for part in bundle.relative_to(root).parts):
-            continue
-        required = _resolve_required_tags(required_tags or [], vocabularies.get(bundle), canonical_tag)
-        search_config = load_search_config(bundle)
-        for directory, directories, filenames in os.walk(bundle):
-            directory_path = Path(directory)
-            directories[:] = sorted(
-                name
-                for name in directories
-                if not name.startswith(".")
-                and not (directory_path / name / ".git").is_file()
-                and not (
-                    (directory_path / name) != bundle
-                    and ((directory_path / name) / "MAP.md").is_file()
-                    and is_bundle_root_map((directory_path / name) / "MAP.md")
-                )
+    required = _resolve_required_tags(required_tags or [], vocabularies.get(root), canonical_tag)
+    search_config = load_search_config(root)
+    for directory, directories, filenames in os.walk(root):
+        directory_path = Path(directory)
+        directories[:] = sorted(
+            name
+            for name in directories
+            if not name.startswith(".")
+            and not (directory_path / name / ".git").is_file()
+        )
+        for filename in sorted(filenames):
+            path = directory_path / filename
+            if path.suffix.lower() != ".md" or filename == "MAP.md":
+                continue
+            if any(part.startswith(".") for part in path.relative_to(root).parts[:-1]):
+                continue
+            if is_root_nonmember(root, path):
+                continue
+            if scope is not None and not (path == scope or path.is_relative_to(scope)):
+                continue
+            _, document_sections = _collect_document_sections(
+                root, root, path, vocabularies, required, search_config, on_document_error,
             )
-            for filename in sorted(filenames):
-                path = directory_path / filename
-                if path.suffix.lower() != ".md" or filename == "MAP.md":
-                    continue
-                if any(part.startswith(".") for part in path.relative_to(bundle).parts[:-1]):
-                    continue
-                if in_nested_bundle(bundle, path) or is_root_nonmember(bundle, path):
-                    continue
-                if scope is not None and not (path == scope or path.is_relative_to(scope)):
-                    continue
-                _, document_sections = _collect_document_sections(
-                    root, bundle, path, vocabularies, required, search_config, on_document_error,
-                )
-                result.extend(document_sections)
+            result.extend(document_sections)
     return result
 
 
@@ -393,31 +376,25 @@ def _cache_directory() -> Path:
     return Path(os.environ.get("XDG_CACHE_HOME", "~/.cache")).expanduser() / "bkf" / "search"
 
 
-def _candidate_documents(root: Path, find_bundles, is_bundle_root_map, in_nested_bundle):
+def _candidate_documents(root: Path):
     from bkf_common import is_root_nonmember
 
-    for bundle in find_bundles(root):
-        if any(part.startswith(".") for part in bundle.relative_to(root).parts):
-            continue
-        for directory, directories, filenames in os.walk(bundle):
-            directory_path = Path(directory)
-            directories[:] = sorted(
-                name for name in directories
-                if not name.startswith(".")
-                and not (directory_path / name / ".git").is_file()
-                and not ((directory_path / name) != bundle
-                         and ((directory_path / name) / "MAP.md").is_file()
-                         and is_bundle_root_map((directory_path / name) / "MAP.md"))
-            )
-            for filename in sorted(filenames):
-                path = directory_path / filename
-                if path.suffix.lower() != ".md" or filename == "MAP.md":
-                    continue
-                if any(part.startswith(".") for part in path.relative_to(bundle).parts[:-1]):
-                    continue
-                if in_nested_bundle(bundle, path) or is_root_nonmember(bundle, path):
-                    continue
-                yield bundle, path
+    for directory, directories, filenames in os.walk(root):
+        directory_path = Path(directory)
+        directories[:] = sorted(
+            name for name in directories
+            if not name.startswith(".")
+            and not (directory_path / name / ".git").is_file()
+        )
+        for filename in sorted(filenames):
+            path = directory_path / filename
+            if path.suffix.lower() != ".md" or filename == "MAP.md":
+                continue
+            if any(part.startswith(".") for part in path.relative_to(root).parts[:-1]):
+                continue
+            if is_root_nonmember(root, path):
+                continue
+            yield root, path
 
 
 def _stat(path: Path | None) -> tuple[int | None, int | None]:
@@ -504,7 +481,6 @@ def _persistent_search(
 ) -> list[tuple[Section, float]] | None:
     global _CACHE_NOTICE
     _CACHE_NOTICE = None
-    from bkf_common import find_bundles, in_nested_bundle, is_bundle_root_map
     from search_attached import attached_text_for, load_search_config
 
     def fallback(reason: Exception):
@@ -531,14 +507,14 @@ def _persistent_search(
                 deterministic=True,
             )
             connection.execute("BEGIN IMMEDIATE")
-            bundles = list(find_bundles(root))
+            bundles = [root]
             configs = {bundle: load_search_config(bundle) for bundle in bundles}
             config_hashes = {}
             for bundle in bundles:
                 config_path = bundle / "search.yaml"
                 config_hashes[bundle] = hashlib.sha256(config_path.read_bytes()).hexdigest() if config_path.is_file() else None
             candidates: dict[str, tuple[Path, Path, int, int, Path | None, int | None, int | None, str | None]] = {}
-            for bundle, path in _candidate_documents(root, find_bundles, is_bundle_root_map, in_nested_bundle):
+            for bundle, path in _candidate_documents(root):
                 try:
                     info = path.stat()
                 except FileNotFoundError:
@@ -723,15 +699,13 @@ def rank_passages(
     terms = _query_terms(question)
     if not terms:
         return []
-    from bkf_common import find_bundles, in_nested_bundle, is_bundle_root_map
-    vocabularies = _vocabularies(root, find_bundles)
+    vocabularies = _vocabularies(root)
     phrases = _expansions(question, vocabularies)
     indexed = _persistent_search(root, question, terms, phrases, None, scope, heading, tags or [],
                                  vocabularies, passages=passages, on_document_error=on_document_error,
                                  include_previews=False, heading_weight=heading_weight)
     if indexed is None:
-        sections = _collect_sections(root, find_bundles, is_bundle_root_map, in_nested_bundle,
-                                     vocabularies, scope, tags, on_document_error)
+        sections = _collect_sections(root, vocabularies, scope, tags, on_document_error)
         if passages != "all":
             kind = "section" if passages == "sections" else "text"
             sections = [section for section in sections if section.kind == kind]
@@ -836,17 +810,13 @@ def vector_rank(
 ) -> list[RankedPassage]:
     if passages not in {"all", "sections", "text"}:
         raise ValueError("passages must be all, sections, or text")
-    from bkf_common import BKFInputError, find_bundles, in_nested_bundle, is_bundle_root_map
+    from bkf_common import BKFInputError
     from search_attached import embeddings_config
 
-    bundles = list(find_bundles(root))
-    if not bundles:
-        raise BKFInputError(f"no BKF bundle contains {root}")
     config = embeddings_config(root)
     embedder = _embedder(config.model)
-    vocabularies = _vocabularies(root, find_bundles)
-    sections = _collect_sections(root, find_bundles, is_bundle_root_map, in_nested_bundle,
-                                 vocabularies, scope, tags, on_document_error)
+    vocabularies = _vocabularies(root)
+    sections = _collect_sections(root, vocabularies, scope, tags, on_document_error)
     if passages != "all":
         kind = "section" if passages == "sections" else "text"
         sections = [section for section in sections if section.kind == kind]
@@ -1118,8 +1088,7 @@ def search_bundle(
         selected.append(hit)
         if len(selected) >= limit:
             break
-    from bkf_common import find_bundles
-    phrases = _expansions(question, _vocabularies(root, find_bundles))
+    phrases = _expansions(question, _vocabularies(root))
     sections = _preview_sections([hit.section for hit in selected], question, phrases)
     return [(section, -hit.score) for section, hit in zip(sections, selected)]
 
@@ -1150,10 +1119,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
-        from bkf_common import find_outermost_bundle_root
+        from bkf_common import find_bundle_root
 
         cwd = (args.cwd or Path.cwd()).resolve()
-        root = find_outermost_bundle_root(cwd)
+        root = find_bundle_root(cwd)
         if root is None:
             raise ValueError(f"no BKF bundle contains {cwd}")
         scope = None
@@ -1188,8 +1157,7 @@ def main(argv: list[str] | None = None) -> int:
             hits = fuse_document_rankings(rankings, limit=args.limit, rrf_k=args.rrf_k,
                                           per_document=args.per_document)
         if not args.full:
-            from bkf_common import find_bundles
-            vocabularies = _vocabularies(root, find_bundles)
+            vocabularies = _vocabularies(root)
             if len(questions) == 1:
                 question = questions[0]
                 phrases = _expansions(question, vocabularies)

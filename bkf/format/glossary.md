@@ -29,7 +29,7 @@ See the [format specification](/bkf/format/format-specification.md#1-purpose-and
 
 ## Bundle root
 
-The directory selected by the user or consuming tool as the bundle's root.
+The directory that holds the repository's one bundle: the folder whose `MAP.md` declares `bkf_version`, and the root that every link resolves from. The user or consuming tool selects it; the tools find it by climbing from a folder toward the git root.
 
 See the [format specification](/bkf/format/format-specification.md#12-discovery-membership-and-composition).
 
@@ -53,15 +53,15 @@ See the [frontmatter profiles](/bkf/format/frontmatter-profiles.md#repo-specific
 
 ## Feedback file
 
-The optional bundle-root `feedback.md`, where agents record what went wrong in their work.
+The optional `feedback.md` at the bundle root or in a folder that has a `MAP.md`, where agents record what went wrong in their work.
 
 See the [format specification](/bkf/format/format-specification.md#32-feedback-file).
 
 ## Ideas file
 
-The optional bundle-root `ideas.md`, where the user or agents record ideas for later review.
+The optional `ideas.md` at the bundle root or in a folder that has a `MAP.md`, where the user or agents record ideas for later review.
 
-See the [format specification](/bkf/format/format-specification.md#34-ideas-file).
+See the [format specification](/bkf/format/format-specification.md#33-ideas-file).
 
 ## Layer
 
@@ -99,23 +99,11 @@ A reusable task rule in `agent-skills/modules/`, written once; skills inject its
 
 See [the layers](/bkf/manual/what-is-bkf.md#the-layers).
 
-## Nested bundle
-
-A folder inside a bundle whose `MAP.md` declares `bkf_version` is a separate bundle with its own root, members, and conformance, assessed by selecting that folder. Its links resolve from the [outermost bundle root](#outermost-bundle-root), like every other link.
-
-See the [format specification](/bkf/format/format-specification.md#33-nested-bundles).
-
 ## Notes file
 
 A bundle-root `notes.md` or `notes<N>.md` holding the user's private notes; it is not a member, and agents do not read it unless the user asks.
 
-See the [format specification](/bkf/format/format-specification.md#35-notes-files).
-
-## Outermost bundle root
-
-The bundle root of the outermost bundle that contains a document, when bundles are nested. Every link in every bundle, nested bundles included, resolves from this root, so a file has one address.
-
-See the [format specification](/bkf/format/format-specification.md#51-links-between-documents).
+See the [format specification](/bkf/format/format-specification.md#34-notes-files).
 
 ## Owner
 

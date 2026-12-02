@@ -20,7 +20,7 @@ def validate(*entries: tuple[str, str]) -> str:
             (root / name).write_text("content\n", encoding="utf-8")
             lines.append(f"- [{name}](/{name}){rest}\n")
         (root / "MAP.md").write_text(
-            '---\nbkf_version: "0.2"\ndescription: Root map for the test.\n---\n\n# Map\n\n'
+            '---\nbkf_version: "0.3"\ndescription: Root map for the test.\n---\n\n# Map\n\n'
             "## Member inventory\n\n"
             "<!-- BKF:GENERATED-MEMBER-INVENTORY:START -->\n"
             "| What it is | Document |\n| --- | --- |\n"
