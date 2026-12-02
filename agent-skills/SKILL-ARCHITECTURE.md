@@ -18,6 +18,7 @@ It contains only package metadata and supported runtime metadata derived from th
 | [git-worktree-cleanup](skills/git-worktree-cleanup/SKILL.md) | Close out git worktrees and branches. `mine` (default) commits this session's changes, lands its branch on the default branch through the merge queue (bkf merge, never a rebase), then removes the session worktree (if any) and branch. `all` deletes every worktree and local branch already merged into the default branch. Pull requests only when the user asks. Use only when the user asks to clean up or close worktrees or branches; do not use to commit changes alone (use git-status-cleanup). | yes |
 | [handoff](skills/handoff/SKILL.md) | Write a handoff for the task in progress and open a fresh agent session on it in a new terminal tab, so the work continues without the old chat's context. Use only when the user asks to continue in a new chat; do not use to summarize a conversation or to record knowledge that outlives the task. |  |
 | [mac-app-testing](skills/mac-app-testing/SKILL.md) | See and drive a running macOS app in the background with the Peekaboo CLI (window screenshots, accessibility tree, clicks, values, menus) while the user keeps working in their own apps. Use when a change to a native Mac app must be checked in the real app, for its look or its behavior. Do not use for web pages (use a browser skill) or for checks that tests in the repository already cover. |  |
+| [own-words](skills/own-words/SKILL.md) | Restate in your own words what you think the user's goals are and what problem they are trying to solve. Use only when the user invokes it. | yes |
 | [prototype](skills/prototype/SKILL.md) | Build throwaway page variants that answer what a page should look like, then carry the decision into the real code. Use when the user asks for a prototype, a demo to try, or design variants to compare; do not use for code that will ship. |  |
 | [repo-library](skills/repo-library/SKILL.md) | Use when adding or reviewing an entry of a repository's repo-library: a procedure or rule set that the repository applies repeatedly. |  |
 | [repo-maintenance](skills/repo-maintenance/SKILL.md) | Use when your change makes a repository's document false or you are about to add to one, when organizing or restructuring them, or when writing or revising a document that other agents will act on, mostly under BKF. |  |
@@ -141,6 +142,16 @@ It contains only package metadata and supported runtime metadata derived from th
 - Supported UI metadata:
   - `display_name`: Mac App Testing
   - `short_description`: See and drive a running macOS app in the background, without taking the user's focus
+
+## own-words
+
+- Description: Restate in your own words what you think the user's goals are and what problem they are trying to solve. Use only when the user invokes it.
+- Package: [`agent-skills/skills/own-words`](skills/own-words/SKILL.md)
+- Runtime metadata: `present`
+- Supported UI metadata:
+  - `display_name`: Own words
+  - `short_description`: Restate the user's goals and problem
+- Runtime policy: `explicit invocation required`
 
 ## prototype
 
