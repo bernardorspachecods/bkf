@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from harness.engine.checkout import commit_all, create_tree, main_repo, prepare_tree, remove_tree, uncommitted
+from harness.engine.checkout import _declared, commit_all, create_tree, main_repo, prepare_tree, remove_tree, uncommitted
 from harness.engine.run import RunError
 
 
@@ -31,9 +31,56 @@ class CheckoutTests(unittest.TestCase):
         self.run_path.mkdir()
 
     def declare(self, section):
-        (self.repo / ".plan-run.json").write_text(json.dumps({"worktree": section}), encoding="utf-8")
+        (self.repo / "bkf.json").write_text(json.dumps({"worktree": section}), encoding="utf-8")
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-qm", "declare")
+
+    def declare_as(self, name, section):
+        (self.repo / name).write_text(json.dumps({"worktree": section}), encoding="utf-8")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "declare " + name)
+
+    def test_only_the_old_name_at_head_is_read_strict_and_not(self):
+        self.declare_as(".plan-run.json", {"prepare": ["echo built"], "launch": True})
+        self.assertEqual(_declared(self.repo, strict=True), (".plan-run.json", [], ["echo built"], True))
+        self.assertEqual(_declared(self.repo), (".plan-run.json", [], ["echo built"], True))
+
+    def test_bkf_json_wins_when_both_are_at_head(self):
+        self.declare_as(".plan-run.json", {"prepare": ["echo old"]})
+        self.declare_as("bkf.json", {"prepare": ["echo new"]})
+        self.assertEqual(_declared(self.repo, strict=True), ("bkf.json", [], ["echo new"], False))
+        self.assertEqual(_declared(self.repo), ("bkf.json", [], ["echo new"], False))
+
+    def test_bkf_json_alone_is_read(self):
+        self.declare_as("bkf.json", {"prepare": ["echo new"]})
+        self.assertEqual(_declared(self.repo, strict=True), ("bkf.json", [], ["echo new"], False))
+
+    def test_an_uncommitted_declaration_is_not_read(self):
+        (self.repo / "bkf.json").write_text(json.dumps({"worktree": {"prepare": ["echo x"]}}), encoding="utf-8")
+        self.assertEqual(_declared(self.repo), (None, [], [], False))
+        self.assertEqual(_declared(self.repo, strict=True), (None, [], [], False))
+
+    def test_a_bad_declaration_names_the_file_read(self):
+        self.declare_as("bkf.json", {"prepare": ["echo built"], "launch": "yes"})
+        with self.assertRaises(RunError) as error:
+            _declared(self.repo, strict=True)
+        self.assertEqual(str(error.exception), "bkf.json: worktree.launch must be true or false")
+        self.declare_as(".plan-run.json", {"copy": "secret.env"})
+        self.git_rm("bkf.json")
+        with self.assertRaises(RunError) as error:
+            _declared(self.repo)
+        self.assertEqual(str(error.exception), ".plan-run.json: worktree.copy and worktree.prepare must be lists of strings")
+
+    def test_a_folder_that_is_not_a_repository_reads_nothing_unless_strict(self):
+        plain = self.root / "plain"
+        plain.mkdir()
+        self.assertEqual(_declared(plain), (None, [], [], False))
+        with self.assertRaises(RunError):
+            _declared(plain, strict=True)
+
+    def git_rm(self, name):
+        git(self.repo, "rm", "-q", name)
+        git(self.repo, "commit", "-qm", "remove " + name)
 
     def test_main_repo_is_the_main_checkout_even_inside_a_worktree(self):
         tree = create_tree(self.run_path, self.repo, "plan/x")

@@ -16,7 +16,7 @@ tests.md
 
 - **Pending plans.** A plan ready but not launched lives in `~/.plan-runs-pending/<repo>/<name>/` (`goal.md`, `plan.txt`, briefs). `plan-run.sh pending` lists them; `start <name>` moves one into the run. The script numbers the units, so name the briefs without a number.
 - **The run's worktree.** A run works in `<run>/tree` on a new branch `plan/<name>` and commits each passed unit there. With `--in-place`, do not edit the checkout during a step.
-- **Worktree setup.** The committed `.plan-run.json` sets the worktree up before the first unit, outside any agent: `{"worktree": {"copy": [".env.test"], "prepare": ["pnpm install --frozen-lockfile"]}}`; `bkf launch` runs `prepare`, never `copy`, when `launch` is true. Never copy a secret: agents read everything in the worktree. `PLAN_PREPARE_TIMEOUT` (default 1800 s).
+- **Worktree setup.** The committed [`bkf.json`](/bkf/tooling/bkf-json.md) sets the worktree up before the first unit, outside any agent: `{"worktree": {"copy": [".env.test"], "prepare": ["pnpm install --frozen-lockfile"]}}`; `bkf launch` runs `prepare`, never `copy`, when `launch` is true. Never copy a secret: agents read everything in the worktree. `PLAN_PREPARE_TIMEOUT` (default 1800 s).
 
 ## Before every start: gates, lint, rehearsal
 
@@ -43,7 +43,7 @@ Run in series when unsure or when the group is two small units; parallel pays on
 
 ## The bridge
 
-While an implementer works, `.plan-porteiro/ponte gate` runs the unit's whole gate outside its sandbox and writes the gate receipt in the unit's folder; the loop accepts a green receipt for the same tree and gate commands and goes straight to the review, so the gate runs once. `.plan-porteiro/ponte <command...>` runs outside its sandbox the unit's gate commands and the `pnpm` scripts allowed by `bridge.pnpmScripts` in `.plan-run.json`. It reads that file from the unit's base, so change the list with the run stopped, and say in the final review that it grew. A measurement longer than about 30 minutes goes in the gate, not through the bridge.
+While an implementer works, `.plan-porteiro/ponte gate` runs the unit's whole gate outside its sandbox and writes the gate receipt in the unit's folder; the loop accepts a green receipt for the same tree and gate commands and goes straight to the review, so the gate runs once. `.plan-porteiro/ponte <command...>` runs outside its sandbox the unit's gate commands and the `pnpm` scripts allowed by `bridge.pnpmScripts` in `bkf.json`. It reads that file from the unit's base, so change the list with the run stopped, and say in the final review that it grew. A measurement longer than about 30 minutes goes in the gate, not through the bridge.
 
 ## Takeover
 

@@ -192,7 +192,7 @@ class AgentCliTests(unittest.TestCase):
         subprocess.run(["git", "-C", str(self.root), "init", "-q"], check=True)
         subprocess.run(["git", "-C", str(self.root), "config", "user.email", "test@example.com"], check=True)
         subprocess.run(["git", "-C", str(self.root), "config", "user.name", "Test"], check=True)
-        (self.root / ".plan-run.json").write_text(
+        (self.root / "bkf.json").write_text(
             json.dumps({"bridge": {"pnpmScripts": []}}), encoding="utf-8"
         )
         (self.root / "package.json").write_text(json.dumps({"scripts": {}}), encoding="utf-8")
@@ -224,7 +224,7 @@ class AgentCliTests(unittest.TestCase):
         subprocess.run(["git", "-C", str(self.root), "init", "-q"], check=True)
         subprocess.run(["git", "-C", str(self.root), "config", "user.email", "test@example.com"], check=True)
         subprocess.run(["git", "-C", str(self.root), "config", "user.name", "Test"], check=True)
-        (self.root / ".plan-run.json").write_text(json.dumps({"bridge": {"pnpmScripts": []}}), encoding="utf-8")
+        (self.root / "bkf.json").write_text(json.dumps({"bridge": {"pnpmScripts": []}}), encoding="utf-8")
         (self.root / "package.json").write_text(json.dumps({"scripts": {}}), encoding="utf-8")
         subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True)
         tree = subprocess.run(

@@ -33,6 +33,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 <!-- BKF:GENERATED-MEMBER-INVENTORY:START -->
 | What it is | Document |
 | --- | --- |
+| What the repository's bkf.json declares to the bkf tools, which sections exist and who owns each contract, how a section changes, and how the older name is still read. This document owns the file; the others link to it. | [bkf-json.md](/bkf/tooling/bkf-json.md) |
 | Explains how to install the central bkf command and documents each subcommand's invocation, options, and exit status. The command list is `bkf help`; the rules they apply are owned by the specification and profiles. | [commands.md](/bkf/tooling/commands.md) |
 <!-- BKF:GENERATED-MEMBER-INVENTORY:END -->
 

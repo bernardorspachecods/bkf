@@ -12,7 +12,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-SETTINGS_NAME = ".plan-run.json"
+import bkf_common
+
 ENFORCE_NAME = "comments-enforced"
 MAX_TEXT = 80
 FIX_LINE = (
@@ -130,28 +131,29 @@ def _git_failure(completed: subprocess.CompletedProcess[bytes], root: Path) -> C
 
 
 def _skip_patterns(root: Path) -> list[str]:
-    path = root / SETTINGS_NAME
-    if not os.path.lexists(path):
+    path = bkf_common.declaration_path(root)
+    if path is None:
         return []
+    name = path.name
     try:
         settings = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise CommentsError(f"{SETTINGS_NAME} cannot be read as JSON: {exc}") from None
+        raise CommentsError(f"{name} cannot be read as JSON: {exc}") from None
     if not isinstance(settings, dict):
-        raise CommentsError(f"{SETTINGS_NAME} must hold a JSON object")
+        raise CommentsError(f"{name} must hold a JSON object")
     if "comments" not in settings:
         return []
     comments = settings["comments"]
     if not isinstance(comments, dict):
-        raise CommentsError(f"{SETTINGS_NAME}: comments must be an object")
+        raise CommentsError(f"{name}: comments must be an object")
     unknown = sorted(set(comments) - {"skip"})
     if unknown:
-        raise CommentsError(f"{SETTINGS_NAME}: comments has an unknown key: {unknown[0]}")
+        raise CommentsError(f"{name}: comments has an unknown key: {unknown[0]}")
     if "skip" not in comments:
         return []
     skip = comments["skip"]
     if not isinstance(skip, list) or not all(isinstance(item, str) and item for item in skip):
-        raise CommentsError(f"{SETTINGS_NAME}: comments.skip must be a list of non-empty strings")
+        raise CommentsError(f"{name}: comments.skip must be a list of non-empty strings")
     return skip
 
 

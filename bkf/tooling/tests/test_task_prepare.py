@@ -75,9 +75,9 @@ class PrepareTests(unittest.TestCase):
         pause.start()
         self.addCleanup(pause.stop)
 
-    def declare(self, text: str) -> None:
-        (self.repo / ".plan-run.json").write_text(text, encoding="utf-8")
-        git(self.repo, "add", ".plan-run.json")
+    def declare(self, text: str, name: str = "bkf.json") -> None:
+        (self.repo / name).write_text(text, encoding="utf-8")
+        git(self.repo, "add", name)
         git(self.repo, "commit", "-q", "-m", "declare")
 
     def new_task(self, title: str = "Prepared task") -> task_store.Task:
@@ -179,7 +179,7 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual(self.waits, [])
         self.assertFalse((self.store / task.id / "prepare" / "attempt-2").exists())
         text = self.notice_of(task).read_text(encoding="utf-8")
-        self.assertIn("What happened: .plan-run.json is not valid JSON with a `worktree` object.", text)
+        self.assertIn("What happened: bkf.json is not valid JSON with a `worktree` object.", text)
         self.assertIn("Attempts: 1 of 3.", text)
         self.assertNotIn("Log:", text)
 
@@ -265,6 +265,15 @@ class PrepareTests(unittest.TestCase):
         sub = self.repo / "sub"
         sub.mkdir()
         self.assertTrue(task_prepare.declared(str(sub)))
+
+    def test_declared_reads_plan_run_json_when_bkf_json_is_absent(self) -> None:
+        self.declare(declaration(["true"]), name=".plan-run.json")
+        self.assertTrue(task_prepare.declared(str(self.repo)))
+
+    def test_declared_prefers_bkf_json_when_both_exist(self) -> None:
+        self.declare(declaration(["true"]), name=".plan-run.json")
+        self.declare(declaration(["true"], launch=False))
+        self.assertFalse(task_prepare.declared(str(self.repo)))
 
     def test_dir_prepares_that_folder_without_a_worktree(self) -> None:
         self.declare(declaration(["touch marked.txt"]))

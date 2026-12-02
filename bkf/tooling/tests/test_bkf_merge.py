@@ -947,11 +947,11 @@ class CommentsMergeTests(MergeFixture):
 
     def test_a_settings_file_that_is_not_json_refuses_verify(self) -> None:
         a, wa = self.session("alpha", "task/alpha")
-        self.commit(wa, ".plan-run.json", "{not json")
+        self.commit(wa, "bkf.json", "{not json")
         self.merge("enter", task=a)
         code, _, err = self.merge("verify", task=a)
         self.assertEqual(code, 1)
-        self.assertIn(".plan-run.json cannot be read as JSON", err)
+        self.assertIn("bkf.json cannot be read as JSON", err)
         self.assertIsNone(self.queue()["entries"][0]["verified"])
 
     def test_a_missing_parser_package_refuses_verify_and_says_to_reinstall(self) -> None:

@@ -7,14 +7,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
 
-from ruamel.yaml import YAML
-from ruamel.yaml.error import YAMLError
-
 
 MAP_NAME = "MAP.md"
 README_NAME = "readme.md"
 TAG_VOCABULARY_NAME = "tag-vocabulary.yaml"
 SEARCH_CONFIG_NAME = "search.yaml"
+DECLARATION_NAMES = ("bkf.json", ".plan-run.json")
 NOTES_NAME_RE = re.compile(r"notes(?:[2-9]|[1-9][0-9]+)?\.md")
 
 
@@ -24,6 +22,14 @@ def is_notes_file(root: Path, path: Path) -> bool:
 
 def is_root_nonmember(root: Path, path: Path) -> bool:
     return path == root / README_NAME or is_notes_file(root, path)
+
+
+def declaration_path(root: Path) -> Path | None:
+    for name in DECLARATION_NAMES:
+        path = root / name
+        if os.path.lexists(path):
+            return path
+    return None
 
 
 NAVIGATION_MAP_REVIEW_LINES = 350
@@ -82,6 +88,8 @@ def parse_markdown(path: Path) -> ParsedMarkdown:
     if closing is None:
         raise BKFInputError("unterminated YAML frontmatter")
 
+    from ruamel.yaml import YAML
+
     yaml = YAML(typ="safe")
     yaml.version = (1, 2)
     yaml.allow_duplicate_keys = False
@@ -103,6 +111,9 @@ def load_tag_vocabulary(root: Path) -> dict[str, list[str]] | None:
     path = root / TAG_VOCABULARY_NAME
     if not path.is_file():
         return None
+    from ruamel.yaml import YAML
+    from ruamel.yaml.error import YAMLError
+
     yaml = YAML(typ="safe")
     yaml.version = (1, 2)
     yaml.allow_duplicate_keys = False
