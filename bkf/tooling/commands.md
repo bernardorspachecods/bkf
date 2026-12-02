@@ -298,7 +298,7 @@ Allowed, and nothing else:
 6. A module docstring, when the file reads `__doc__` in code.
 7. A PEP 723 `# /// script` block, up to its closing `# ///`.
 
-Settings: the optional `comments` object of the repository's `.plan-run.json`
+Settings: the optional `comments` object of the repository's [`bkf.json`](/bkf/tooling/bkf-json.md)
 (read from the working tree) has one key, `skip`: a list of git glob pathspecs
 such as `supabase/migrations/**`. Git applies them as exclusions. Another key, a
 wrong type, or a file that is not valid JSON is an error (exit `2`).
@@ -594,7 +594,7 @@ manage eleven hook groups. Registration targets Claude Code
   file written with Bash is checked too, and a session that changed only code in
   a repository without a bundle is checked); the comments found join the block
   after the bundle problems, with at most 10 per file and 20 in all, their total
-  and the fix line. A comments check that cannot run (a bad `.plan-run.json`, a
+  and the fix line. A comments check that cannot run (a bad [`bkf.json`](/bkf/tooling/bkf-json.md), a
   missing parser package) is one more line of the block and does not hide the
   bundle check. With the switch off, the stop checks no comments. When the check does not
   block, the warnings that name a file changed in the session are saved for the
@@ -729,7 +729,7 @@ manage eleven hook groups. Registration targets Claude Code
   allowed: the edit stands, and the agent is told. The reason names each repository-relative file with its total,
   at most 10 of its comments, and the fix line, and says the repository does not
   land while a comment remains. Subagent edits are checked too. A file in no
-  repository, one that git ignores, a file skipped by `.plan-run.json`, a
+  repository, one that git ignores, a file skipped by [`bkf.json`](/bkf/tooling/bkf-json.md), a
   deleted or symlinked file and a file that is not code are passed over. An
   error never fails the host: the hook reports it as a hook failure.
 
@@ -1156,7 +1156,7 @@ Output is the path on the first line and the branch on the second, or with
 never removed on a later failure.
 
 **Prepare.** Prepares a directory with what its repository declares in
-`.plan-run.json` at `HEAD`: the `worktree.prepare` commands, run through the
+[`bkf.json`](/bkf/tooling/bkf-json.md) at `HEAD`: the `worktree.prepare` commands, run through the
 harness (`launch-declared`, then `prepare --launch`) in that directory, and never
 `worktree.copy`. The directory is `--dir DIR` when given, else the task's recorded
 worktree. The declaration is read from the git top level of the directory, so a
@@ -1272,7 +1272,7 @@ refuses a dirty work tree, then records the branch's head and the target's head,
 and sets phase `testing`. With enforcement on (see [bkf comments](#bkf-comments)), `verify`
 first scans the entry's worktree for comments, before it takes the store lock. It
 refuses when a file has a comment that is not allowed, and when the scan fails
-(bad `.plan-run.json` settings, a missing parser package); a refusal records
+(bad [`bkf.json`](/bkf/tooling/bkf-json.md) settings, a missing parser package); a refusal records
 nothing and the entry keeps the turn. The message gives at most 20 comments, the
 total, the fix line and the command `bkf comments`. The scan is checked under the
 lock: when the branch's head is not the head the scan read, `verify` refuses and
@@ -1433,7 +1433,7 @@ typed line of tens of KB overflows the terminal.
 its command is the one without a preparation) whose session directory (the worktree,
 or `--dir`) declares a preparation gets the window's command
 `trap : INT; bkf task prepare ID --dir DIR;` before the agent. The declaration is
-`task_prepare.declared(DIR)`: the `.plan-run.json` at the git top level of `DIR`
+`task_prepare.declared(DIR)`: the [`bkf.json`](/bkf/tooling/bkf-json.md) at the git top level of `DIR`
 sets `worktree.launch` to true and lists `worktree.prepare` commands. A file that
 is invalid counts as declared, so that the window shows the error. A directory outside
 git, or a repository whose `HEAD` cannot be listed, does not. A declared directory is prepared on

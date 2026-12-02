@@ -125,10 +125,10 @@ check "worktree: the diffstat names the file" 'grep -q made.txt "$work/runs/repo
 check "worktree: the run folder records exit 0" '[ "$(cat "$work/runs/repo/isolated/exit")" = 0 ]'
 check "worktree without bridge: delegated brief has no ponte section" '! grep -q "Command bridge" "$work/runs/repo/isolated/brief.md"'
 
-cat >"$work/repo/.plan-run.json" <<'JSON'
+cat >"$work/repo/bkf.json" <<'JSON'
 {"worktree":{"prepare":["echo prepared > prepared.txt"]}}
 JSON
-git -C "$work/repo" add .plan-run.json
+git -C "$work/repo" add bkf.json
 git -C "$work/repo" commit -qm 'declare worktree setup'
 run prepared; code=$?
 wt=$work/runs/repo/prepared/worktree
@@ -144,10 +144,10 @@ run prepared-failed DELEGATE_RERUN=1; code=$?
 check "rerun of a failed run: the worktree is reused and not prepared again" \
   '[ $code -eq 0 ] && [ "$(cat "$work/prepared-failed.prepared")" = no ] && [ ! -e "$failed_wt/prepared.txt" ] && [ -d "$failed_wt" ]'
 
-cat >"$work/repo/.plan-run.json" <<'JSON'
+cat >"$work/repo/bkf.json" <<'JSON'
 {"worktree":{"prepare":["exit 7"]}}
 JSON
-git -C "$work/repo" add .plan-run.json
+git -C "$work/repo" add bkf.json
 git -C "$work/repo" commit -qm 'declare failing setup'
 run prepare-fail; code=$?
 check "prepare failure: no agent is launched" '[ $code -ne 0 ] && [ ! -e "$work/prepare-fail.agent-ran" ]'
@@ -160,19 +160,19 @@ run failing DELEGATE_IN_PLACE=1 DELEGATE_RERUN=1; code=$?
 check "rerun of a failed run: the run folder is reused" '[ $code -eq 0 ] && [ -s "$work/runs/repo/failing/base" ]'
 check "rerun of a failed run: the agent ran and the exit status is replaced" '[ -f "$work/failing.agent-ran" ] && [ "$(cat "$work/runs/repo/failing/exit")" = 0 ]'
 
-cat >"$work/repo/.plan-run.json" <<'JSON'
+cat >"$work/repo/bkf.json" <<'JSON'
 {"worktree":{"prepare":["echo prepared > prepared.txt"]},"bridge":{"pnpmScripts":["^test$"]}}
 JSON
-git -C "$work/repo" add .plan-run.json
+git -C "$work/repo" add bkf.json
 git -C "$work/repo" commit -qm 'declare command bridge'
 run bridged; code=$?
 check "bridge: delegated brief explains ponte" '[ $code -eq 0 ] && grep -q "Command bridge" "$work/runs/repo/bridged/brief.md" && grep -q "ponte pnpm" "$work/runs/repo/bridged/brief.md"'
 check "bridge: base file exists at launch" '[ -s "$work/runs/repo/bridged/base" ] && [ -f "$work/bridged.base.seen" ]'
 
-cat >"$work/repo/.plan-run.json" <<'JSON'
+cat >"$work/repo/bkf.json" <<'JSON'
 {"worktree":{"prepare":["echo should-not-exist > in-place-prepared.txt"]}}
 JSON
-git -C "$work/repo" add .plan-run.json
+git -C "$work/repo" add bkf.json
 git -C "$work/repo" commit -qm 'declare in-place setup'
 run inplace-prepare DELEGATE_IN_PLACE=1; code=$?
 check "in place: does not run worktree prepare" '[ $code -eq 0 ] && [ ! -e "$work/repo/in-place-prepared.txt" ] && [ ! -e "$work/runs/repo/inplace-prepare/prepare.log" ]'
@@ -182,7 +182,7 @@ rm -rf "$work/unit"; mkdir -p "$work/unit"
 BRIEF_FILE="$work/gate-brief.md" run gated DELEGATE_UNIT_DIR="$work/unit" FAKE_PONTE_GATE="$work/gated.ponte"; code=$?
 check "receipt: exits 0" '[ $code -eq 0 ]'
 check "receipt: the brief names the gate receipt section" 'grep -q "^## Gate receipt" "$work/runs/repo/gated/brief.md"'
-check "receipt: the bridge is on without a bridge in .plan-run.json" '! grep -q "Command bridge" "$work/runs/repo/gated/brief.md" && [ "$(tail -1 "$work/gated.ponte")" = exit=0 ]'
+check "receipt: the bridge is on without a bridge in bkf.json" '! grep -q "Command bridge" "$work/runs/repo/gated/brief.md" && [ "$(tail -1 "$work/gated.ponte")" = exit=0 ]'
 check "receipt: ponte gate wrote the receipt in the unit folder" '[ -f "$work/unit/receipt/receipt.json" ] && grep -q "\"red\": 0" "$work/unit/receipt/receipt.json"'
 check "receipt: ponte gate printed the gate report to the agent" 'grep -q "test -f made.txt" "$work/gated.ponte"'
 
@@ -199,6 +199,37 @@ BRIEF_FILE="$work/gate-brief.md" run gatedoff FAKE_PONTE_GATE="$work/gatedoff.po
 check "no unit folder: exits 0" '[ $code -eq 0 ]'
 check "no unit folder: the brief has no gate receipt section" '! grep -q "Gate receipt" "$work/runs/repo/gatedoff/brief.md"'
 check "no unit folder: no bridge is started" 'grep -qx "no bridge" "$work/gatedoff.ponte"'
+
+legacy=$work/legacy
+mkdir -p "$legacy"
+git -C "$legacy" init -q
+git -C "$legacy" config user.email t@example.com
+git -C "$legacy" config user.name t
+echo base >"$legacy/file.txt"
+git -C "$legacy" add file.txt
+git -C "$legacy" commit -qm base
+cat >"$legacy/.plan-run.json" <<'JSON'
+{"bridge":{"pnpmScripts":["^test$"]}}
+JSON
+git -C "$legacy" add .plan-run.json
+git -C "$legacy" commit -qm 'declare the bridge in the old name'
+RUN_REPO=$legacy run legacy-only; code=$?
+check "fallback: only .plan-run.json at HEAD: exits 0 and the bridge is on" '[ $code -eq 0 ] && grep -q "Command bridge" "$work/runs/legacy/legacy-only/brief.md"'
+
+echo '{}' >"$legacy/bkf.json"
+git -C "$legacy" add bkf.json
+git -C "$legacy" commit -qm 'add bkf.json without a bridge'
+RUN_REPO=$legacy run both-bkf-wins; code=$?
+check "both present: bkf.json wins over .plan-run.json: exits 0 and the bridge is off" '[ $code -eq 0 ] && ! grep -q "Command bridge" "$work/runs/legacy/both-bkf-wins/brief.md"'
+
+cat >"$legacy/bkf.json" <<'JSON'
+{"bridge":{"pnpmScripts":["^test$"]}}
+JSON
+git -C "$legacy" rm -q .plan-run.json
+git -C "$legacy" add bkf.json
+git -C "$legacy" commit -qm 'move the bridge to bkf.json'
+RUN_REPO=$legacy run bkf-only; code=$?
+check "bkf.json only: exits 0 and the bridge is on" '[ $code -eq 0 ] && grep -q "Command bridge" "$work/runs/legacy/bkf-only/brief.md"'
 
 git -C "$work/repo" worktree remove --force "$wt" >/dev/null 2>&1
 git -C "$work/repo" worktree remove --force "$linked_repo" >/dev/null 2>&1

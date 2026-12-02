@@ -850,7 +850,7 @@ class CommentsHookTest(unittest.TestCase):
         self.assertIsNone(comments_hook.handle(self.edit(path)))
 
     def test_a_skipped_file_is_passed_over(self) -> None:
-        self.write(".plan-run.json", json.dumps({"comments": {"skip": ["skipped.py"]}}))
+        self.write("bkf.json", json.dumps({"comments": {"skip": ["skipped.py"]}}))
         path = self.write("skipped.py", "# note\n")
         self.assertIsNone(comments_hook.handle(self.edit(path)))
 
@@ -874,7 +874,7 @@ class CommentsHookTest(unittest.TestCase):
 
     def test_a_settings_error_is_reported_without_blocking_the_host(self) -> None:
         path = self.write("a.py", "x = 1  # note\n")
-        self.write(".plan-run.json", "{not json")
+        self.write("bkf.json", "{not json")
         code, out, err = self.run_hook(self.edit(path))
         self.assertEqual(code, 0)
         self.assertIn("bkf hook comments failed", out)
@@ -1025,11 +1025,11 @@ class StopCommentsTest(unittest.TestCase):
     def test_on_with_bad_settings_still_reports_the_bundle_problem(self) -> None:
         self.snapshot()
         self.stale_document()
-        self.write(".plan-run.json", "{not json")
+        self.write("bkf.json", "{not json")
         reason = self.stop()["reason"]
         self.assertIn("bkf inventory", reason)
         self.assertIn("BKF comments were not checked", reason)
-        self.assertIn(".plan-run.json cannot be read as JSON", reason)
+        self.assertIn("bkf.json cannot be read as JSON", reason)
 
     def test_on_with_an_unexpected_scanner_error_still_reports_the_bundle_problem(self) -> None:
         self.snapshot()

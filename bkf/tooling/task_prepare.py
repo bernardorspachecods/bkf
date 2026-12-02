@@ -13,6 +13,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+import bkf_common
 import task_store
 from task_store import Task, TaskError
 
@@ -81,7 +82,7 @@ def declared(path: str) -> bool:
     root = declaring_root(path)
     if root is None:
         return False
-    listed = _git(root, "ls-tree", "HEAD", "--", ".plan-run.json")
+    listed = _git(root, "ls-tree", "HEAD", "--", *bkf_common.DECLARATION_NAMES)
     if listed is None or listed.returncode != 0 or not listed.stdout.strip():
         return False
     status, _error = _harness(["launch-declared", "--repo", root], None, stdout=subprocess.DEVNULL)

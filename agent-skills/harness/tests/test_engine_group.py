@@ -108,7 +108,7 @@ class GroupTests(unittest.TestCase):
         self.assertEqual((self.run.path / "worktrees" / "a" / "untracked.txt").read_text(), "later\n")
 
     def declare(self, section):
-        (self.repo / ".plan-run.json").write_text(json.dumps({"worktree": section}), encoding="utf-8")
+        (self.repo / "bkf.json").write_text(json.dumps({"worktree": section}), encoding="utf-8")
         self.git("add", "-A")
         self.git("commit", "-qm", "declare")
 

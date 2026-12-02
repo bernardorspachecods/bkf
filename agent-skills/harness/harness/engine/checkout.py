@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 
 from ..gate import run_gate
+from .declaration import DECLARATION_NAMES, declaration_name
 from .run import RunError
 
 
@@ -78,38 +79,41 @@ def remove_tree(run_path, repo, delete_branch=False):
 
 
 def _declared(repo, strict=False):
-    if strict:
-        listed = _git(repo, ["ls-tree", "HEAD", "--", ".plan-run.json"])
-        if listed.returncode != 0:
+    listed = _git(repo, ["ls-tree", "HEAD", "--"] + list(DECLARATION_NAMES))
+    if listed.returncode != 0:
+        if strict:
             raise RunError("cannot read HEAD of {0}: {1}".format(repo, listed.stderr.strip()))
-        if not listed.stdout.strip():
-            return [], [], False
-    result = _git(repo, ["show", "HEAD:.plan-run.json"])
+        return None, [], [], False
+    present = {line.split("\t")[-1] for line in listed.stdout.splitlines()}
+    name = declaration_name(present.__contains__)
+    if name is None:
+        return None, [], [], False
+    result = _git(repo, ["show", "HEAD:" + name])
     if result.returncode != 0:
         if strict:
-            raise RunError("cannot read .plan-run.json at HEAD of {0}: {1}".format(repo, result.stderr.strip()))
-        return [], [], False
+            raise RunError("cannot read {0} at HEAD of {1}: {2}".format(name, repo, result.stderr.strip()))
+        return None, [], [], False
     try:
         section = json.loads(result.stdout).get("worktree", {})
         copy, prepare = section.get("copy", []), section.get("prepare", [])
         launch = section.get("launch", False)
     except (ValueError, AttributeError):
-        raise RunError(".plan-run.json is not valid JSON with a `worktree` object")
+        raise RunError("{0} is not valid JSON with a `worktree` object".format(name))
     if not (isinstance(copy, list) and isinstance(prepare, list)
             and all(isinstance(item, str) for item in copy + prepare)):
-        raise RunError(".plan-run.json: worktree.copy and worktree.prepare must be lists of strings")
+        raise RunError("{0}: worktree.copy and worktree.prepare must be lists of strings".format(name))
     if not isinstance(launch, bool):
-        raise RunError(".plan-run.json: worktree.launch must be true or false")
-    return copy, prepare, launch
+        raise RunError("{0}: worktree.launch must be true or false".format(name))
+    return name, copy, prepare, launch
 
 
 def launch_declared(repo):
-    _copy, prepare, launch = _declared(repo, strict=True)
+    _name, _copy, prepare, launch = _declared(repo, strict=True)
     return launch and bool(prepare)
 
 
 def prepare_tree(run_path, repo, tree, timeout, label=None, launch=False, before_command=None):
-    copy, prepare, declared_launch = _declared(repo, strict=launch)
+    name, copy, prepare, declared_launch = _declared(repo, strict=launch)
     if launch:
         if not declared_launch:
             return []
@@ -118,7 +122,7 @@ def prepare_tree(run_path, repo, tree, timeout, label=None, launch=False, before
     for relative in copy:
         parts = Path(relative).parts
         if os.path.isabs(relative) or ".." in parts or not parts:
-            raise RunError(".plan-run.json: worktree.copy needs paths inside the repository: {0}".format(relative))
+            raise RunError("{0}: worktree.copy needs paths inside the repository: {1}".format(name, relative))
         source, target = Path(repo) / relative, Path(tree) / relative
         if not source.exists():
             notes.append("worktree.copy: {0} does not exist in the checkout, skipped".format(relative))

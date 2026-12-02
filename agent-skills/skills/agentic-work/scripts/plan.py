@@ -9,6 +9,7 @@ from harness.engine.backend import require_backend
 from harness.engine.agentstep import run_agent_step
 from harness.engine.bridge import porteiro
 from harness.engine.checkout import commit_all, create_tree, prepare_tree, remove_tree, uncommitted
+from harness.engine.declaration import declaration_name
 from harness.gate import run_gate
 from harness.engine.diffbase import make_patch, snapshot_base, snapshot_tree
 from harness.engine.group import remove_worktrees, run_group
@@ -22,6 +23,15 @@ import plan_inputs
 import plan_rehearse
 import plan_board
 import plan_integration
+
+
+def _at_head(checkout, name):
+    return subprocess.run(
+        ["git", "-C", os.fspath(checkout), "cat-file", "-e", "HEAD:" + name],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    ).returncode == 0
 
 
 class _Limits(NamedTuple):
@@ -225,18 +235,13 @@ class PlanWorkflow(Workflow):
         for unit in units:
             if not plan_inputs.gate_commands([plan_inputs.brief_current(ctx.run.path, unit)]):
                 ctx.note("unit {0} has no gate: only a reviewer checks it".format(unit))
-        config_at_head = subprocess.run(
-            ["git", "-C", os.fspath(ctx.checkout), "cat-file", "-e", "HEAD:.plan-run.json"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        ).returncode == 0
-        if not config_at_head:
-            if (Path(ctx.checkout) / ".plan-run.json").is_file():
-                ctx.note(".plan-run.json is not committed: commit it so changes to it are reviewed like code")
+        if declaration_name(lambda name: _at_head(ctx.checkout, name)) is None:
+            untracked = declaration_name(lambda name: (Path(ctx.checkout) / name).is_file())
+            if untracked:
+                ctx.note("{0} is not committed: commit it so changes to it are reviewed like code".format(untracked))
             else:
                 ctx.note(
-                    "no .plan-run.json at HEAD: the bridge will run only gate commands unless an untracked copy "
+                    "no bkf.json at HEAD: the bridge will run only gate commands unless an untracked copy "
                     "is in the checkout; commit it so changes to it are reviewed like code"
                 )
 

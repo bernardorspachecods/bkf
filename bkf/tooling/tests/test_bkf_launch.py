@@ -49,9 +49,9 @@ def declaration(prepare: list[str], launch: bool = True) -> str:
 
 def make_declared_repo(path: Path, text: str) -> None:
     make_repo(path)
-    (path / ".plan-run.json").write_text(text, encoding="utf-8")
+    (path / "bkf.json").write_text(text, encoding="utf-8")
     env = {**os.environ, **GIT_IDENTITY}
-    subprocess.run(["git", "-C", str(path), "add", ".plan-run.json"], check=True, env=env)
+    subprocess.run(["git", "-C", str(path), "add", "bkf.json"], check=True, env=env)
     subprocess.run(["git", "-C", str(path), "commit", "-q", "-m", "declare"], check=True, env=env)
 
 
@@ -959,7 +959,7 @@ class RealTmuxLaunchTests(unittest.TestCase):
             self.assertFalse(notice.exists())
         else:
             reason = {
-                "failure": "What happened: .plan-run.json is not valid JSON with a `worktree` object.",
+                "failure": "What happened: bkf.json is not valid JSON with a `worktree` object.",
                 "timeout": 'What happened: "sleep 30 # `tick` $HOME "quoted"" timed out after 1 seconds.',
                 "interrupt": "What happened: interrupted with Ctrl-C.",
             }[outcome]

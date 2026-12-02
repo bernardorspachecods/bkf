@@ -42,8 +42,8 @@ class BridgeTests(unittest.TestCase):
             json.dumps({"scripts": scripts}), encoding="utf-8"
         )
 
-    def write_config(self, value):
-        (self.checkout / ".plan-run.json").write_text(
+    def write_config(self, value, name="bkf.json"):
+        (self.checkout / name).write_text(
             value if isinstance(value, str) else json.dumps(value),
             encoding="utf-8",
         )
@@ -71,7 +71,7 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.allowed(["pnpm", "db:test"]), ("argv", ""))
         self.assertEqual(
             self.allowed(["pnpm", "db:test:child"]),
-            (None, "db:test:child is not in the pnpm scripts that .plan-run.json allows"),
+            (None, "db:test:child is not in the pnpm scripts that bkf.json allows"),
         )
 
     def test_charset_guard_precedes_pattern_and_script_lookup(self):
@@ -87,7 +87,7 @@ class BridgeTests(unittest.TestCase):
         self.base_file.write_text(self.tree() + "\n", encoding="utf-8")
         self.assertEqual(
             self.allowed(["pnpm", "db:test"]),
-            (None, "the .plan-run.json at the unit's base is not usable: only gate commands run"),
+            (None, "the bkf.json at the unit's base is not usable: only gate commands run"),
         )
 
     def test_unparseable_or_wrong_shape_config_is_unusable(self):
@@ -97,22 +97,59 @@ class BridgeTests(unittest.TestCase):
                 self.base_file.write_text(self.tree() + "\n", encoding="utf-8")
                 self.assertEqual(
                     self.allowed(["pnpm", "db:test"]),
-                    (None, "the .plan-run.json at the unit's base is not usable: only gate commands run"),
+                    (None, "the bkf.json at the unit's base is not usable: only gate commands run"),
                 )
 
     def test_checkout_only_config_is_ignored(self):
-        self.git("rm", "--cached", ".plan-run.json")
+        self.git("rm", "--cached", "bkf.json")
         self.base_file.write_text(self.git("write-tree") + "\n", encoding="utf-8")
         self.assertEqual(
             self.allowed(["pnpm", "db:test"]),
-            (None, "no .plan-run.json at the unit's base: only gate commands run"),
+            (None, "no bkf.json at the unit's base: only gate commands run"),
         )
 
     def test_base_tree_can_contain_config_not_in_checkout_index(self):
         base_tree = self.tree()
-        self.git("rm", "--cached", ".plan-run.json")
+        self.git("rm", "--cached", "bkf.json")
         self.base_file.write_text(base_tree + "\n", encoding="utf-8")
         self.assertEqual(self.allowed(["pnpm", "db:test"]), ("argv", ""))
+
+    def test_the_old_name_at_the_base_is_read_when_bkf_json_is_absent(self):
+        (self.checkout / "bkf.json").unlink()
+        self.write_config({"bridge": {"pnpmScripts": ["^db:test$"]}}, ".plan-run.json")
+        self.base_file.write_text(self.tree() + "\n", encoding="utf-8")
+        self.assertEqual(self.allowed(["pnpm", "db:test"]), ("argv", ""))
+        self.assertEqual(
+            self.allowed(["pnpm", "db:prod"]),
+            (None, "db:prod is not in the pnpm scripts that .plan-run.json allows"),
+        )
+
+    def test_the_old_name_alone_names_itself_in_its_unusable_reason(self):
+        (self.checkout / "bkf.json").unlink()
+        self.write_config("{not json", ".plan-run.json")
+        self.base_file.write_text(self.tree() + "\n", encoding="utf-8")
+        self.assertEqual(
+            self.allowed(["pnpm", "db:test"]),
+            (None, "the .plan-run.json at the unit's base is not usable: only gate commands run"),
+        )
+
+    def test_bkf_json_wins_over_the_old_name_when_both_are_at_the_base(self):
+        self.write_config({"bridge": {"pnpmScripts": ["^db:prod$"]}}, ".plan-run.json")
+        self.base_file.write_text(self.tree() + "\n", encoding="utf-8")
+        self.assertEqual(self.allowed(["pnpm", "db:test"]), ("argv", ""))
+        self.assertEqual(
+            self.allowed(["pnpm", "db:prod"]),
+            (None, "db:prod is not in the pnpm scripts that bkf.json allows"),
+        )
+
+    def test_no_declaration_at_the_base_names_bkf_json(self):
+        self.git("rm", "-q", "--cached", "bkf.json")
+        (self.checkout / "bkf.json").unlink()
+        self.base_file.write_text(self.tree() + "\n", encoding="utf-8")
+        self.assertEqual(
+            self.allowed(["pnpm", "db:test"]),
+            (None, "no bkf.json at the unit's base: only gate commands run"),
+        )
 
     def test_changed_checkout_script_is_refused(self):
         self.write_package({"db:test": "printf changed", "db:prod": "printf prod"})
@@ -125,15 +162,15 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.allowed([]), (None, "empty request"))
         self.assertEqual(
             self.allowed(["pnpm"]),
-            (None, "not allowed: only the pnpm scripts listed in .plan-run.json at the unit's base and the gate commands of the brief"),
+            (None, "not allowed: only the pnpm scripts listed in bkf.json at the unit's base and the gate commands of the brief"),
         )
         self.assertEqual(
             self.allowed(["pnpm", "db:prod"]),
-            (None, "db:prod is not in the pnpm scripts that .plan-run.json allows"),
+            (None, "db:prod is not in the pnpm scripts that bkf.json allows"),
         )
         self.assertEqual(
             self.allowed(["pnpm", "missing"]),
-            (None, "missing is not in the pnpm scripts that .plan-run.json allows"),
+            (None, "missing is not in the pnpm scripts that bkf.json allows"),
         )
         self.write_config({"bridge": {"pnpmScripts": ["^db:ghost$"]}})
         self.base_file.write_text(self.tree() + "\n", encoding="utf-8")
@@ -143,7 +180,7 @@ class BridgeTests(unittest.TestCase):
         )
         self.assertEqual(
             self.allowed(["rm", "-rf", "."])[1],
-            "not allowed: only the pnpm scripts listed in .plan-run.json at the unit's base and the gate commands of the brief",
+            "not allowed: only the pnpm scripts listed in bkf.json at the unit's base and the gate commands of the brief",
         )
 
     def test_refusal_of_a_gate_command_variant_names_the_gate_commands(self):

@@ -81,7 +81,7 @@ new_case() {
   echo base >"$case_dir/repo/a.txt"
   echo '{"scripts":{"db:test":"echo t","db:test:query":"echo q","db:prod:query":"echo p","db:test:x;touch pwned4":"echo weird"}}' >"$case_dir/repo/package.json"
   config=${BRIDGE_CONFIG:-'{"bridge":{"pnpmScripts":["^db:test(:[a-z0-9-]+)*$"]}}'}
-  [ "$config" = none ] || printf '%s\n' "$config" >"$case_dir/repo/.plan-run.json"
+  [ "$config" = none ] || printf '%s\n' "$config" >"$case_dir/repo/bkf.json"
   git -C "$case_dir/repo" add -A && git -C "$case_dir/repo" commit -qm init
   echo "goal" >"$case_dir/plan/goal.md"
   { printf '# Unit\n\n## Result\nx\n'; [ -n "$2" ] && printf '\n```gate\n%s\n```\n' "$2"; } >"$case_dir/plan/unit.md"
@@ -195,13 +195,13 @@ BRIDGE_CONFIG=none new_case noconf 'echo gate-ok' 'echo change >>a.txt
 run noconf
 r=$case_dir/repo
 check "no config: the run finishes" '[ "$code" -eq 0 ]'
-check "no config: pnpm db:test:* is refused, and the refusal names .plan-run.json" 'grep -q refused $r/r1.txt && grep -q "[.]plan-run[.]json" $r/r1.txt && [ "$(cat $r/c1.txt)" = 126 ]'
+check "no config: pnpm db:test:* is refused, and the refusal names bkf.json" 'grep -q refused $r/r1.txt && grep -q "bkf[.]json" $r/r1.txt && [ "$(cat $r/c1.txt)" = 126 ]'
 check "no config: pnpm was never called" '[ ! -e $case_dir/state/pnpm-calls ]'
 check "no config: a gate command still runs through the bridge" 'grep -q gate-ok $r/r2.txt && [ "$(cat $r/c2.txt)" = 0 ]'
-check "no config: start notes that there is no .plan-run.json at HEAD" 'grep -q "no .plan-run.json at HEAD" $case_dir/runs/r/status.log'
+check "no config: start notes that there is no bkf.json at HEAD" 'grep -q "no bkf.json at HEAD" $case_dir/runs/r/status.log'
 
 new_case wtedit '' 'echo change >>a.txt
-echo "{\"bridge\":{\"pnpmScripts\":[\"^db:test(:[a-z0-9-]+)*\$\",\"^db:prod(:[a-z0-9-]+)*\$\"]}}" >.plan-run.json
+echo "{\"bridge\":{\"pnpmScripts\":[\"^db:test(:[a-z0-9-]+)*\$\",\"^db:prod(:[a-z0-9-]+)*\$\"]}}" >bkf.json
 .plan-porteiro/ponte pnpm db:prod:query >r1.txt; echo $? >c1.txt'
 run wtedit
 r=$case_dir/repo
@@ -240,7 +240,7 @@ check "compile alone: pnpm was never called" '[ ! -e $case_dir/state/pnpm-calls 
 
 new_case untracked '' 'echo change >>a.txt
 .plan-porteiro/ponte pnpm db:test:query >r1.txt; echo $? >c1.txt'
-git -C "$case_dir/repo" rm -q --cached .plan-run.json && git -C "$case_dir/repo" commit -qm "config not committed"
+git -C "$case_dir/repo" rm -q --cached bkf.json && git -C "$case_dir/repo" commit -qm "config not committed"
 run untracked
 r=$case_dir/repo
 check "untracked config: start says it is not committed" 'grep -q "is not committed" $case_dir/runs/r/status.log'
