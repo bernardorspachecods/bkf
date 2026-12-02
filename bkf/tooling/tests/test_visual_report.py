@@ -186,5 +186,49 @@ class VisualReportTest(unittest.TestCase):
         self.assertEqual(items[-1], "- igual.png · sem diferenças")
 
 
+    def test_index_links_each_item_and_rest(self) -> None:
+        self.build_pair()
+        report = visual_report.write_report(self.antes, self.depois, self.out)
+        page = self.read(report.path)
+        nav = page[page.index('<nav class="indice"'):page.index("</nav>")]
+        links = [part.split('"', 1)[0] for part in nav.split('<a href="#')[1:]]
+        self.assertEqual(links, ["item-1", "item-2", "item-3", "sem-diferencas"])
+        self.assertIn("1. mudou.png</a>", nav)
+        self.assertIn("2. so_antes.png</a>", nav)
+        self.assertIn("3. so_depois.png</a>", nav)
+        self.assertIn("Sem diferenças (2)</a>", nav)
+        for number in range(1, 4):
+            self.assertEqual(page.count(f'id="item-{number}"'), 1)
+        self.assertEqual(page.count('id="sem-diferencas"'), 1)
+        self.assertLess(page.index('<p class="totals">'), page.index('<nav class="indice"'))
+        self.assertLess(page.index('<nav class="indice"'), page.index('id="item-1"'))
+
+    def test_index_without_rest_link(self) -> None:
+        paint(self.antes, "a.png")
+        paint(self.depois, "a.png", color=(0, 0, 0))
+        paint(self.antes, "b.png")
+        paint(self.depois, "b.png", color=(0, 0, 0))
+        report = visual_report.write_report(self.antes, self.depois, self.out)
+        page = self.read(report.path)
+        self.assertIn('<a href="#item-2">2. b.png</a>', page)
+        self.assertNotIn("Sem diferenças", page[page.index('<nav class="indice"'):page.index("</nav>")])
+        self.assertNotIn('id="sem-diferencas"', page)
+
+    def test_no_index_with_fewer_than_two_links(self) -> None:
+        paint(self.depois, "a.png")
+        report = visual_report.write_report(None, self.depois, self.out)
+        self.assertNotIn('class="indice"', self.read(report.path))
+
+    def test_index_escapes_path(self) -> None:
+        paint(self.antes, "a<x>.png")
+        paint(self.depois, "a<x>.png", color=(0, 0, 0))
+        paint(self.antes, "b.png")
+        paint(self.depois, "b.png", color=(0, 0, 0))
+        report = visual_report.write_report(self.antes, self.depois, self.out)
+        page = self.read(report.path)
+        self.assertIn("1. a&lt;x&gt;.png</a>", page)
+        self.assertNotIn("1. a<x>.png", page)
+
+
 if __name__ == "__main__":
     unittest.main()

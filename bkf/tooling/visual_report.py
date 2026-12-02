@@ -17,6 +17,7 @@ IMAGES = "img"
 SHOWN_FIRST_OPEN = 5
 HIDDEN = ("igual", "residual")
 SCALES = (1, 2)
+REST_ID = "sem-diferencas"
 
 PAGE_STYLE = """
 :root {
@@ -47,6 +48,10 @@ summary { cursor: pointer; padding: 8px 12px; overflow-wrap: anywhere; }
 .nota { margin: 0 0 8px; color: var(--muted); }
 .rest li { padding: 2px 0; }
 .path { color: var(--muted); }
+[id] { scroll-margin-top: 5rem; }
+.indice { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; gap: 4px 14px; max-height: 4rem; overflow-y: auto; margin: 0 -16px 8px; padding: 6px 16px; background: var(--bg); border-bottom: 1px solid var(--border); font-size: 13px; line-height: 1.4; }
+.indice a { color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+.indice a:hover { color: var(--accent); }
 """
 
 FIGURE_STYLE = """
@@ -172,6 +177,13 @@ VIEWER_SCRIPT = """<script>
       if (proximo >= 0 && proximo < imagens.length) mostra(proximo);
     }
   }
+
+  document.addEventListener("click", function (evento) {
+    var ligacao = evento.target.closest ? evento.target.closest(".indice a") : null;
+    if (!ligacao) return;
+    var alvo = document.getElementById(ligacao.getAttribute("href").slice(1));
+    if (alvo && alvo.tagName === "DETAILS") alvo.open = true;
+  });
 
   document.addEventListener("click", function (evento) {
     if (evento.defaultPrevented || evento.button !== 0 || evento.metaKey || evento.ctrlKey || evento.shiftKey || evento.altKey) return;
@@ -323,13 +335,25 @@ def _item_html(result: Result, label: str, note: str | None, images: list[tuple[
     note_html = f'<p class="nota">{_escape(note)}</p>' if note else ""
     grid = "".join(_figure(kind, href) for kind, href in images)
     return (
-        f"<details{opened}>"
+        f'<details id="item-{index + 1}"{opened}>'
         f"<summary>{_escape(title)}</summary>"
         f'<div class="body">{note_html}'
         f'<section class="figuras-item" data-rotulo="{_escape(title)}" data-escala="{scale}">'
         f'<div class="figuras-grade">{grid}</div></section>'
         "</div></details>"
     )
+
+
+def _index(shown: list, hidden: list) -> str:
+    links = [
+        f'<a href="#item-{number}">{number}. {_escape(item[0].path)}</a>'
+        for number, item in enumerate(shown, 1)
+    ]
+    if hidden:
+        links.append(f'<a href="#{REST_ID}">Sem diferenças ({len(hidden)})</a>')
+    if len(links) < 2:
+        return ""
+    return f'<nav class="indice" aria-label="Índice">{"".join(links)}</nav>'
 
 
 def _html(
@@ -355,7 +379,7 @@ def _html(
             f'<li>{_escape(result.path)}{" · " + _escape(label) if result.status == "residual" else ""}</li>'
             for result, label in hidden
         )
-        rest = f'<h2>Sem diferenças ({len(hidden)})</h2><ul class="rest">{rows}</ul>'
+        rest = f'<h2 id="{REST_ID}">Sem diferenças ({len(hidden)})</h2><ul class="rest">{rows}</ul>'
     return (
         "<!doctype html>\n"
         '<html lang="pt-PT">\n'
@@ -370,6 +394,7 @@ def _html(
         f"<h1>{_escape(titulo)}</h1>\n"
         f'<p class="muted">{folders}Depois: {_escape(depois)}<br>Escala de captura: {scale}x.</p>\n'
         f'<p class="totals">{_escape(line)}</p>\n'
+        f"{_index(shown, hidden)}\n"
         f"{body}\n"
         f"{rest}\n"
         "</main>\n"
