@@ -20,10 +20,6 @@ Link: [bkf comments](/bkf/tooling/commands.md#bkf-comments). Noticed by me, as t
 
 Link: [tooling map](/bkf/tooling/MAP.md). Noticed by me. `uv run --project bkf/tooling` added 1775 lines to `uv.lock`: it lacks the packages of the embeddings extra, and now those of `bkf comments`. I restored the file. The documented install does not read it.
 
-## 2026-12-01 — a source hook test failed once on a folder it was removing
-
-Link: `bkf/tooling/tests/test_source_hooks.py`. Reported by a Haiku implementer; the cause was not looked for. `test_search_suggests_five_distinct_sources_and_a_previous_query` ended in "Directory not empty" in one gate run and passed in the next, with no edit between them.
-
 ## 2026-12-01 — the saving of the Monitor guard is an estimate
 
 Link: [monitor_guard.py](/bkf/tooling/monitor_guard.py). Noticed by me. About 4.1% of the desmor-hub weight, from a simulation, with Codex not measured. Baseline before it, in every project over 14 days: `session-review rank` gives waits 6.6% and repeated waits 3.6%. Compare after a few days of sessions, and look for subagents that moved from Monitor to polling with `pgrep` or `cat`.

@@ -11,6 +11,7 @@ import subprocess
 import threading
 import time
 
+from harness.engine.declaration import DECLARATION_NAMES, declaration_name
 from harness.engine.run import RunError
 from harness.receipt import receipt_gate_file, write_receipt
 
@@ -66,25 +67,32 @@ def _json_bytes(raw):
         return None
 
 
+def _declaration_at_base(checkout, base_file):
+    raws = {name: _tree_file(checkout, base_file, name) for name in DECLARATION_NAMES}
+    name = declaration_name(lambda candidate: raws[candidate] is not None)
+    return name, (raws[name] if name else None)
+
+
 def _pnpm_patterns(checkout, base_file):
-    raw = _tree_file(checkout, base_file, ".plan-run.json")
+    name, raw = _declaration_at_base(checkout, base_file)
     if raw is None:
-        return None, "no .plan-run.json at the unit's base: only gate commands run"
+        return None, None, "no {0} at the unit's base: only gate commands run".format(DECLARATION_NAMES[0])
+    unusable = "the {0} at the unit's base is not usable: only gate commands run".format(name)
     config = _json_bytes(raw)
     if not isinstance(config, dict):
-        return None, "the .plan-run.json at the unit's base is not usable: only gate commands run"
+        return None, name, unusable
     bridge_config = config.get("bridge")
     if not isinstance(bridge_config, dict):
-        return None, "the .plan-run.json at the unit's base is not usable: only gate commands run"
+        return None, name, unusable
     patterns = bridge_config.get("pnpmScripts")
     if not isinstance(patterns, list) or any(not isinstance(item, str) for item in patterns):
-        return None, "the .plan-run.json at the unit's base is not usable: only gate commands run"
+        return None, name, unusable
     try:
         for pattern in patterns:
             re.compile(pattern)
     except re.error:
-        return None, "the .plan-run.json at the unit's base is not usable: only gate commands run"
-    return patterns, ""
+        return None, name, unusable
+    return patterns, name, ""
 
 
 def _package_script(raw, script):
@@ -101,15 +109,15 @@ def _package_script(raw, script):
 def porteiro_script_allowed(checkout, base_file, script):
     if re.fullmatch(r"[A-Za-z0-9:_-]+", script) is None:
         return False, "{0} has characters that are not allowed".format(script)
-    patterns, reason = _pnpm_patterns(checkout, base_file)
+    patterns, name, reason = _pnpm_patterns(checkout, base_file)
     if patterns is None:
         return False, reason
     try:
         matched = any(re.fullmatch(pattern, script) is not None for pattern in patterns)
     except re.error:
-        return False, "the .plan-run.json at the unit's base is not usable: only gate commands run"
+        return False, "the {0} at the unit's base is not usable: only gate commands run".format(name)
     if not matched:
-        return False, "{0} is not in the pnpm scripts that .plan-run.json allows".format(script)
+        return False, "{0} is not in the pnpm scripts that {1} allows".format(script, name)
 
     base_package = _tree_file(checkout, base_file, "package.json")
     was = _package_script(base_package, script)
@@ -152,7 +160,7 @@ def porteiro_allowed(checkout, base_file, gate_commands, argv, receipt_dir=None)
             return None, reason + _gate_hint(gate_commands, argv)
         return "argv", ""
     return None, (
-        "not allowed: only the pnpm scripts listed in .plan-run.json at the unit's base "
+        "not allowed: only the pnpm scripts listed in bkf.json at the unit's base "
         "and the gate commands of the brief"
     ) + _gate_hint(gate_commands, argv)
 
@@ -247,7 +255,7 @@ def porteiro_handle(checkout, unit, base_file, gate_commands, request_file, log_
     exit_code = 126
     if mode is None:
         refusal = (
-            "ponte: refused ({0}).\nAllowed: the pnpm scripts listed in .plan-run.json and "
+            "ponte: refused ({0}).\nAllowed: the pnpm scripts listed in bkf.json and "
             "the commands of the brief's gate, exactly as written.\n"
         ).format(reason)
         response_path.write_text(refusal, encoding="utf-8")

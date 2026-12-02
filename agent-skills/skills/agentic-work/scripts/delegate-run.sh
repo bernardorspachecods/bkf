@@ -70,8 +70,22 @@ fi
 
 unset HARNESS_BRIDGE_BASE_FILE HARNESS_BRIDGE_LOG HARNESS_BRIDGE_UNIT HARNESS_BRIDGE_RECEIPT_DIR HARNESS_BRIDGE_GATE_BRIEF
 pnpm_bridge=
-if git -C "$repo" cat-file -e "$base:.plan-run.json" 2>/dev/null && \
-  git -C "$repo" show "$base:.plan-run.json" 2>/dev/null | python3 -c 'import json,sys; value=json.load(sys.stdin); sys.exit(0 if isinstance(value,dict) and isinstance(value.get("bridge"),dict) else 1)' 2>/dev/null; then
+if PYTHONPATH="$here/../../../harness" python3 - "$repo" "$base" 2>/dev/null <<'PY'
+import json, subprocess, sys
+from harness.engine.declaration import declaration_name
+repo, base = sys.argv[1], sys.argv[2]
+def exists(name):
+    return subprocess.run(["git", "-C", repo, "cat-file", "-e", base + ":" + name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+name = declaration_name(exists)
+if name is None:
+    sys.exit(1)
+try:
+    value = json.loads(subprocess.run(["git", "-C", repo, "show", base + ":" + name], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout)
+except ValueError:
+    sys.exit(1)
+sys.exit(0 if isinstance(value, dict) and isinstance(value.get("bridge"), dict) else 1)
+PY
+then
   pnpm_bridge=1
 fi
 gate_receipt=
@@ -102,7 +116,7 @@ if [ -n "$pnpm_bridge" ]; then
 
 Some commands cannot run in your sandbox, such as those that need a local database or the network.
 Ask for them with `.plan-porteiro/ponte pnpm <script> [args...]`; it runs outside the sandbox and returns output and exit code.
-Only pnpm scripts listed in the repository's `.plan-run.json` are allowed, and a script you changed is refused.
+Only pnpm scripts listed in the repository's `bkf.json` are allowed, and a script you changed is refused.
 Pass arguments, not shell syntax.
 Run the checks named in the brief this way before you finish, and fix what fails.
 BRIDGE

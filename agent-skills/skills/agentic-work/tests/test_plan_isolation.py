@@ -69,7 +69,7 @@ class PlanIsolationTests(unittest.TestCase):
     def test_the_worktree_is_set_up_as_the_repository_declares(self):
         (self.repo / "local.env").write_text("SECRET=1\n", encoding="utf-8")
         (self.repo / ".gitignore").write_text("local.env\nsetup-ran\n", encoding="utf-8")
-        (self.repo / ".plan-run.json").write_text(json.dumps({"worktree": {
+        (self.repo / "bkf.json").write_text(json.dumps({"worktree": {
             "copy": ["local.env", "missing.env"], "prepare": ["echo ok > setup-ran"]}}), encoding="utf-8")
         self.git("add", "-A")
         self.git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "declare")
@@ -84,7 +84,7 @@ class PlanIsolationTests(unittest.TestCase):
         self.assertIn("worktree.prepare: 1 command(s) passed", log)
 
     def test_a_failing_prepare_command_leaves_nothing_behind(self):
-        (self.repo / ".plan-run.json").write_text(json.dumps({"worktree": {"prepare": ["exit 3"]}}), encoding="utf-8")
+        (self.repo / "bkf.json").write_text(json.dumps({"worktree": {"prepare": ["exit 3"]}}), encoding="utf-8")
         self.git("add", "-A")
         self.git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "declare")
         code, out, err = self.start()
@@ -95,7 +95,7 @@ class PlanIsolationTests(unittest.TestCase):
         self.assertNotIn("iso", self.git("worktree", "list"))
 
     def test_a_copy_outside_the_repository_is_refused(self):
-        (self.repo / ".plan-run.json").write_text(json.dumps({"worktree": {"copy": ["../x"]}}), encoding="utf-8")
+        (self.repo / "bkf.json").write_text(json.dumps({"worktree": {"copy": ["../x"]}}), encoding="utf-8")
         self.git("add", "-A")
         self.git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "declare")
         code, out, err = self.start()

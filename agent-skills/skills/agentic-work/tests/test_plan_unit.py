@@ -350,13 +350,13 @@ class PlanUnitTests(unittest.TestCase):
 
     def test_worktree_runs_the_committed_setup(self):
         self.write_brief()
-        config = self.repo / ".plan-run.json"
+        config = self.repo / "bkf.json"
         config.write_text(json.dumps({"worktree": {
             "copy": ["local.txt"],
             "prepare": ["test -f local.txt && echo prepared > prepared.txt"],
         }}))
         (self.repo / ".gitignore").write_text("local.txt\nprepared.txt\n")
-        self.git("add", ".plan-run.json", ".gitignore")
+        self.git("add", "bkf.json", ".gitignore")
         self.git("commit", "-qm", "declare setup")
         config.write_text('{}')
         (self.repo / "local.txt").write_text("local\n")
@@ -364,7 +364,7 @@ class PlanUnitTests(unittest.TestCase):
         tree = self.worktree()
         self.assertEqual((tree / "local.txt").read_text(), "local\n")
         self.assertEqual((tree / "prepared.txt").read_text(), "prepared\n")
-        self.assertEqual((tree / ".plan-run.json").read_text(), '{}')
+        self.assertEqual((tree / "bkf.json").read_text(), '{}')
 
     def test_gate_and_check_use_the_worktree_from_outside_the_repo(self):
         self.write_brief(gate=self.counted_gate("grep -q unit-change seed.txt"))

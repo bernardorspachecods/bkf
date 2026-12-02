@@ -364,11 +364,26 @@ class CommentsTests(unittest.TestCase):
         )
 
     def test_skip_setting_excludes_matching_files(self) -> None:
+        self.write("bkf.json", json.dumps({"comments": {"skip": ["gen/**"]}}))
+        self.write("gen/a.py", "# generated\n")
+        self.write("src/b.py", "# kept\n")
+
+        self.assertEqual([f.path for f in find_comments(self.root)], ["src/b.py"])
+
+    def test_skip_setting_falls_back_to_plan_run_json(self) -> None:
         self.write(".plan-run.json", json.dumps({"comments": {"skip": ["gen/**"]}}))
         self.write("gen/a.py", "# generated\n")
         self.write("src/b.py", "# kept\n")
 
         self.assertEqual([f.path for f in find_comments(self.root)], ["src/b.py"])
+
+    def test_bkf_json_wins_when_both_exist(self) -> None:
+        self.write(".plan-run.json", json.dumps({"comments": {"skip": ["gen/**"]}}))
+        self.write("bkf.json", json.dumps({"comments": {"skip": ["src/**"]}}))
+        self.write("gen/a.py", "# generated\n")
+        self.write("src/b.py", "# kept\n")
+
+        self.assertEqual([f.path for f in find_comments(self.root)], ["gen/a.py"])
 
     def test_settings_errors_exit_two(self) -> None:
         cases = {
@@ -379,10 +394,10 @@ class CommentsTests(unittest.TestCase):
         }
         for label, text in cases.items():
             with self.subTest(case=label):
-                self.write(".plan-run.json", text)
+                self.write("bkf.json", text)
                 status, _, error = self.run_cli("comments")
                 self.assertEqual(status, 2)
-                self.assertIn(".plan-run.json", error)
+                self.assertIn("bkf.json", error)
 
     def test_symlinks_and_deleted_files_are_not_checked(self) -> None:
         self.write("real.py", "# real\n")

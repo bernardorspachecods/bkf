@@ -33,6 +33,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 <!-- BKF:GENERATED-MEMBER-INVENTORY:START -->
 | What it is | Document |
 | --- | --- |
+| What the repository's bkf.json declares to the bkf tools, which sections exist and who owns each contract, how a section changes, and how the older name is still read. This document owns the file; the others link to it. | [bkf-json.md](/bkf/tooling/bkf-json.md) |
 | Explains how to install the central bkf command and documents each subcommand's invocation, options, and exit status. The command list is `bkf help`; the rules they apply are owned by the specification and profiles. | [commands.md](/bkf/tooling/commands.md) |
 <!-- BKF:GENERATED-MEMBER-INVENTORY:END -->
 
@@ -70,11 +71,6 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [search.py](/bkf/tooling/search.py) — Maintains the persistent per-bundle SQLite FTS5 search index and falls back to an in-memory index when the cache is unavailable.
 - [search_eval.py](/bkf/tooling/search_eval.py) — Evaluates document search rankings against TSV questions and graded JSON relevance judgments.
 - [search_attached.py](/bkf/tooling/search_attached.py) — Loads attached-text search configuration and cuts sidecars into located passages.
-- [bkf_sources.py](/bkf/tooling/bkf_sources.py) — Handles the sources command arguments and exit statuses.
-- [source_hooks.py](/bkf/tooling/source_hooks.py) — Looks up and captures sources during Claude Code web tool calls.
-- [source_page.py](/bkf/tooling/source_page.py) — Fetches HTML and extracts source metadata and readable text.
-- [source_record.py](/bkf/tooling/source_record.py) — Defines source record ids, metadata, and claim validation.
-- [source_store.py](/bkf/tooling/source_store.py) — Provides the store API, catalog updates, and Git commits.
 - [bkf_launch.py](/bkf/tooling/bkf_launch.py) — Opens an interactive Claude or Codex session in tmux with its worktree and prompt copy.
 - [bkf_store.py](/bkf/tooling/bkf_store.py) — The store folder, lock, atomic writes and repository identity; open it when a store write or lock misbehaves.
 - [merge_store.py](/bkf/tooling/merge_store.py) — Holds the merge queue of a repository: its schema 2 file, the turn rules, and the recovery of a stale turn or a dormant waiter; changes no git state.

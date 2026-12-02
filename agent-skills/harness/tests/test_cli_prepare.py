@@ -75,7 +75,7 @@ class PrepareCliTests(unittest.TestCase):
         self.temp.cleanup()
 
     def commit_declaration(self, text):
-        (self.repo / ".plan-run.json").write_text(text, encoding="utf-8")
+        (self.repo / "bkf.json").write_text(text, encoding="utf-8")
         subprocess.run(["git", "-C", str(self.repo), "add", "-A"], check=True)
         subprocess.run(["git", "-C", str(self.repo), "commit", "-qm", "declare"], check=True)
 

@@ -24,7 +24,7 @@ AUDIT_PREFIX = re.compile(r"^\s*bkf\s*:", re.IGNORECASE)
 REPORT_DIR = Path.home() / ".agent-hooks" / "reports"
 PASTE_TAG = re.compile(r"^[ \t]*</?pasted_content\b[^>\n]*>[ \t]*\n?|</?pasted_content\b[^>\n]*>", re.MULTILINE)
 PATCH_FILE = re.compile(r"^\*\*\* (?:Update|Add|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.MULTILINE)
-EVENTS = {"record", "snapshot", "last", "log", "stop", "guard", "audit", "warnings", "tabname", "sources", "context", "comments", "merge"}
+EVENTS = {"record", "snapshot", "last", "log", "stop", "guard", "audit", "warnings", "tabname", "context", "comments", "merge"}
 TITLE_TAIL_BYTES = 2_000_000
 TAB_NAME_LIMIT = 80
 STOP_HEADER = "BKF check failed for files changed in this session. Fix these before finishing:"
@@ -42,8 +42,7 @@ def report_failure(event: str, exc: Exception, fields: dict | None = None) -> No
     payload = {"systemMessage": message}
     payload.update(fields or {})
     payload["systemMessage"] = message
-    if event != "sources":
-        print(json.dumps(payload, ensure_ascii=False))
+    print(json.dumps(payload, ensure_ascii=False))
     print(message, file=sys.stderr)
 
 
@@ -66,8 +65,6 @@ def _probe(event: str) -> None:
         importlib.import_module("log_entry")
     elif event == "audit":
         importlib.import_module("audit")
-    elif event == "sources":
-        importlib.import_module("source_hooks")
     elif event == "context":
         importlib.import_module("context_hook")
     elif event == "comments":
@@ -569,10 +566,6 @@ def main(argv: list[str]) -> int:
                 tab_name(data)
         elif event == "stop":
             output = stop(data)
-        elif event == "sources":
-            from source_hooks import handle
-
-            output = handle(data)
         elif event == "context":
             from context_hook import handle
 
