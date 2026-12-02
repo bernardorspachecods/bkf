@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import contextlib
 import json
 import math
@@ -13,8 +14,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-import task_store
-from task_store import Task, TaskError
+import bkf_store
 
 
 HARNESS_DIR = Path(__file__).resolve().parents[2] / "agent-skills" / "harness"
@@ -24,7 +24,7 @@ ATTEMPTS = 3
 RETRY_WAITS = (5, 15)
 PAUSE_STEP = 0.05
 INTERRUPTED = 130
-NOTICE_FILE = "prepare-notice.md"
+NOTICE_FILE = "notice.md"
 STDERR_FILE = "stderr.log"
 NOT_DECLARED = 3
 PENDING_WHAT = "the preparation did not finish"
@@ -45,7 +45,7 @@ NOTICE_MCP = (
 _interrupted = False
 
 
-class PrepareError(TaskError):
+class PrepareError(bkf_store.StoreError):
     pass
 
 
@@ -66,8 +66,12 @@ class Attempt:
     log: Path | None
 
 
-def notice_path(store: Path | str, task_id: str) -> Path:
-    return (Path(store) / task_id / NOTICE_FILE).absolute()
+def notice_path(store: Path | str, tree: str | os.PathLike[str]) -> Path:
+    return _folder(Path(store).absolute(), os.path.abspath(tree)) / NOTICE_FILE
+
+
+def _folder(store: Path, tree: str) -> Path:
+    return (store / "prepare" / bkf_store.repo_key(bkf_store.repo_identity(tree)) / os.path.basename(tree)).absolute()
 
 
 def declaring_root(path: str) -> str | None:
@@ -110,31 +114,31 @@ def run_attempt(folder: Path, repo: str, tree: str, timeout: float) -> Attempt:
     )
 
 
-def prepare_task(store: Path | str, task_id: str, tree: str | None = None) -> int:
+def prepare_tree(store: Path | str, tree: str) -> int:
     global _interrupted
     store = Path(store).absolute()
+    tree = os.path.abspath(tree)
+    if not os.path.isdir(tree):
+        raise PrepareError(f"the directory is missing: {tree}")
     _interrupted = False
     previous = signal.signal(signal.SIGINT, _on_interrupt)
     try:
-        return _prepare(store, task_id, tree)
+        return _prepare(store, tree)
     finally:
         signal.signal(signal.SIGINT, previous if previous is not None else signal.SIG_DFL)
 
 
-def _prepare(store: Path, task_id: str, tree_arg: str | None) -> int:
-    task = task_store.read(store, task_id)
-    tree = _tree(task, tree_arg)
-    command = _rerun(task, tree if tree_arg is not None else None)
+def _prepare(store: Path, tree: str) -> int:
+    command = _rerun(tree)
     repo = declaring_root(tree) or tree
     timeout = _timeout()
-    folder = store / task.id / "prepare"
-    if folder.exists():
-        shutil.rmtree(folder)
+    folder = _folder(store, tree)
+    _clear_attempts(folder)
     attempts = 0
     log = None
     while True:
         if _interrupted:
-            return _stopped(store, task.id, command, attempts, log)
+            return _stopped(store, tree, command, attempts, log)
         attempts += 1
         attempt = run_attempt(folder / f"attempt-{attempts}", repo, tree, timeout)
         if attempt.log is not None:
@@ -143,31 +147,31 @@ def _prepare(store: Path, task_id: str, tree_arg: str | None) -> int:
         if attempt.stderr and not (retry or _interrupted):
             sys.stderr.write(attempt.stderr)
         if not attempt.declared:
-            _remove_notice(store, task.id)
+            _remove_notice(store, tree)
             print("nothing to prepare")
             return 0
         if attempt.passed:
-            _remove_notice(store, task.id)
+            _remove_notice(store, tree)
             return 0
         if _interrupted:
-            return _stopped(store, task.id, command, attempts, log)
+            return _stopped(store, tree, command, attempts, log)
         if not retry:
             break
         seconds = RETRY_WAITS[attempts - 1]
         print(f"attempt {attempts + 1} of {ATTEMPTS} in {seconds} seconds", flush=True)
         _pause(seconds)
         if _interrupted:
-            return _stopped(store, task.id, command, attempts, log)
+            return _stopped(store, tree, command, attempts, log)
     text = _notice_text(command, _what_happened(attempt, timeout), log, attempts=attempts)
-    _write_notice(store, task.id, text)
-    print(f"preparation failed: the notice is {notice_path(store, task.id)}", file=sys.stderr)
+    _write_notice(store, tree, text)
+    print(f"preparation failed: the notice is {notice_path(store, tree)}", file=sys.stderr)
     return 1
 
 
-def _stopped(store: Path, task_id: str, command: str, attempts: int, log: Path | None) -> int:
+def _stopped(store: Path, tree: str, command: str, attempts: int, log: Path | None) -> int:
     text = _notice_text(command, INTERRUPTED_WHAT, log, attempts=attempts, skipped=True)
-    _write_notice(store, task_id, text)
-    print(f"preparation interrupted: the notice is {notice_path(store, task_id)}", file=sys.stderr)
+    _write_notice(store, tree, text)
+    print(f"preparation interrupted: the notice is {notice_path(store, tree)}", file=sys.stderr)
     return INTERRUPTED
 
 
@@ -186,38 +190,14 @@ def _retryable(attempt: Attempt) -> bool:
     return bool(attempt.failed) and not any(item.timed_out for item in attempt.failed)
 
 
-def write_pending_notice(store: Path | str, task: Task, tree: str | None = None) -> None:
+def write_pending_notice(store: Path | str, tree: str) -> None:
     store = Path(store).absolute()
-    command = _rerun(task, os.path.abspath(tree) if tree is not None else None)
-    _write_notice(store, task.id, _notice_text(command, PENDING_WHAT, None))
+    tree = os.path.abspath(tree)
+    _write_notice(store, tree, _notice_text(_rerun(tree), PENDING_WHAT, None))
 
 
-def _tree(task: Task, tree_arg: str | None) -> str:
-    if tree_arg is None:
-        return _worktree_path(task)
-    tree = os.path.abspath(tree_arg)
-    if not os.path.isdir(tree):
-        raise PrepareError(f"the directory of task {task.id} is missing: {tree}")
-    return tree
-
-
-def _worktree_path(task: Task) -> str:
-    path = (task.worktree or {}).get("path")
-    if not path:
-        raise PrepareError(f'task {task.id} has no worktree; run "bkf task worktree {task.id}" first')
-    if not os.path.isdir(path):
-        raise PrepareError(f"the worktree of task {task.id} is missing: {path}")
-    return os.path.abspath(path)
-
-
-def _rerun(task: Task, tree: str | None) -> str:
-    command = f"bkf task prepare {task.id}"
-    if tree is None:
-        return command
-    recorded = (task.worktree or {}).get("path")
-    if recorded is not None and os.path.abspath(recorded) == tree:
-        return command
-    return f"{command} --dir {shlex.quote(tree)}"
+def _rerun(tree: str) -> str:
+    return f"bkf prepare --dir {shlex.quote(tree)}"
 
 
 def _timeout() -> float:
@@ -307,15 +287,32 @@ def _notice_text(
     return "\n".join(lines) + "\n"
 
 
-def _write_notice(store: Path, task_id: str, text: str) -> None:
-    with task_store.locked(store):
-        task_store.write_atomic(notice_path(store, task_id), text)
-        task_store.bump(store)
+def _write_notice(store: Path, tree: str, text: str) -> None:
+    path = notice_path(store, tree)
+    with bkf_store.locked(store):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        bkf_store.write_atomic(path, text)
 
 
-def _remove_notice(store: Path, task_id: str) -> None:
-    path = notice_path(store, task_id)
-    with task_store.locked(store):
+def _remove_notice(store: Path, tree: str) -> None:
+    path = notice_path(store, tree)
+    with bkf_store.locked(store):
         if path.exists():
             path.unlink()
-            task_store.bump(store)
+
+
+def _clear_attempts(folder: Path) -> None:
+    for attempt in folder.glob("attempt-*"):
+        if attempt.is_dir():
+            shutil.rmtree(attempt)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="bkf prepare", description="prepare a folder with what its repository declares")
+    parser.add_argument("--dir", metavar="DIR", help="the folder to prepare (default: the current folder)")
+    arguments = parser.parse_args(argv)
+    try:
+        return prepare_tree(bkf_store.store_dir(), arguments.dir if arguments.dir is not None else os.getcwd())
+    except PrepareError as error:
+        print(f"bkf prepare: {error}", file=sys.stderr)
+        return 1

@@ -303,33 +303,6 @@ def _osascript(runner: Runner, script: str, *argv: str) -> Result:
     return runner(["osascript", "-", *argv], script)
 
 
-TARGET_NAME = re.compile(r"[A-Za-z0-9@%_][A-Za-z0-9@%_.-]{0,127}")
-CAPTURE_LINES_LIMIT = 5000
-
-
-class TargetRefused(ValueError):
-    pass
-
-
-def capture_pane(
-    session: str,
-    window: str,
-    *,
-    history: int | None = None,
-    environ: Mapping[str, str] = os.environ,
-    runner: Runner | None = None,
-) -> Result:
-    if not TARGET_NAME.fullmatch(session) or not TARGET_NAME.fullmatch(window):
-        raise TargetRefused(f"not a tmux session and window name: {session!r} {window!r}")
-    if history is not None and not 1 <= history <= CAPTURE_LINES_LIMIT:
-        raise TargetRefused(f"history lines must be from 1 to {CAPTURE_LINES_LIMIT}")
-    args = ["capture-pane", "-p"]
-    if history is not None:
-        args += ["-S", f"-{history}"]
-    args += ["-t", f"{session}:{window}"]
-    return _tmux_status(runner or default_runner, environ, *args)
-
-
 def window_alive(
     window_id: str,
     *,
@@ -344,73 +317,47 @@ def window_alive(
     return window_id in result.stdout.split()
 
 
-class WindowList(NamedTuple):
-    windows: frozenset[tuple[str, str]]
-    server_start: int | None
+PANE_ENV = "TMUX_PANE"
+PANE = re.compile(r"%[0-9]+")
+NOT_IN_WINDOW = "not in a tmux window"
 
 
-NO_SERVER = re.compile(r"no server running|error connecting to .*(no such file or directory|connection refused)", re.I)
+class WindowError(TmuxError):
+    pass
 
 
-def list_windows(
-    *,
-    environ: Mapping[str, str] = os.environ,
-    runner: Runner | None = None,
-) -> WindowList | None:
-    result = _tmux_status(runner or default_runner, environ, "list-windows", "-a", "-F",
-                          "#{session_name}\t#{window_id}\t#{start_time}")
-    if result.returncode == TMUX_MISSING:
-        return None
+class Where(NamedTuple):
+    session: str
+    window_id: str
+    window_name: str
+
+
+def pane_of(environ: Mapping[str, str]) -> str | None:
+    value = environ.get(PANE_ENV, "")
+    return value if PANE.fullmatch(value) else None
+
+
+def _pane(environ: Mapping[str, str]) -> str:
+    pane = pane_of(environ)
+    if pane is None:
+        raise WindowError(NOT_IN_WINDOW)
+    return pane
+
+
+def _run(environ: Mapping[str, str], runner: Runner | None, step: str, args: list[str]) -> Result:
+    result = (runner or default_runner)(tmux_argv(environ, args), None)
     if result.returncode != 0:
-        return WindowList(frozenset(), None) if NO_SERVER.search(result.stderr) else None
-    windows: set[tuple[str, str]] = set()
-    starts: set[int] = set()
-    for line in result.stdout.splitlines():
-        parts = line.split("\t")
-        if len(parts) != 3 or not parts[1].startswith("@") or not parts[2].isdigit():
-            return None
-        windows.add((parts[0], parts[1]))
-        starts.add(int(parts[2]))
-    return WindowList(frozenset(windows), min(starts) if starts else None)
-
-
-SEND_TEXT_LIMIT = 10000
-CONTROL_CHARACTER = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
-
-
-def send_keys(
-    session: str,
-    window: str,
-    text: str,
-    *,
-    enter: bool = True,
-    environ: Mapping[str, str] = os.environ,
-    runner: Runner | None = None,
-) -> Result:
-    if not TARGET_NAME.fullmatch(session) or not TARGET_NAME.fullmatch(window):
-        raise TargetRefused(f"not a tmux session and window name: {session!r} {window!r}")
-    if not text:
-        raise TargetRefused("the message is empty")
-    if len(text) > SEND_TEXT_LIMIT:
-        raise TargetRefused(f"the message is longer than {SEND_TEXT_LIMIT} characters")
-    message = text.replace("\r\n", "\n")
-    if CONTROL_CHARACTER.search(message):
-        raise TargetRefused("the message holds a control character other than tab or line feed")
-    if message.endswith("\n"):
-        message = message[:-1]
-    steps: list[list[str]] = []
-    for index, line in enumerate(message.split("\n")):
-        if index:
-            steps.append(["Enter"])
-        if line:
-            steps.append(["-l", "--", line])
-    if enter:
-        steps.append(["Enter"])
-    target = f"{session}:{window}"
-    run = runner or default_runner
-    result = Result(0, "", "")
-    for step in steps:
-        result = _tmux_status(run, environ, "send-keys", "-t", target, *step)
-        if result.returncode != 0:
-            return result
+        detail = " ".join(result.stderr.split()) or "no error text"
+        raise WindowError(f"tmux {step} failed: {detail}")
     return result
+
+
+def where(environ: Mapping[str, str], runner: Runner | None = None) -> Where:
+    pane = _pane(environ)
+    text = _run(environ, runner, "display-message", [
+        "display-message", "-p", "-t", pane, "#{session_name}\t#{window_id}\t#{window_name}",
+    ]).stdout.rstrip("\n")
+    parts = text.split("\t")
+    if len(parts) != 3 or not WINDOW_ID.fullmatch(parts[1]):
+        raise WindowError(f"tmux did not name the window of pane {pane}")
+    return Where(*parts)

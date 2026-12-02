@@ -4,9 +4,9 @@ import shutil
 import tempfile
 from unittest import mock
 
-_TASKS_DIR = tempfile.mkdtemp(prefix="bkf-tasks-test-")
-atexit.register(shutil.rmtree, _TASKS_DIR, ignore_errors=True)
-os.environ["BKF_TASKS_DIR"] = _TASKS_DIR
+_STATE_DIR = tempfile.mkdtemp(prefix="bkf-state-test-")
+atexit.register(shutil.rmtree, _STATE_DIR, ignore_errors=True)
+os.environ["BKF_STATE_DIR"] = _STATE_DIR
 
 
 def pin_backend(test_case, backend="codex"):
