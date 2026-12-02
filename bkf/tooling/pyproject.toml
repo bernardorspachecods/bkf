@@ -80,4 +80,5 @@ py-modules = [
     "skills",
     "validate_bundle",
     "visual_diff",
+    "visual_report",
 ]
