@@ -85,5 +85,6 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [read_guard.py](/bkf/tooling/read_guard.py) — Denies the first whole-file read of a large Markdown document with a navigation map and returns the map's section links.
 - [log_entry.py](/bkf/tooling/log_entry.py) — Appends user ideas and feedback to the selected bundle's ideas or feedback file.
 - [visual_diff.py](/bkf/tooling/visual_diff.py) — Compares two folders of PNG captures for `bkf visual`: pairs them by relative path, classifies each image's pixel changes, and builds the diff images.
+- [bkf_visual.py](/bkf/tooling/bkf_visual.py) — Implements `bkf visual`: captures the antes and depois folders from each target's declared command, and writes the report of a target or of two folders.
 - [visual_report.py](/bkf/tooling/visual_report.py) — Writes the HTML report of two PNG capture folders, with the real-size image viewer and the `resumo.md` for agents.
 - [requirements.txt](/bkf/tooling/requirements.txt) — Declares YAML and Markdown parser dependencies for BKF tooling.

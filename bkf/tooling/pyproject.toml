@@ -79,6 +79,7 @@ py-modules = [
     "validate_skill_catalog",
     "skills",
     "validate_bundle",
+    "bkf_visual",
     "visual_diff",
     "visual_report",
 ]

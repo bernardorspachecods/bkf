@@ -16,6 +16,7 @@ tags: [bkf, tooling, installation, validation, map-inventory]
 | Move a file or folder and fix every link to it | [bkf mv](#bkf-mv) |
 | Fix links after files were moved by hand | [bkf relink](#bkf-relink) |
 | Find code comments that must be deleted or replaced by code | [bkf comments](#bkf-comments) |
+| Show a visible change as a before and after report | [bkf visual](#bkf-visual) |
 | Check or write the skill catalog | [bkf skills](#bkf-skills) |
 | Configure attached-text search | [search.yaml](#searchyaml) |
 | Record an idea or feedback entry | [bkf log](#bkf-log) |
@@ -384,6 +385,90 @@ or raises `Unfixable` with the reason; it reads no file.
 
 The module exposes `find_comments(root, paths)`, which returns the findings and
 raises `CommentsError` instead of printing or exiting.
+
+## bkf visual
+
+`bkf visual` writes one report of a visible change, in any repository: the
+captures before the change (`antes`) and after it (`depois`), compared image by
+image. The repository declares only how it captures; the command does the rest.
+
+```sh
+bkf visual capture antes|depois [--target NAME]... [--dir DIR]
+bkf visual report [--target NAME]... [--titulo T] [--notas FILE] [--dir DIR]
+bkf visual report --depois DIR [--antes DIR] [--escala 1|2] [--titulo T] [--notas FILE] [--out DIR | --dir DIR]
+```
+
+The declaration is the `visual` section of the repository's
+[`bkf.json`](/bkf/tooling/bkf-json.md), read from the top of the working tree:
+
+```json
+"visual": { "version": 1, "targets": { "<name>": { "capture": "<shell command>", "scale": 1 } } }
+```
+
+- `version` is `1`. The command refuses any other version. A change that breaks
+  existing declarations raises `version`, so an older command refuses the new
+  declarations instead of misreading them.
+- `targets` is a non-empty object. Each name is `[a-z0-9][a-z0-9-]*`; the name
+  becomes a folder, so no other name is accepted.
+- `capture` is a non-empty shell command, run with `bash -c` from the top of the
+  working tree.
+- `scale` is `1` or `2` and defaults to `1`: the number of image pixels per
+  screen point the capture was taken at (2 for a retina screen). The report's
+  real-size viewer divides each image by it.
+
+Any other key, a wrong type, a missing file or no `visual` section is an error
+(exit `2`) that names the file and the key. The file `.plan-run.json` is read the
+same way when `bkf.json` is absent.
+
+The capture command must write its PNG files into the folder in
+`BKF_VISUAL_DIR`, and it must exit non-zero when it fails. `BKF_VISUAL_SIDE` is
+`antes` or `depois`. Sub-folders inside `BKF_VISUAL_DIR` are allowed; every PNG
+under it is one image, identified by its relative path.
+
+Captures go under a base folder: `--dir DIR`, otherwise the folder of the task
+of this tmux window, `<tasks>/<task>/visual`. Without either, the command exits
+`1` and says to pass `--dir`. The folders are `<base>/antes/<target>/` and
+`<base>/depois/<target>/`, each holding the images and a `.scale` file. A
+capture empties its folder first. The reports go to `<base>/report/<target>/`,
+or to the `--out` folder (or `<base>/report/<name>/`) in the folder mode.
+
+`capture` runs each selected target in turn, `--target` limiting them. A target
+whose command fails or leaves no PNG is reported and the others still run; the
+command exits `1`.
+
+`report` writes, for each selected target with a `depois` folder, the HTML report
+and the summary. The title is `<repository> · <target>` unless `--titulo` is
+given; `--titulo` and `--notas` need exactly one selected target. A selected
+target without a `depois` folder is reported and the others still run; the
+command exits `1`.
+
+The folder mode, chosen by `--depois`, compares two folders without any
+declaration. `--antes` is optional: without it, the report only lists the images
+of `--depois`. `--target` is refused in this mode, and `--escala` is refused in
+the target mode. Without `--out`, the report goes to `<base>/report/<name>`, where
+`<name>` is the title's slug with `--titulo`, otherwise the slugs of the last two
+folder segments, joined with `__`.
+
+`--notas FILE` is a JSON object that maps a relative path, as in the capture
+folder, to a note. Any other content is an error (exit `2`) that names the file.
+
+The report files: `relatorio.html` is what a person opens: a summary of the
+totals and each changed image, shown beside its before and after, with a real-size
+viewer. `resumo.md` is the same content as text, for an agent to read.
+
+Each pair of images is classed by its changed pixels: a pixel counts as changed
+when a colour channel (alpha included) moves by more than 25 of 255. An image is
+`alterado` when at least 0.01% of its pixels changed, or when 8 or more changed
+pixels fall in one 16 × 16 window; otherwise it is `residual`, and the report
+lists it, with its count, among the images without differences. An image present
+on one side only, or with a different size, is listed as such and is not compared
+pixel by pixel. There is no anti-aliasing exclusion: captures from the same
+renderer rarely differ on glyph edges.
+
+Exit status: `0` when every target was captured or reported; `1` when a capture or
+a report failed, or a selected target had no `depois` folder, or there is no base
+folder; `2` for a usage or declaration error, including a bad title, note or
+scale, reported on standard error as `bkf visual: <message>`.
 
 ## bkf skills
 

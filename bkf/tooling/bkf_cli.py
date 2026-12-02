@@ -49,6 +49,12 @@ COMMANDS = {
         "after editing code, to find the comments to delete or to replace with code",
         "after editing code",
     ),
+    "visual": (
+        "bkf_visual",
+        "Capture before and after screenshots and write the visual-change report",
+        "to show a visible change: capture antes before the first edit, depois after, then report",
+        "after editing code",
+    ),
     "orient": (
         "orient",
         "Print session-start bundle orientation",
