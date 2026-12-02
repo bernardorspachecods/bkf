@@ -588,7 +588,8 @@ class LaunchTests(unittest.TestCase):
         notice = shlex.quote(str(task_prepare.notice_path(self.store, card.id)))
         copy = shlex.quote(str((self.store / card.id / "prompt.md").absolute()))
         cli = shlex.quote(str(Path(bkf_launch.__file__).resolve().with_name("bkf_cli.py")))
-        prepare = f"{shlex.quote(sys.executable)} {cli} task prepare {card.id}"
+        worktree = shlex.quote(card.worktree["path"])
+        prepare = f"{shlex.quote(sys.executable)} {cli} task prepare {card.id} --dir {worktree}"
         self.assertEqual(
             self.windows.calls[-1]["command"],
             f"{task_window.tag_command(card.id, os.environ)}; trap : INT; {prepare}; "
@@ -644,12 +645,9 @@ class LaunchTests(unittest.TestCase):
         cases = [
             ("handoff in a repository", self.repo, "h", []),
             ("task with nothing declared", self.repo, "u", ["--kind", "task"]),
-            ("declared task with worktree none", declared, "n", ["--kind", "task", "--worktree", "none"]),
             ("task whose launch is false", launch_off, "f", ["--kind", "task"]),
             ("task with prepare and copy but no launch", no_launch, "c", ["--kind", "task"]),
             ("task in a folder outside git", self.plain, "p", ["--kind", "task"]),
-            ("unit in a declared repository", declared, "k", ["--kind", "unit"]),
-            ("handoff in a declared repository", declared, "d", []),
         ]
         for name, directory, title, options in cases:
             with self.subTest(name):
@@ -684,7 +682,52 @@ class LaunchTests(unittest.TestCase):
             f"{task_window.tag_command(card.id, os.environ)}; trap : INT; "
             f"{shlex.quote(sys.executable)} "
         ), self.windows.calls[-1]["command"])
-        self.assertIn(f"task prepare {card.id}; ", self.windows.calls[-1]["command"])
+        self.assertIn(
+            f"task prepare {card.id} --dir {shlex.quote(card.worktree['path'])}; ",
+            self.windows.calls[-1]["command"],
+        )
+
+    def test_a_handoff_in_a_declared_plain_directory_prepares_in_that_directory(self) -> None:
+        declared = self.root / "declared"
+        make_declared_repo(declared, declaration(["true"]))
+        status, _, error = self.launch("claude", "--dir", str(declared), "--title", "Plain", "--kind", "handoff")
+        self.assertEqual((status, error), (0, ""))
+        card = self.only_task()
+        self.assertIsNone(card.worktree)
+        command = self.windows.calls[-1]["command"]
+        self.assertIn(f"trap : INT; {shlex.quote(sys.executable)} ", command)
+        self.assertIn(f"task prepare {card.id} --dir {shlex.quote(str(declared))}; ", command)
+        self.assertTrue(task_prepare.notice_path(self.store, card.id).exists())
+
+    def test_a_task_with_worktree_none_in_a_declared_directory_prepares_in_that_directory(self) -> None:
+        declared = self.root / "declared"
+        make_declared_repo(declared, declaration(["true"]))
+        status, _, error = self.launch("claude", "--dir", str(declared), "--title", "Unworked", "--kind", "task",
+                                       "--worktree", "none")
+        self.assertEqual((status, error), (0, ""))
+        card = self.only_task()
+        self.assertIsNone(card.worktree)
+        self.assertIn(f"task prepare {card.id} --dir {shlex.quote(str(declared))}; ",
+                      self.windows.calls[-1]["command"])
+
+    def test_a_subdirectory_of_a_declared_repository_prepares_in_that_subdirectory(self) -> None:
+        declared = self.root / "declared"
+        make_declared_repo(declared, declaration(["true"]))
+        sub = declared / "sub"
+        sub.mkdir()
+        status, _, error = self.launch("claude", "--dir", str(sub), "--title", "Sub", "--kind", "handoff")
+        self.assertEqual((status, error), (0, ""))
+        card = self.only_task()
+        self.assertIn(f"task prepare {card.id} --dir {shlex.quote(str(sub))}; ", self.windows.calls[-1]["command"])
+
+    def test_a_plain_directory_without_a_declaration_does_not_prepare(self) -> None:
+        for name, directory in (("undeclared", self.repo), ("outside-git", self.plain)):
+            with self.subTest(name):
+                status, _, error = self.launch("claude", "--dir", str(directory), "--title", name, "--kind", "handoff")
+                self.assertEqual((status, error), (0, ""))
+                card = self.titled(name)
+                self.assertNotIn("trap", self.windows.calls[-1]["command"])
+                self.assertFalse(task_prepare.notice_path(self.store, card.id).exists())
 
     def test_a_notice_joins_the_first_message_in_the_window_shell(self) -> None:
         def command(*arguments: str, prompt: str | None = None, session_id: str | None = None) -> str:

@@ -179,6 +179,13 @@ class RecordTests(TempStore):
         with self.assertRaises(CorruptTask):
             Task.from_json([], base["id"])
 
+    def test_a_stored_prompt_attention_still_reads_but_cannot_be_set(self) -> None:
+        base = self.make().to_json()
+        base["attention"] = {"reason": "prompt", "since": "2026-11-20T14:30:05Z", "note": "waiting for your reply"}
+        self.assertEqual(Task.from_json(base, base["id"]).attention["reason"], "prompt")
+        with self.assertRaises(InvalidValue):
+            set_attention(Task.from_json(base, base["id"]), "prompt", now=NOW)
+
     def test_unreadable_json_is_corrupt(self) -> None:
         task = self.make()
         (self.store / task.id / "task.json").write_text("{not json", encoding="utf-8")
@@ -265,12 +272,12 @@ class TransitionTests(unittest.TestCase):
 
     def test_set_and_clear_attention(self) -> None:
         task = self.task("working")
-        set_attention(task, "prompt", note="Needs an answer", now=NOW)
+        set_attention(task, "quota", note="Needs an answer", now=NOW)
         failed = self.task("failed")
         set_attention(failed, "launch-failed", note="boom", now=NOW)
         self.assertEqual(failed.attention["reason"], "launch-failed")
         set_attention(self.task("to-merge"), "merge-failed", note="late", now=NOW)
-        self.assertEqual(task.attention, {"reason": "prompt", "since": "2026-11-20T14:30:05Z", "note": "Needs an answer"})
+        self.assertEqual(task.attention, {"reason": "quota", "since": "2026-11-20T14:30:05Z", "note": "Needs an answer"})
         self.assertEqual(task.status, "working")
         clear_attention(task)
         self.assertIsNone(task.attention)

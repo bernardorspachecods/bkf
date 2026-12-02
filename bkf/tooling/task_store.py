@@ -20,7 +20,8 @@ from typing import Any, Callable, Iterator
 SCHEMA = 1
 KINDS = ("task", "handoff", "unit")
 STATUSES = ("todo", "working", "to-merge", "failed", "ended")
-REASONS = ("prompt", "quota", "launch-failed", "escalated", "paused", "merge-failed")
+REASONS = ("quota", "launch-failed", "escalated", "paused", "merge-failed")
+LEGACY_REASONS = ("prompt",)
 SESSION_KEYS = ("agent", "model", "effort", "reviewer", "tmux_session", "tmux_window", "claude_session_id")
 WORKTREE_KEYS = ("path", "branch", "head")
 ATTENTION_KEYS = ("reason", "since", "note")
@@ -431,7 +432,7 @@ def _problem(data: dict[str, Any], folder: str | None) -> str | None:
     if attention is not None:
         if not _has_keys(attention, ATTENTION_KEYS):
             return "attention has the wrong fields"
-        if attention["reason"] not in REASONS:
+        if attention["reason"] not in REASONS + LEGACY_REASONS:
             return f"unknown attention reason {attention['reason']!r}"
         if not _stamp_ok(attention["since"]) or not _opt_str(attention["note"]):
             return "attention has a bad since or note"

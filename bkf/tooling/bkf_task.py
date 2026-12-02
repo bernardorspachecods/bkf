@@ -81,6 +81,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     prepare = commands.add_parser("prepare", help="prepare the worktree of a task with what its repository declares")
     prepare.add_argument("id", metavar="ID", nargs="?", help="task id (default: the task of this window)")
+    prepare.add_argument("--dir", metavar="DIR", help="the directory to prepare (default: the task's worktree)")
 
     fail = commands.add_parser("fail", help="mark a task failed")
     fail.add_argument("id", metavar="ID", nargs="?", help="task id (default: the task of this window)")
@@ -329,7 +330,7 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(f"{prepared.path}\n{prepared.branch}")
         elif args.command == "prepare":
-            return task_prepare.prepare_task(store, _task_id(args.id))
+            return task_prepare.prepare_task(store, _task_id(args.id), tree=args.dir)
         elif args.command == "fail":
             _transition_result(
                 store, _task_id(args.id),

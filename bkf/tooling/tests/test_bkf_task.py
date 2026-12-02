@@ -376,11 +376,11 @@ class BkfTaskTests(unittest.TestCase):
 
     def test_attention_sets_and_clears(self) -> None:
         task_id = self.new()
-        status, _, error = self.run_task("attention", task_id, "--set", "prompt", "--note", "need a call")
+        status, _, error = self.run_task("attention", task_id, "--set", "quota", "--note", "need a call")
         self.assertEqual((status, error), (0, ""))
         task = task_store.read(self.store, task_id)
-        self.assertEqual((task.attention["reason"], task.attention["note"]), ("prompt", "need a call"))
-        self.assertIn("attention: prompt since", self.run_task("show", task_id)[1])
+        self.assertEqual((task.attention["reason"], task.attention["note"]), ("quota", "need a call"))
+        self.assertIn("attention: quota since", self.run_task("show", task_id)[1])
         self.assertEqual(self.run_task("attention", task_id, "--clear")[0], 0)
         self.assertIsNone(task_store.read(self.store, task_id).attention)
 
@@ -399,7 +399,7 @@ class BkfTaskTests(unittest.TestCase):
     def test_attention_needs_exactly_one_action(self) -> None:
         task_id = self.new()
         self.assertEqual(self.run_task("attention", task_id)[0], 2)
-        self.assertEqual(self.run_task("attention", task_id, "--set", "prompt", "--clear")[0], 2)
+        self.assertEqual(self.run_task("attention", task_id, "--set", "paused", "--clear")[0], 2)
         self.assertEqual(self.run_task("attention", task_id, "--clear", "--note", "x")[0], 2)
 
     def test_delete_removes_the_folder_and_refuses_an_unknown_id(self) -> None:

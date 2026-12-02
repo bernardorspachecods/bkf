@@ -16,85 +16,13 @@ from task_store import TaskError
 
 
 DEBUG_ENV = "BKF_HOOK_DEBUG_FILE"
-WAITING_KINDS = ("task", "handoff")
-MARK_REASON = "prompt"
-REPLY_NOTE = "waiting for your reply"
-APPROVAL_NOTE = "waiting for your approval"
-ANSWER_NOTE = "waiting for your answer"
-ERROR_NOTE = "stopped on an error"
-OWN_NOTES = (REPLY_NOTE, APPROVAL_NOTE, ANSWER_NOTE, ERROR_NOTE)
-QUESTION_TOOL = "AskUserQuestion"
-MARK_EVENTS = ("Stop", "StopFailure", "UserPromptSubmit", "PermissionRequest", "PreToolUse", "PostToolUse")
+TASK_EVENTS = ("UserPromptSubmit", "Stop", "PostToolUse")
 LEASE_EVENTS = ("PostToolUse", "Stop")
 SESSION_END = "SessionEnd"
 KEEPING_REASONS = ("clear", "resume")
 CODEX_FOLDER = ".codex"
 CODEX_EXEC = "exec"
 REAP_EVENTS = ("SessionStart", SESSION_END)
-IN_FLIGHT_KEYS = ("background_tasks", "session_crons")
-
-Plan = tuple[str, str | None]
-
-
-class _Unchanged(Exception):
-    pass
-
-
-def _plan(task: task_store.Task, event: str, data: Mapping[str, Any]) -> Plan | None:
-    if task.status != "working" or task.kind not in WAITING_KINDS:
-        return None
-    if event == "Stop":
-        if any(data.get(key) for key in IN_FLIGHT_KEYS):
-            return ("clear", None)
-        return ("set", REPLY_NOTE)
-    if event == "StopFailure":
-        return ("set", ERROR_NOTE)
-    if event == "PermissionRequest":
-        return ("set", APPROVAL_NOTE)
-    if event == "PreToolUse":
-        if data.get("tool_name") == QUESTION_TOOL:
-            return ("set", ANSWER_NOTE)
-        return ("clear", None)
-    if event in ("PostToolUse", "UserPromptSubmit"):
-        return ("clear", None)
-    return None
-
-
-def _is_own(attention: dict[str, Any] | None) -> bool:
-    return bool(attention) and attention.get("reason") == MARK_REASON and attention.get("note") in OWN_NOTES
-
-
-def _would_change(attention: dict[str, Any] | None, plan: Plan | None) -> bool:
-    if plan is None:
-        return False
-    if plan[0] == "clear":
-        return _is_own(attention)
-    if attention is None:
-        return True
-    return _is_own(attention) and attention.get("note") != plan[1]
-
-
-def _apply(task: task_store.Task, plan: Plan) -> None:
-    if plan[0] == "clear":
-        task_store.clear_attention(task)
-    else:
-        task_store.set_attention(task, MARK_REASON, note=plan[1], now=None)
-
-
-def _mark(store: Path, task_id: str, event: str, data: Mapping[str, Any]) -> None:
-    def change(task: task_store.Task) -> None:
-        plan = _plan(task, event, data)
-        if not _would_change(task.attention, plan):
-            raise _Unchanged()
-        _apply(task, plan)
-
-    try:
-        task = task_store.read(store, task_id)
-        if not _would_change(task.attention, _plan(task, event, data)):
-            return
-        task_store.update(store, task_id, change)
-    except (_Unchanged, TaskError, OSError, UnicodeError):
-        return
 
 
 def _renew_lease(store: Path, task_id: str, environ: Mapping[str, str]) -> None:
@@ -165,13 +93,12 @@ def _run(env: Mapping[str, str], stream: TextIO | None) -> None:
             return
         task_session.session_end(store, env)
         _reap(store, env, data.get("cwd"))
-    elif event in MARK_EVENTS:
+    elif event in TASK_EVENTS:
         if event == "UserPromptSubmit":
             task_session.first_prompt(store, env, data.get("prompt"))
         task_id = task_window.current_task(env)
         if task_id is None:
             return
-        _mark(store, task_id, event, data)
         if event in LEASE_EVENTS:
             _renew_lease(store, task_id, env)
 

@@ -521,8 +521,7 @@ group targets Claude Code only. A tool whose folder is missing is skipped.
   copies `default_rules.txt` to that path only when it does not exist, and never
   overwrites or edits an existing file.
 - **task** registers, for Claude Code and Codex, a `SessionStart`, a
-  `UserPromptSubmit`, a `Stop`, a `PostToolUse` and a `PreToolUse` hook (all
-  tools); for Claude Code also a `PermissionRequest`, a `StopFailure` and a
+  `UserPromptSubmit`, a `Stop` and a `PostToolUse` hook; for Claude Code also a
   `SessionEnd` hook. All run `bkf hooks run task`. The hook finds the task of
   the session from its tmux window (see [Task identity](#task-identity)). It
   never prints on any event: nothing it does reaches the agent's context.
@@ -539,26 +538,9 @@ group targets Claude Code only. A tool whose folder is missing is skipped.
   when the window's task holds it and the lease is more than a minute old (see
   [bkf merge](#bkf-merge)). Nothing else changes with those events.
 
-  The hook keeps its own mark on the task: attention reason `prompt` with one of
-  four notes. It applies only to a task that is `working` and of kind `task` or
-  `handoff`; other tasks are left alone.
-
-  | Event | Effect on the task |
-  | --- | --- |
-  | `Stop`, with `background_tasks` and `session_crons` both empty or absent | set `waiting for your reply` |
-  | `Stop`, with either list non-empty | clear the hook's own mark; set nothing |
-  | `PermissionRequest` | set `waiting for your approval` |
-  | `PreToolUse` with `tool_name` `AskUserQuestion` | set `waiting for your answer` |
-  | `PreToolUse` with any other tool, `PostToolUse` (any tool), `UserPromptSubmit` | clear the hook's own mark |
-  | `StopFailure` (the turn ended on an API error) | set `stopped on an error` |
-
-  Setting replaces the hook's own mark when its note differs, and does nothing
-  to any other attention: a `prompt` with another note, or another reason. Clearing
-  touches only the hook's own mark. So a session that ends its turn to wait for
-  background work never shows as waiting, and a session that resumes clears its
-  mark when its first tool call starts. The hook changes the task through the store's
-  locked helpers, as `bkf task attention` does; an event that changes nothing
-  does not take the lock. With `BKF_HOOK_DEBUG_FILE` set, the hook also appends each raw
+  The hook never sets or clears attention. Tasks written before this was removed
+  may still carry the attention reason `prompt`; the store reads it, and nothing
+  sets it. With `BKF_HOOK_DEBUG_FILE` set, the hook also appends each raw
   input to that file as one line, to read a real payload; nothing sets it by
   default. The hook always exits 0; errors are swallowed.
 
@@ -595,8 +577,6 @@ group targets Claude Code only. A tool whose folder is missing is skipped.
   - On every `SessionStart` and `SessionEnd` (other than the clear and resume
     ends), after its own work, the hook runs [`bkf task reap`](#bkf-task-reap) and
     swallows any failure.
-  - The mark events act on the window's task, whether it was launched or made by
-    the hook.
 - **check** registers a `SessionStart` hook that records a git snapshot,
   a `PostToolUse` hook that records files written by editing tool calls
   (`Edit`, `Write`, `NotebookEdit`, `MultiEdit`, `apply_patch`), and a `Stop`
@@ -814,7 +794,12 @@ group targets Claude Code only. A tool whose folder is missing is skipped.
 `install` previews by default and prints one line per script and registration
 as `ok`, `missing`, or `differs`; `--write` applies it. Other settings and
 hooks in the files are kept, an entry that is already current is left alone,
-and an unreadable file stops the command before anything is written. After
+and an unreadable file stops the command before anything is written. The one
+removal is for the task hook: a `bkf hooks run task` entry on an event that the
+task group no longer registers (`PreToolUse`, `PermissionRequest` and `StopFailure`,
+left by earlier versions) is shown as `remove` and deleted by `--write`, in both
+tools' files, when the task group is installed (`--only task` or no `--only`). Other
+tools' entries on those events are kept, and a second run changes nothing. After
 `install --write`, each registered command is run with harmless probe input;
 any failed probe is printed as `broken` and makes the command return 1. `status`
 runs the same probes for existing entries. A probe checks the installed command
@@ -1199,7 +1184,7 @@ bkf task output [ID] [--lines N]
 bkf task send [ID] (--text T | --message-file F|-) [--no-enter]
 bkf task start ID [--agent A] [--model M] [--effort E] [--reviewer R] [--tmux-session S] [--tmux-window W] [--worktree PATH] [--branch B] [--run-dir D]
 bkf task worktree ID [--base REV] [--json]
-bkf task prepare [ID]
+bkf task prepare [ID] [--dir DIR]
 bkf task fail [ID] [--exit N] [--note T]
 bkf task reap [--dry-run] [--json]
 bkf task attention [ID] (--set REASON [--note T] | --clear)
@@ -1280,8 +1265,9 @@ task is one that needs its owner); `--clear` is always allowed. `delete` removes
 the folder whatever its status; no command closes a task for a session. A transition that is not
 allowed is refused.
 
-The attention reasons are `prompt`, `quota`, `launch-failed`, `escalated`,
-`paused` and `merge-failed`. A plan run sets `escalated` on a unit
+The attention reasons are `quota`, `launch-failed`, `escalated`,
+`paused` and `merge-failed`. A task stored with the old reason `prompt` still
+reads, but `--set prompt` is refused and nothing sets it. A plan run sets `escalated` on a unit
 or run that needs its coordinator (blocked, escalated, takeover or stopped; the
 note says which) and `paused` on a run that waits for its owner at a checkpoint,
 such as a finished run's report or a delegate's finished work. The merge queue
@@ -1384,11 +1370,15 @@ Output is the path on the first line and the branch on the second, or with
 `--json` one object `{"path", "branch", "created"}`. A worktree already created is
 never removed on a later failure.
 
-**Prepare.** Prepares the worktree of the task with what its repository declares in
+**Prepare.** Prepares a directory with what its repository declares in
 `.plan-run.json` at `HEAD`: the `worktree.prepare` commands, run through the
-harness (`launch-declared`, then `prepare --launch`) in the task's recorded
-worktree, and never `worktree.copy`. The task must have a worktree whose folder
-exists, and its status is not checked or changed. Nothing declared exits `0` with
+harness (`launch-declared`, then `prepare --launch`) in that directory, and never
+`worktree.copy`. The directory is `--dir DIR` when given, else the task's recorded
+worktree. The declaration is read from the git top level of the directory, so a
+subdirectory of a repository uses the repository's file, and the commands run in the
+directory itself. A directory outside git has no declaration and nothing runs. The
+task must have a worktree whose folder exists when `--dir` is not given, or the
+`--dir` folder must exist; its status is not checked or changed. Nothing declared exits `0` with
 `nothing to prepare`. Each run starts from an empty `<store>/<id>/prepare` folder;
 attempt N's harness output goes to `prepare/attempt-N`, and its gate log is
 `prepare/attempt-N/prepare/gate.md`. A run that passes deletes the task's
@@ -1400,7 +1390,9 @@ wait. An attempt is not run again when a command of it timed out, when it left n
 fails writes that notice and exits `1`: a short English note for the agent, with
 what failed (each failed command with its exit code, or `timed out after N seconds`,
 or the error text when no command ran), the number of attempts, the gate log of the
-last attempt that has a `gate.md` when there is one, and what to do next. Ctrl-C,
+last attempt that has a `gate.md` when there is one, and what to do next. The
+command in that notice repeats `--dir DIR` when the directory is not the task's
+recorded worktree. Ctrl-C,
 in a command or in a wait, ends the preparation: the command waits for the harness
 to end, writes a notice whose cause is `interrupted with Ctrl-C` and which says the
 user skipped the preparation, and exits `130` with no traceback; a second Ctrl-C
@@ -1637,8 +1629,8 @@ to `none` otherwise and without a task. `auto` calls `bkf task worktree` through
 `task_worktree.prepare`. A repository that is not a git repository falls back to
 `none` silently. A failed task is prepared like any other task, and it is reused
 through `prepare`, which reuses it on its branch or creates it. The session works in the
-worktree, or in `--dir`. A repository that declares a preparation has it run in the
-worktree before the agent starts (see **Preparation**).
+worktree, or in `--dir`. The session directory is prepared before the agent starts
+when it declares a preparation, whether it is a worktree or `--dir` (see **Preparation**).
 
 **Prompt.** With a task, the prompt is saved as the task's `prompt.md`, and the
 window reads that copy. Without a task, a path is used as an absolute path, and
@@ -1652,11 +1644,15 @@ Codex: `codex [-m M] [-c 'model_reasoning_effort="E"'] "$(cat '<prompt>')"`. Eac
 value is shell-quoted. The prompt is expanded by the window's shell, because a
 typed line of tens of KB overflows the terminal.
 
-**Preparation.** A task with a worktree whose repository declares a preparation
-(`task_prepare.declared`: the `.plan-run.json` at HEAD sets `worktree.launch` to true and
-lists `worktree.prepare` commands; a file that is invalid, or a git failure, counts as
-declared, so that the window shows the error) gets the window's command `trap : INT; bkf task prepare ID;`
-before the agent. The trap keeps the command list going on Ctrl-C; without it zsh ends
+**Preparation.** A launch with a task (`--no-task` is never prepared, and
+its command is the one without a preparation) whose session directory (the worktree,
+or `--dir`) declares a preparation gets the window's command
+`trap : INT; bkf task prepare ID --dir DIR;` before the agent. The declaration is
+`task_prepare.declared(DIR)`: the `.plan-run.json` at the git top level of `DIR`
+sets `worktree.launch` to true and lists `worktree.prepare` commands. A file that
+is invalid counts as declared, so that the window shows the error. A directory outside
+git, or a repository whose `HEAD` cannot be listed, does not. A declared directory is prepared on
+every launch: nothing is stamped or checked for an earlier install. The trap keeps the command list going on Ctrl-C; without it zsh ends
 the list and the agent never opens. The `bkf task prepare` run is this Python and this
 checkout's `bkf_cli.py`. Before the window opens, the launch writes the task's
 `prepare-notice.md` as pending, so a window killed during the preparation leaves one.

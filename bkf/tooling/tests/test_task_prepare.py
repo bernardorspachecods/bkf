@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -258,9 +259,44 @@ class PrepareTests(unittest.TestCase):
     def test_declared_is_true_for_a_declaration_and_for_a_failure(self) -> None:
         self.declare(declaration(["true"]))
         self.assertTrue(task_prepare.declared(str(self.repo)))
+
+    def test_declared_reads_the_repository_of_a_subdirectory(self) -> None:
+        self.declare(declaration(["true"]))
+        sub = self.repo / "sub"
+        sub.mkdir()
+        self.assertTrue(task_prepare.declared(str(sub)))
+
+    def test_dir_prepares_that_folder_without_a_worktree(self) -> None:
+        self.declare(declaration(["touch marked.txt"]))
+        task = self.new_task()
+        status, _, error = self.run_task("prepare", task.id, "--dir", str(self.repo))
+        self.assertEqual((status, error), (0, ""))
+        self.assertTrue((self.repo / "marked.txt").is_file())
+        self.assertFalse(self.notice_of(task).exists())
+
+    def test_dir_that_is_missing_is_refused(self) -> None:
+        self.declare(declaration(["true"]))
+        task = self.new_task()
+        status, _, error = self.run_task("prepare", task.id, "--dir", str(self.root / "missing"))
+        self.assertEqual(status, 1)
+        self.assertTrue(error.startswith("bkf task: the directory of task"), error)
+
+    def test_failed_notice_repeats_the_dir_only_when_there_is_no_recorded_worktree(self) -> None:
+        self.declare(declaration(["false"]))
+        task = self.new_task()
+        self.run_task("prepare", task.id, "--dir", str(self.repo))
+        text = self.notice_of(task).read_text(encoding="utf-8")
+        self.assertIn(f"run \"bkf task prepare {task.id} --dir {shlex.quote(str(self.repo))}\" again", text)
+        worktree_task = self.task_with_worktree("Worktree")
+        self.run_task("prepare", worktree_task.id)
+        text = self.notice_of(worktree_task).read_text(encoding="utf-8")
+        self.assertIn(f'run "bkf task prepare {worktree_task.id}" again', text)
+
+    def test_declared_is_false_for_an_empty_folder_that_is_not_a_repository(self) -> None:
         plain = self.root / "plain"
         plain.mkdir()
-        self.assertTrue(task_prepare.declared(str(plain)))
+        with patch.object(task_prepare, "_harness", side_effect=AssertionError("the harness ran")):
+            self.assertFalse(task_prepare.declared(str(plain)))
 
     def test_command_with_quotes_spaces_and_dollar_runs_verbatim(self) -> None:
         self.declare(declaration(["printf '%s\\n' 'a \"b\" $HOME' > 'out file.txt'"]))

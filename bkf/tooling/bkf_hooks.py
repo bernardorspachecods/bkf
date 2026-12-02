@@ -20,6 +20,7 @@ import context_hook
 SCRIPT_NAME = "mode.py"
 HOOK_NAMES = ("modes", "orient", "check", "log", "rules", "task", "guard", "audit", "tabname", "sources", "context", "comments")
 EDIT_TOOLS = "Edit|Write|NotebookEdit|MultiEdit|apply_patch"
+TASK_OWNER = re.compile(r"(^|/)bkf hooks run task$")
 TIMEOUT = 10
 RULES_LIMIT = 4000
 INTERACTIVE_PREFIX = "[interactive] "
@@ -102,11 +103,8 @@ def registrations(home: Path, only: str | None) -> list[Registration]:
     tabname_owner = re.compile(r"(^|/)bkf hooks run tabname$")
     wanted += [Registration("tabname", event, None, tabname, tabname_owner) for event in ("SessionStart", "UserPromptSubmit", "Stop")]
     task = f"{bkf_command(home)} hooks run task"
-    task_owner = re.compile(r"(^|/)bkf hooks run task$")
+    task_owner = TASK_OWNER
     wanted += [Registration("task", event, None, task, task_owner) for event in ("UserPromptSubmit", "Stop", "PostToolUse")]
-    wanted.append(Registration("task", "PreToolUse", None, task, task_owner))
-    wanted.append(Registration("task", "PermissionRequest", None, task, task_owner, claude_only=True))
-    wanted.append(Registration("task", "StopFailure", None, task, task_owner, claude_only=True))
     wanted.append(Registration("task", "SessionEnd", None, task, task_owner, claude_only=True))
     sources = f"{bkf_command(home)} hooks run sources"
     sources_owner = re.compile(r"(^|/)bkf hooks run sources$")
@@ -172,6 +170,39 @@ def apply_registration(config: dict, registration: Registration) -> None:
         return
     entry = {"type": "command", "command": registration.command, "timeout": registration.timeout}
     _append_group(config, registration, entry)
+
+
+def _remove_stale_task_entries(config: dict, target: Target, wanted_events: set[str], lines: list[str]) -> bool:
+    hooks = config.get("hooks")
+    if not isinstance(hooks, dict):
+        return False
+    removed = False
+    for event in list(hooks):
+        groups = hooks[event]
+        if event in wanted_events or not isinstance(groups, list):
+            continue
+        event_removed = False
+        for group in list(groups):
+            entries = group.get("hooks") if isinstance(group, dict) else None
+            if not isinstance(entries, list):
+                continue
+            group_removed = False
+            for entry in list(entries):
+                if not isinstance(entry, dict) or entry.get("type") != "command":
+                    continue
+                command = entry.get("command", "")
+                if not isinstance(command, str) or not TASK_OWNER.search(command):
+                    continue
+                entries.remove(entry)
+                lines.append(f"{'remove':<8} {target.name:<7} {event:<17} {command}")
+                group_removed = True
+            if group_removed and not entries:
+                groups.remove(group)
+            event_removed |= group_removed
+        if event_removed and not groups:
+            del hooks[event]
+        removed |= event_removed
+    return removed
 
 
 def _append_group(config: dict, registration: Registration, entry: dict) -> None:
@@ -336,6 +367,11 @@ def report(
             if state != "ok":
                 apply_registration(config, registration)
                 changed = True
+        if only in (None, "task"):
+            wanted_task_events = {item.event for item in registrations_for_target if item.hook == "task"}
+            stale = _remove_stale_task_entries(config, target, wanted_task_events, lines)
+            current &= not stale
+            changed |= stale
         if target.name == "claude" and context_values is not None:
             expected = {
                 "autoCompactEnabled": True,

@@ -168,12 +168,12 @@ def _launch(args: argparse.Namespace, store: Path) -> int:
 
         prompt_path = _prompt_path(store, card, args, prompt_text)
 
-        prepare = card is not None and worktree is not None and task_prepare.declared(card.repo)
+        prepare = card is not None and task_prepare.declared(session_dir)
         notice = str(task_prepare.notice_path(store, card.id)) if prepare else None
         claude_session_id = str(uuid.uuid4()) if card is not None and args.agent == "claude" else None
         command = _command(args, prompt_path, session_id=claude_session_id, notice=notice)
         if prepare:
-            command = f"trap : INT; {_prepare_command(card.id)}; {command}"
+            command = f"trap : INT; {_prepare_command(card.id, session_dir)}; {command}"
         if card is not None:
             command = f"{task_window.tag_command(card.id, os.environ)}; {command}"
 
@@ -183,7 +183,7 @@ def _launch(args: argparse.Namespace, store: Path) -> int:
         if args.delegated:
             environment[DELEGATED_ENV] = "1"
         if prepare:
-            task_prepare.write_pending_notice(store, card)
+            task_prepare.write_pending_notice(store, card, session_dir)
             if task_prepare.TIMEOUT_VARIABLE in os.environ:
                 environment[task_prepare.TIMEOUT_VARIABLE] = os.environ[task_prepare.TIMEOUT_VARIABLE]
         window_name = args.window or (card.title if card is not None else None)
@@ -315,9 +315,10 @@ def _prompt_path(store: Path, card: Task | None, args: argparse.Namespace, text:
     return path
 
 
-def _prepare_command(task_id: str) -> str:
+def _prepare_command(task_id: str, directory: str) -> str:
     cli = str(Path(__file__).resolve().with_name("bkf_cli.py"))
-    return " ".join(shlex.quote(word) for word in (sys.executable, cli, "task", "prepare", task_id))
+    words = (sys.executable, cli, "task", "prepare", task_id, "--dir", directory)
+    return " ".join(shlex.quote(word) for word in words)
 
 
 def _command(args: argparse.Namespace, prompt_path: str | None, session_id: str | None = None,
