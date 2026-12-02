@@ -21,6 +21,8 @@ Each section is one tool's contract; the document named here owns it.
   [the script run](/agent-skills/skills/agentic-work/script-run.md#the-bridge).
 - `comments`: the paths `bkf comments` and the comments hook pass over. Owned by
   [the commands](/bkf/tooling/commands.md#bkf-comments).
+- `visual`: how the repository captures the screens `bkf visual` compares. Owned by
+  [the commands](/bkf/tooling/commands.md#bkf-visual).
 
 ## Changing it
 

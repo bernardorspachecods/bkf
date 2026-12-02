@@ -28,4 +28,8 @@ description: "Use whenever you write or fix code: the principles for building it
 - Explain a number before acting on it. Before measuring, write down the result that would change the decision; after, rule out what else the number could be measuring.
 - What code cannot decide is reported as unverified, not passed. Report what ran and what came out, failures included.
 - Wait for a long command once: start it in the background and let its exit notify you. When several must run, chain them into that one command instead of starting several in the background, so you are woken once, when there is something to act on.
+- A change people see (an app screen, a page) is shown with [bkf visual](../../../bkf/tooling/commands.md#bkf-visual): `capture antes` before the first edit, `capture depois` when done, then `report`.
+  - Deliver only the `relatorio.html` path the report prints: never loose images, a PDF, a markdown report or a montage from your own script.
+  - A repository whose `bkf.json` has no `visual` section uses the folder mode (`report --antes … --depois …`) on captures made however the repository can.
+  - Parallel units and sandboxed agents pass their own `--dir`, so their captures do not overwrite each other's.
 - Exempt: prototypes, exploration, documentation, visual experiments, trivial config.
