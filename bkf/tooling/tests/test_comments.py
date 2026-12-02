@@ -231,6 +231,9 @@ class CommentsTests(unittest.TestCase):
             "/* webpackChunkName: \"chunk\" */",
             "// Stryker disable all",
             "/* v8 ignore next */",
+            "// nosemgrep",
+            "// nosemgrep: javascript.express.security.cors-misconfiguration.cors-misconfiguration -- reason",
+            "// gitleaks:allow",
         ])
 
     def test_swift_tool_directives_in_their_real_forms_are_allowed(self) -> None:
@@ -283,6 +286,8 @@ class CommentsTests(unittest.TestCase):
             "// @ts-nocheck",
             "// prettier-ignored text",
             "// eslint-disable: no",
+            "// nosemgrepped",
+            "// gitleaks:allowed",
         ])
 
     def test_link_with_prose_is_reported(self) -> None:

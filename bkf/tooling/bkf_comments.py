@@ -67,6 +67,8 @@ TOOL_DIRECTIVES = tuple(
         r"@ts-expect-error(?=[\s:]|$)",
         r"@ts-check(?=\s|$)",
         r"noqa(?=[\s:]|$)",
+        r"nosemgrep(?=[\s:]|$)",
+        r"gitleaks:allow(?=\s|$)",
         r"pragma: no (?:cover|branch)(?=\s|$)",
         r"pyright:\s*(?:ignore(?:\[[^\]]*\])?|basic|strict|[A-Za-z]\w*=\S+)(?=\s|$)",
         r"mypy:\s*[A-Za-z][\w-]*(?:=\S+)?$",
