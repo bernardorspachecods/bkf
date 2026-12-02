@@ -12,8 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import bkf_common
-import task_store
-import task_window
+import bkf_store
 import visual_diff
 import visual_report
 
@@ -131,14 +130,14 @@ def _selected(declared: dict[str, Target], names: list[str] | None) -> list[Targ
     return [declared[name] for name in dict.fromkeys(names)]
 
 
-def _base(args: argparse.Namespace, environ: Mapping[str, str], hint: str) -> Path:
+def _base(args: argparse.Namespace, environ: Mapping[str, str]) -> Path:
     if args.dir is not None:
         return Path(args.dir).absolute()
-    store = task_store.store_dir(environ)
-    task = task_window.live_task(store, environ)
-    if task is None:
-        raise VisualError(f"no task in this window: {hint}", 1)
-    return store / task / "visual"
+    try:
+        root = _git_root()
+    except VisualError:
+        raise VisualError("not inside a git repository: pass --dir DIR or --out DIR") from None
+    return bkf_store.store_dir(environ) / "visual" / bkf_store.repo_key(str(root.resolve()))
 
 
 def _capture_target(root: Path, base: Path, side: str, target: Target, environ: Mapping[str, str]) -> tuple[int, Path]:
@@ -162,7 +161,7 @@ def _capture_target(root: Path, base: Path, side: str, target: Target, environ: 
 def _capture(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
     root = _git_root()
     targets = _selected(_declared(root), args.target)
-    base = _base(args, environ, "pass --dir DIR")
+    base = _base(args, environ)
     status = 0
     for target in targets:
         try:
@@ -196,7 +195,7 @@ def _scale(folder: Path) -> int:
 
 
 def _repo_name(root: Path) -> str:
-    main = task_store.git_repo(root)
+    main = bkf_store.git_repo(root)
     if main is None:
         raise VisualError("cannot find the main checkout of the repository", 1)
     return Path(main).name
@@ -208,7 +207,7 @@ def _report_targets(args: argparse.Namespace, environ: Mapping[str, str]) -> int
     if (args.titulo is not None or args.notas is not None) and len(chosen) != 1:
         raise VisualError("--titulo and --notas need exactly one --target")
     notes = _notes(args.notas) if args.notas is not None else None
-    base = _base(args, environ, "pass --dir DIR")
+    base = _base(args, environ)
     repo = _repo_name(root)
     status = 0
     for target in chosen:
@@ -251,7 +250,7 @@ def _report_folder(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
     if args.out is not None:
         out = Path(args.out).absolute()
     else:
-        base = _base(args, environ, "pass --dir DIR or --out DIR")
+        base = _base(args, environ)
         folders = [folder for folder in (antes, depois) if folder is not None]
         name = visual_diff.slug(args.titulo) if args.titulo is not None else _folder_name(folders)
         out = base / REPORT_FOLDER / name

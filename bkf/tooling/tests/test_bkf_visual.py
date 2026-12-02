@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
+import bkf_store
 import bkf_visual
 import visual_report
 
@@ -42,20 +43,15 @@ class BKFVisualTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name).resolve()
-        self.store = self.root / "store"
+        self.state = self.root / "state"
         self.repo = self.root / "repo"
         self.base = self.root / "base"
         self.repo.mkdir()
         subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
 
-        environment = patch.dict(os.environ, {"BKF_TASKS_DIR": str(self.store)})
+        environment = patch.dict(os.environ, {"BKF_STATE_DIR": str(self.state)})
         environment.start()
         self.addCleanup(environment.stop)
-        for name in ("TMUX_PANE", "TMUX", "BKF_TMUX_SOCKET"):
-            os.environ.pop(name, None)
-        live = patch("task_window.live_task", return_value=None)
-        self.live = live.start()
-        self.addCleanup(live.stop)
 
         previous = os.getcwd()
         os.chdir(self.repo)
@@ -185,31 +181,36 @@ class BKFVisualTest(unittest.TestCase):
         self.assertEqual((status, error), (0, ""))
         self.assertTrue((self.base / "antes" / "pagina" / "shot.png").is_file())
 
-    def test_no_base_folder_exits_one_and_says_how_to_pass_one(self) -> None:
+    def test_default_base_is_under_the_state_folder_and_differs_per_worktree(self) -> None:
         self.two_targets()
+        git = ["git", "-C", str(self.repo), "-c", "user.name=bkf", "-c", "user.email=bkf@example.invalid"]
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "base"], check=True)
+        worktree = self.root / "worktree"
+        subprocess.run([*git, "worktree", "add", "-q", "--detach", str(worktree)], check=True)
+        self.addCleanup(subprocess.run, ["git", "-C", str(self.repo), "worktree", "remove", "--force", str(worktree)], check=False)
+        (worktree / "bkf.json").write_text((self.repo / "bkf.json").read_text(encoding="utf-8"), encoding="utf-8")
 
-        status, out, error = self.run_visual("capture", "antes")
-        self.assertEqual((status, out), (1, ""))
-        self.assertIn("--dir", error)
+        bases = []
+        for folder in (self.repo, worktree):
+            os.chdir(folder)
+            status, out, error = self.run_visual("capture", "antes")
+            self.assertEqual((status, error), (0, ""))
+            base = self.state / "visual" / bkf_store.repo_key(str(folder.resolve()))
+            self.assertTrue((base / "antes" / "pagina" / "shot.png").is_file())
+            bases.append(base)
+        os.chdir(self.repo)
 
-        status, out, error = self.run_visual("report")
-        self.assertEqual((status, out), (1, ""))
-        self.assertIn("--dir", error)
+        self.assertNotEqual(bases[0], bases[1])
 
+    def test_folder_mode_outside_a_git_repository_needs_out_or_dir(self) -> None:
         paint(self.root / "lado" / "depois", "tela.png")
+        os.chdir(self.root)
+
         status, out, error = self.run_visual("report", "--depois", str(self.root / "lado" / "depois"))
-        self.assertEqual((status, out), (1, ""))
+
+        self.assertEqual((status, out), (2, ""))
+        self.assertIn("--dir", error)
         self.assertIn("--out", error)
-
-    def test_task_of_the_window_gives_the_base_folder(self) -> None:
-        self.two_targets()
-        self.live.return_value = "tarefa-1"
-
-        status, _, error = self.run_visual("capture", "antes")
-
-        self.assertEqual((status, error), (0, ""))
-        self.live.assert_called_once()
-        self.assertTrue((self.store / "tarefa-1" / "visual" / "antes" / "pagina" / "shot.png").is_file())
 
     def test_target_report_writes_files_with_scale_and_default_title(self) -> None:
         self.two_targets()

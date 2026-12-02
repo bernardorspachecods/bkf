@@ -419,9 +419,12 @@ The capture command must write its PNG files into the folder in
 `antes` or `depois`. Sub-folders inside `BKF_VISUAL_DIR` are allowed; every PNG
 under it is one image, identified by its relative path.
 
-Captures go under a base folder: `--dir DIR`, otherwise the folder of the task
-of this tmux window, `<tasks>/<task>/visual`. Without either, the command exits
-`1` and says to pass `--dir`. The folders are `<base>/antes/<target>/` and
+Captures go under a base folder: `--dir DIR`, otherwise `<state>/visual/<key>/`,
+one per worktree: `<state>` is the state folder of the other commands
+(`BKF_STATE_DIR`, default `~/.local/state/bkf`), and `<key>` names the git
+checkout the command runs in, so parallel units in their own worktrees never
+overwrite each other. An agent whose sandbox cannot write the state folder passes
+`--dir` inside its worktree. The folders are `<base>/antes/<target>/` and
 `<base>/depois/<target>/`, each holding the images and a `.scale` file. A
 capture empties its folder first. The reports go to `<base>/report/<target>/`,
 or to the `--out` folder (or `<base>/report/<name>/`) in the folder mode.
@@ -460,9 +463,10 @@ pixel by pixel. There is no anti-aliasing exclusion: captures from the same
 renderer rarely differ on glyph edges.
 
 Exit status: `0` when every target was captured or reported; `1` when a capture or
-a report failed, or a selected target had no `depois` folder, or there is no base
-folder; `2` for a usage or declaration error, including a bad title, note or
-scale, reported on standard error as `bkf visual: <message>`.
+a report failed, or a selected target had no `depois` folder; `2` for a usage or declaration error,
+including a bad title, note or scale, or a folder-mode run outside a git
+repository without `--out` or `--dir`, reported on standard error as
+`bkf visual: <message>`.
 
 ## bkf skills
 
