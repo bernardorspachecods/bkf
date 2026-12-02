@@ -26,7 +26,7 @@ It contains only package metadata and supported runtime metadata derived from th
 | [session-export](skills/session-export/SKILL.md) | Export chosen Claude Code or Codex sessions to readable files with what the chat itself does not show (tokens per turn, models, what woke each turn, messages between sessions), to analyze how skills and instructions behave. Use only when the user asks to export or analyze specific sessions; do not use to summarize a conversation or to export sessions on your own initiative. | yes |
 | [session-review](skills/session-review/SKILL.md) | Find the costliest recent Claude Code sessions and name up to 3 problems in each, with evidence and a fix. Use only when the user asks what wasted tokens or went wrong in their recent sessions. Do not use to export a session's data (use session-export) or to audit what one task read (use retrieval-chat-audit). | yes |
 | [skill-authoring](skills/skill-authoring/SKILL.md) | Create and maintain agent skills. |  |
-| [software-factory](skills/software-factory/SKILL.md) | Apply the software factory library to the current repository: see what it lacks for agents to work and verify on their own, agree where to start, clean an area, and report what the library missed. Use only when the user invokes it. | yes |
+| [software-factory](skills/software-factory/SKILL.md) | Apply the software factory library to the current repository: see what it lacks for agents to work and verify on their own, agree where to start, clean an area, prune its documents, and report what the library missed. Use only when the user invokes it. | yes |
 | [watch](skills/watch/SKILL.md) | Watch a video (URL or local path). Downloads with yt-dlp, extracts auto-scaled frames with ffmpeg, pulls the transcript from captions (or local WhisperX / cloud Whisper fallback), and hands the result to the agent so it can answer questions about what's in the video. With a Gemini API key, Google's agentic video model watches the full video instead. |  |
 
 ## agentic-work
@@ -220,7 +220,7 @@ It contains only package metadata and supported runtime metadata derived from th
 
 ## software-factory
 
-- Description: Apply the software factory library to the current repository: see what it lacks for agents to work and verify on their own, agree where to start, clean an area, and report what the library missed. Use only when the user invokes it.
+- Description: Apply the software factory library to the current repository: see what it lacks for agents to work and verify on their own, agree where to start, clean an area, prune its documents, and report what the library missed. Use only when the user invokes it.
 - Package: [`agent-skills/skills/software-factory`](skills/software-factory/SKILL.md)
 - Runtime metadata: `present`
 - Supported UI metadata:

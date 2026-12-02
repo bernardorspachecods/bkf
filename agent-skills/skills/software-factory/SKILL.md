@@ -1,6 +1,6 @@
 ---
 name: software-factory
-description: "Apply the software factory library to the current repository: see what it lacks for agents to work and verify on their own, agree where to start, clean an area, and report what the library missed. Use only when the user invokes it."
+description: "Apply the software factory library to the current repository: see what it lacks for agents to work and verify on their own, agree where to start, clean an area, prune its documents, and report what the library missed. Use only when the user invokes it."
 disable-model-invocation: true
 ---
 
@@ -34,7 +34,19 @@ In this order:
 3. **Check and ratchet.** Reject what does not use it (principle 5).
 4. **Migrate** until the baseline is zero.
 5. **Verify.** Compare before and after, with no new problem.
-6. **Minimal document.** Apply principle 2 to the prose of the area.
+6. **Minimal document.** Prune the documents of the area as [Prune the documents](#prune-the-documents) says.
+
+## Prune the documents
+
+For the whole repository, or one area at the end of a cleanup. The criterion is principle 2 and the rules of `repo-maintenance`; this is the order to apply them in.
+
+1. **Measure.** Count the words of each document before you start.
+2. **One batch per area,** one commit per batch. Read the code an area documents before its documents.
+3. **Confront each sentence with the code.** Delete what the code, a check or a test already says, and what is false. Keep the intent, the why, the decisions refused, the risks accepted, the rules with no proof in the code, the requirements still to build, and the procedures.
+4. **Keep the reasons.** A reason inside a description of code moves to a comment beside the code that owns it, or stays in the document.
+5. **Hand contradictions to the user.** Where a document and the code disagree on a rule of product, access, calculation, privacy or security, keep the sentence and report the case. Do not choose the side.
+6. **Fix what pointed at deleted text:** maps, links and anchors. Run the repository's checks.
+7. **Report** the words before and after for each document, and the contradictions handed over.
 
 ## Give back
 
