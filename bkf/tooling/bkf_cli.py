@@ -67,12 +67,6 @@ COMMANDS = {
         "to compare search modes or heading weights on a labeled question set",
         "session start and lookup",
     ),
-    "sources": (
-        "bkf_sources",
-        "Register and maintain researched sources",
-        "to capture a source's metadata and manage its record",
-        "session start and lookup",
-    ),
     "log": (
         "log_entry",
         "Append an idea or feedback entry to the nearest bundle file",
@@ -183,8 +177,7 @@ def main(argv: list[str] | None = None) -> int:
                 message = message[:299] + "…"
             import json
 
-            if event != "sources":
-                print(json.dumps({"systemMessage": message}, ensure_ascii=False))
+            print(json.dumps({"systemMessage": message}, ensure_ascii=False))
             print(message, file=sys.stderr)
         else:
             hook_events.report_failure(event, exc)

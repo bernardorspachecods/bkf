@@ -18,7 +18,7 @@ import context_hook
 
 
 SCRIPT_NAME = "mode.py"
-HOOK_NAMES = ("modes", "orient", "check", "log", "rules", "task", "guard", "audit", "tabname", "sources", "context", "comments")
+HOOK_NAMES = ("modes", "orient", "check", "log", "rules", "task", "guard", "audit", "tabname", "context", "comments")
 EDIT_TOOLS = "Edit|Write|NotebookEdit|MultiEdit|apply_patch"
 TASK_OWNER = re.compile(r"(^|/)bkf hooks run task$")
 TIMEOUT = 10
@@ -106,14 +106,6 @@ def registrations(home: Path, only: str | None) -> list[Registration]:
     task_owner = TASK_OWNER
     wanted += [Registration("task", event, None, task, task_owner) for event in ("UserPromptSubmit", "Stop", "PostToolUse")]
     wanted.append(Registration("task", "SessionEnd", None, task, task_owner, claude_only=True))
-    sources = f"{bkf_command(home)} hooks run sources"
-    sources_owner = re.compile(r"(^|/)bkf hooks run sources$")
-    for event in ("PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop", "SubagentStop"):
-        matcher = "WebFetch|WebSearch" if event in ("PreToolUse", "PostToolUse") else None
-        if event == "PostToolUseFailure":
-            matcher = "WebFetch"
-        timeout = 60 if event == "PostToolUse" else TIMEOUT
-        wanted.append(Registration("sources", event, matcher, sources, sources_owner, timeout, claude_only=True))
     context = f"{bkf_command(home)} hooks run context"
     context_owner = re.compile(r"(^|/)bkf hooks run context$")
     for event in ("PostToolUse", "UserPromptSubmit", "SessionStart"):
@@ -317,7 +309,7 @@ def _probe_command(command: str, registration: Registration, home: Path) -> str 
             message = None
         return str(message or "systemMessage")
 
-    if registration.hook in {"check", "log", "guard", "audit", "tabname", "sources", "context", "comments"}:
+    if registration.hook in {"check", "log", "guard", "audit", "tabname", "context", "comments"}:
         if result.stdout.strip() != '{"probe":"ok"}':
             return "no probe answer (stale install?)" if not result.stdout.strip() else "unexpected probe answer"
         if result.stderr:
@@ -437,8 +429,7 @@ def main(argv: list[str] | None = None) -> int:
                 text = f"bkf hook {args.event or 'unknown'} failed: {type(exc).__name__}: {message}"
                 if len(text) > 300:
                     text = text[:299] + "…"
-                if args.event != "sources":
-                    print(json.dumps({"systemMessage": text}, ensure_ascii=False))
+                print(json.dumps({"systemMessage": text}, ensure_ascii=False))
                 print(text, file=sys.stderr)
             return 0
     home = (args.home or Path.home()).expanduser().resolve()
