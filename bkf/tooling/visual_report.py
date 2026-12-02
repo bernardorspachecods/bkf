@@ -58,12 +58,10 @@ FIGURE_STYLE = """
 .figuras-item { margin: 8px 0 16px; }
 .figuras-item h3 { font-size: 14px; margin: 0 0 6px; overflow-wrap: anywhere; }
 .figuras-par { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: start; }
-.figuras-coluna, .figuras-diff { margin: 0; min-width: 0; }
-.figuras-coluna figcaption, .figuras-diff figcaption { font-size: 12px; color: var(--muted, #5b6370); margin-bottom: 4px; }
+.figuras-coluna { margin: 0; min-width: 0; }
+.figuras-coluna figcaption { font-size: 12px; color: var(--muted, #5b6370); margin-bottom: 4px; }
 .figuras-caixa { max-height: 80vh; overflow: auto; border: 1px solid var(--border, #d9dde3); background: #fff; }
 .figuras-caixa img { display: block; max-width: 100%; height: auto; }
-.figuras-diff { width: 50%; margin-top: 8px; }
-.figuras-diff img { display: block; max-width: 100%; height: auto; border: 1px solid var(--border, #d9dde3); background: #fff; }
 .figuras-vazio { margin: 0; padding: 8px 0; font-size: 12px; color: var(--muted, #5b6370); }
 .visor { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; background: var(--bg, #fff); color: var(--text, #1a1d21); }
 .visor[hidden] { display: none; }
@@ -343,27 +341,29 @@ def _href(path: str) -> str:
     return _escape(quote(path, safe="/"))
 
 
-def _figure(kind: str, href: str, boxed: bool) -> str:
-    caption = _caption(kind)
-    link = (
-        f'<a href="{_href(href)}" title="Abrir em tamanho real" data-ver>'
-        f'<img loading="lazy" alt="{caption}" src="{_href(href)}"></a>'
+def _link(kind: str, href: str, hidden: bool = False) -> str:
+    attributes = " hidden" if hidden else ""
+    return (
+        f'<a href="{_href(href)}" title="Abrir em tamanho real" data-ver{attributes}>'
+        f'<img loading="lazy" alt="{_caption(kind)}" src="{_href(href)}"></a>'
     )
-    if boxed:
-        return f'<figure class="figuras-coluna"><figcaption>{caption}</figcaption><div class="figuras-caixa" data-sincro>{link}</div></figure>'
-    return f'<figure class="figuras-diff"><figcaption>{caption}</figcaption>{link}</figure>'
+
+
+def _figure(kind: str, href: str) -> str:
+    caption = _caption(kind)
+    return f'<figure class="figuras-coluna"><figcaption>{caption}</figcaption><div class="figuras-caixa" data-sincro>{_link(kind, href)}</div></figure>'
 
 
 def _column(kind: str, href: str | None) -> str:
     if href is None:
         return f'<div class="figuras-coluna"><p class="figuras-vazio">sem {_caption(kind).lower()}</p></div>'
-    return _figure(kind, href, True)
+    return _figure(kind, href)
 
 
 def _grid(images: list[tuple[str, str]]) -> str:
     by_kind = dict(images)
     pair = f'<div class="figuras-par">{_column("antes", by_kind.get("antes"))}{_column("depois", by_kind.get("depois"))}</div>'
-    diff = _figure("diff", by_kind["diff"], False) if "diff" in by_kind else ""
+    diff = _link("diff", by_kind["diff"], True) if "diff" in by_kind else ""
     return pair + diff
 
 

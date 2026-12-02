@@ -229,7 +229,7 @@ class VisualReportTest(unittest.TestCase):
         self.assertIn("1. a&lt;x&gt;.png</a>", page)
         self.assertNotIn("1. a<x>.png", page)
 
-    def test_pair_is_side_by_side_with_diff_below(self) -> None:
+    def test_pair_is_side_by_side_and_diff_is_hidden_in_the_item(self) -> None:
         paint(self.antes, "mudou.png")
         paint(self.depois, "mudou.png", color=(0, 0, 0))
         report = visual_report.write_report(self.antes, self.depois, self.out)
@@ -237,12 +237,17 @@ class VisualReportTest(unittest.TestCase):
         pair = page.index('<div class="figuras-par">')
         antes = page.index("Antes</figcaption>")
         depois = page.index("Depois</figcaption>")
-        diff = page.index('<figure class="figuras-diff">')
+        diff = page.index('<a href="img/mudou.diff.png" title="Abrir em tamanho real" data-ver hidden>')
         self.assertLess(pair, antes)
         self.assertLess(antes, depois)
         self.assertLess(depois, diff)
-        self.assertLess(page.index("Diff</figcaption>"), page.index("</section>"))
+        self.assertLess(diff, page.index("</section>"))
+        self.assertNotIn('<figure class="figuras-diff">', page)
+        self.assertNotIn("Diff</figcaption>", page)
+        self.assertIn('alt="Diff"', page[diff:page.index("</section>")])
         self.assertEqual(page.count('class="figuras-caixa" data-sincro'), 2)
+        self.assertEqual(page.count("<script"), 1)
+        self.assertTrue((self.out / "img" / "mudou.diff.png").exists())
 
     def test_one_sided_items_keep_both_columns(self) -> None:
         self.build_pair()
