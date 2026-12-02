@@ -1,6 +1,6 @@
 # Plan: more than one unit
 
-Read this when the work is more than one unit. Everything in [SKILL.md](SKILL.md) still holds; this page adds the goal, the split and the contracts between units.
+Read this when the work is more than one unit. Everything in [SKILL.md](SKILL.md) and [unit.md](unit.md) still holds; this page adds the goal, the split and the contracts between units.
 
 ## How the run is set
 
@@ -18,13 +18,13 @@ Write the goal once, as `align-intent` defines the intent, and have the user con
 
 **When the split depends on something you do not know yet,** run a unit that only reads and reports first.
 
-**Gates** follow the rules in SKILL.md. Run each gate line once before the first unit, and include the repository's quick check, if it has one.
+**Gates** follow the rules in [unit.md](unit.md#gates). Run each gate line once before the first unit, and include the repository's quick check, if it has one.
 
 **Review the briefs before the start checkpoint.** An agent other than the coordinator, with fresh context, reads the plan and briefs. It answers whether the plan serves the goal, any brief is incomplete, any unit is too large, independent units remain in sequence, and an implementer can build each unit on the first attempt from its brief. Put its findings in the plan; the coordinator itself fixes the briefs from them.
 
 ## 2. The full brief
 
-A unit of a plan adds to the minimal brief of SKILL.md the sections that carry facts between units. A section marked *only when* is left out otherwise.
+A unit of a plan adds to the minimal brief of [unit.md](unit.md#one-unit) the sections that carry facts between units. A section marked *only when* is left out otherwise.
 
 ~~~markdown
 ## Receives
