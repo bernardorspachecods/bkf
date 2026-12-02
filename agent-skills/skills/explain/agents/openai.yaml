@@ -1,0 +1,5 @@
+interface:
+  display_name: "Explain"
+  short_description: "Explain what and why, for curiosity"
+policy:
+  allow_implicit_invocation: false
