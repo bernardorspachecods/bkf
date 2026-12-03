@@ -6,6 +6,8 @@
 
 Every Claude subagent, in one unit or in a wave, is launched with `run_in_background: false`, so its report comes back as the call's result with no notification in between. Parallel subagents go in one response. Make your own edits before launching, because the coordinator is blocked until they hand back, and an edit made while an implementer works would land in its checkout or miss its worktree. A user message or a `BLOCKED` report is seen only when the launch returns. The `guard` hook of `bkf hooks` refuses any other launch.
 
+**Back rounds.** To send a Claude implementer back, resume it with `SendMessage` to its `agentId`: it keeps its context and costs fewer tokens than a new launch. The resume runs in the background and its report arrives as a notification. After the send, end your turn: no tool call, no edit, no check and no progress report until that report arrives. The `guard` hook does not see `SendMessage`; this rule is the only check.
+
 ## One unit
 
 1. **Begin:** From the main checkout, run `scripts/plan-unit.sh begin <brief> --dir <run>/units` before touching the code. Each unit's base is the state the previous one left.
