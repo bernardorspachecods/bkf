@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import json
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,10 +10,13 @@ from urllib.parse import quote
 from PIL import Image
 
 import visual_diff
+import visual_notes
 from visual_diff import Result
 
 REPORT = "relatorio.html"
 SUMMARY = "resumo.md"
+RESULTS = "resultados.json"
+RESULTS_VERSION = 1
 IMAGES = "img"
 SHOWN_FIRST_OPEN = 5
 HIDDEN = ("igual", "residual")
@@ -275,6 +279,31 @@ def _results(antes: Path | None, depois: Path) -> list[Result]:
     return visual_diff.order(found)
 
 
+def _size_list(size: tuple[int, int] | None) -> list[int] | None:
+    return None if size is None else [size[0], size[1]]
+
+
+def _record(result: Result, label: str, written: list[tuple[str, str]]) -> dict:
+    by_kind = dict(written)
+    return {
+        "path": result.path,
+        "status": result.status,
+        "label": label,
+        "changed": result.changed,
+        "total": result.total,
+        "percent": result.percent,
+        "windowed": result.windowed,
+        "size_antes": _size_list(result.size_antes),
+        "size_depois": _size_list(result.size_depois),
+        "files": {kind: by_kind.get(kind) for kind in ("antes", "depois", "diff")},
+    }
+
+
+def _results_json(results: list[Result], written: dict[str, list[tuple[str, str]]], comparing: bool) -> str:
+    images = [_record(result, _label(result, comparing), written.get(result.path, [])) for result in results]
+    return json.dumps({"version": RESULTS_VERSION, "images": images}, ensure_ascii=False, indent=2) + "\n"
+
+
 def _line(antes: Path | None, results: list[Result]) -> str:
     if antes is None:
         return visual_diff.captures_line(len(results))
@@ -307,15 +336,33 @@ def _shots(antes: Path | None, depois: Path, result: Result) -> list[Shot]:
     return shots
 
 
+def _image_note(result: Result, notes: visual_notes.Notes) -> visual_notes.ImageNote:
+    return notes.images.get(result.path, visual_notes.ImageNote())
+
+
+def _shows(result: Result, notes: visual_notes.Notes) -> bool:
+    return result.status not in HIDDEN or bool(_image_note(result, notes).blocks)
+
+
+def _display(result: Result, notes: visual_notes.Notes) -> str:
+    title = _image_note(result, notes).title
+    return result.path if title is None else title
+
+
+def _check_notes(notes: visual_notes.Notes, results: list[Result]) -> None:
+    paths = {result.path for result in results}
+    for path in notes.images:
+        if path not in paths:
+            raise ValueError(f"a nota é de um caminho que não está em nenhuma pasta: {path}")
+
+
 def _copy_name(result_path: str, kind: str) -> str:
     return (Path(result_path).with_suffix("").as_posix()) + f".{kind}.png"
 
 
-def _write_images(out: Path, antes: Path | None, depois: Path, results: list[Result]) -> dict[str, list[tuple[str, str]]]:
+def _write_images(out: Path, antes: Path | None, depois: Path, shown: list[Result]) -> dict[str, list[tuple[str, str]]]:
     written: dict[str, list[tuple[str, str]]] = {}
-    for result in results:
-        if result.status in HIDDEN:
-            continue
+    for result in shown:
         items = []
         for shot in _shots(antes, depois, result):
             name = _copy_name(result.path, shot.kind)
@@ -374,24 +421,24 @@ def _grid(images: list[tuple[str, str]], result: Result, scale: int) -> str:
     return pair + diff
 
 
-def _item_html(result: Result, label: str, note: str | None, images: list[tuple[str, str]], scale: int, index: int) -> str:
-    title = f"{result.path} · {label}"
+def _item_html(result: Result, display: str, label: str, blocks: tuple[visual_notes.Block, ...], images: list[tuple[str, str]], scale: int, index: int) -> str:
+    title = f"{display} · {label}"
     opened = " open" if index < SHOWN_FIRST_OPEN else ""
-    note_html = f'<p class="nota">{_escape(note)}</p>' if note else ""
     grid = _grid(images, result, scale)
     return (
         f'<details id="item-{index + 1}"{opened}>'
         f"<summary>{_escape(title)}</summary>"
-        f'<div class="body">{note_html}'
+        f'<div class="body">'
         f'<section class="figuras-item" data-rotulo="{_escape(title)}" data-escala="{scale}">'
         f'<div class="figuras-grade">{grid}</div></section>'
+        f"{visual_notes.blocks_html(blocks)}"
         "</div></details>"
     )
 
 
 def _index(shown: list, hidden: list) -> str:
     links = [
-        f'<a href="#item-{number}">{number}. {_escape(item[0].path)}</a>'
+        f'<a href="#item-{number}">{number}. {_escape(item[1])}</a>'
         for number, item in enumerate(shown, 1)
     ]
     if hidden:
@@ -405,24 +452,27 @@ def _html(
     titulo: str,
     antes: Path | None,
     depois: Path,
+    notes: visual_notes.Notes,
     line: str,
     scale: int,
-    shown: list[tuple[Result, str, str | None, list[tuple[str, str]]]],
-    hidden: list[tuple[Result, str]],
+    shown: list[tuple[Result, str, str, tuple[visual_notes.Block, ...], list[tuple[str, str]]]],
+    hidden: list[tuple[Result, str, str]],
     empty: str,
 ) -> str:
-    folders = f"Antes: {_escape(antes)}<br>" if antes is not None else ""
+    origem_antes = notes.antes if notes.antes is not None else antes
+    origem_depois = notes.depois if notes.depois is not None else depois
+    folders = f"Antes: {_escape(origem_antes)}<br>" if antes is not None else ""
     body = "".join(
-        _item_html(result, label, note, images, scale, index)
-        for index, (result, label, note, images) in enumerate(shown)
+        _item_html(result, display, label, blocks, images, scale, index)
+        for index, (result, display, label, blocks, images) in enumerate(shown)
     )
     if not shown:
         body = f"<p>{empty}</p>"
     rest = ""
     if hidden:
         rows = "".join(
-            f'<li>{_escape(result.path)}{" · " + _escape(label) if result.status == "residual" else ""}</li>'
-            for result, label in hidden
+            f'<li>{_escape(display)}{" · " + _escape(label) if result.status == "residual" else ""}</li>'
+            for result, display, label in hidden
         )
         rest = f'<h2 id="{REST_ID}">Sem diferenças ({len(hidden)})</h2><ul class="rest">{rows}</ul>'
     return (
@@ -432,13 +482,15 @@ def _html(
         '<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f"<title>{_escape(titulo)}</title>\n"
-        f"<style>{PAGE_STYLE}{FIGURE_STYLE}</style>\n"
+        f"<style>{PAGE_STYLE}{FIGURE_STYLE}{visual_notes.STYLE}</style>\n"
         "</head>\n"
         "<body>\n"
         "<main>\n"
         f"<h1>{_escape(titulo)}</h1>\n"
-        f'<p class="muted">{folders}Depois: {_escape(depois)}<br>Escala de captura: {scale}x.</p>\n'
+        f"{visual_notes.warnings_html(notes.warnings)}\n"
+        f'<p class="muted">{folders}Depois: {_escape(origem_depois)}<br>Escala de captura: {scale}x.</p>\n'
         f'<p class="totals">{_escape(line)}</p>\n'
+        f"{visual_notes.blocks_html(notes.blocks)}\n"
         f"{_index(shown, hidden)}\n"
         f"{body}\n"
         f"{rest}\n"
@@ -449,16 +501,29 @@ def _html(
     )
 
 
-def _summary(titulo: str, line: str, results: list[Result], notes: dict[str, str], comparing: bool) -> str:
-    lines = [f"# {titulo}", "", line]
-    if results:
-        lines.append("")
+def _section(heading: list[str], body: list[str]) -> list[str]:
+    return heading + ([""] + body if body else [])
+
+
+def _summary(titulo: str, line: str, results: list[Result], notes: visual_notes.Notes, comparing: bool) -> str:
+    chunks = [[f"# {titulo}"]]
+    if notes.warnings:
+        chunks.append(visual_notes.warnings_markdown(notes.warnings))
+    chunks.append([line])
+    if notes.blocks:
+        chunks.append(visual_notes.blocks_markdown(notes.blocks))
+    hidden = []
     for result in results:
-        entry = f"- {result.path} · {_label(result, comparing)}"
-        if result.path in notes:
-            entry += f" · nota: {notes[result.path]}"
-        lines.append(entry)
-    return "\n".join(lines) + "\n"
+        display = _display(result, notes)
+        label = _label(result, comparing)
+        if not _shows(result, notes):
+            hidden.append((result, display, label))
+            continue
+        chunks.append(_section([f"## {display} · {label}"], visual_notes.blocks_markdown(_image_note(result, notes).blocks)))
+    if hidden:
+        rows = [f"- {display} · {label}" for result, display, label in hidden if result.status == "residual"]
+        chunks.append(_section([f"## Sem diferenças ({len(hidden)})"], rows))
+    return "\n\n".join("\n".join(chunk) for chunk in chunks) + "\n"
 
 
 def write_report(
@@ -468,7 +533,7 @@ def write_report(
     *,
     titulo: str | None = None,
     escala: int = 1,
-    notas: dict[str, str] | None = None,
+    notas: visual_notes.Notes | None = None,
 ) -> Report:
     if escala not in SCALES:
         raise ValueError(f"escala tem de ser 1, 2 ou 3: {escala}")
@@ -476,26 +541,32 @@ def write_report(
     depois = Path(depois)
     out = Path(out)
     _check_out(antes, depois, out)
-    notes = notas or {}
+    notes = notas if notas is not None else visual_notes.Notes()
     comparing = antes is not None
     titulo = titulo if titulo is not None else _default_title(antes, depois)
     results = _results(antes, depois)
+    _check_notes(notes, results)
     line = _line(antes, results)
+    shown_results = [result for result in results if _shows(result, notes)]
 
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
-    written = _write_images(out, antes, depois, results)
+    written = _write_images(out, antes, depois, shown_results)
 
     shown = []
     hidden = []
     for result in results:
-        if result.status in HIDDEN:
-            hidden.append((result, _label(result, comparing)))
+        display = _display(result, notes)
+        label = _label(result, comparing)
+        if not _shows(result, notes):
+            hidden.append((result, display, label))
             continue
-        shown.append((result, _label(result, comparing), notes.get(result.path), written[result.path]))
+        blocks = _image_note(result, notes).blocks
+        shown.append((result, display, label, blocks, written[result.path]))
     empty = "Nenhuma diferença entre as duas pastas." if comparing else "Nenhuma imagem em depois."
-    page = _html(titulo, antes, depois, line, escala, shown, hidden, empty)
+    page = _html(titulo, antes, depois, notes, line, escala, shown, hidden, empty)
     (out / REPORT).write_text(page, encoding="utf-8")
     (out / SUMMARY).write_text(_summary(titulo, line, results, notes, comparing), encoding="utf-8")
+    (out / RESULTS).write_text(_results_json(results, written, comparing), encoding="utf-8")
     return Report(out / REPORT, results, line)

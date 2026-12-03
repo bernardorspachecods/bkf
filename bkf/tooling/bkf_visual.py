@@ -14,6 +14,7 @@ from pathlib import Path
 import bkf_common
 import bkf_store
 import visual_diff
+import visual_notes
 import visual_report
 
 
@@ -55,7 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     report = commands.add_parser("report", help="write the report of a target or of two folders")
     report.add_argument("--target", action="append", metavar="NAME", help="a target to report (default: all)")
     report.add_argument("--titulo", metavar="T", help="the report title (one target only)")
-    report.add_argument("--notas", metavar="FILE", help="a JSON object of relative path to note text")
+    report.add_argument("--notas", metavar="FILE", help="a notes file (JSON, version 1)")
     report.add_argument("--dir", metavar="DIR", help="the base folder of the captures")
     report.add_argument("--depois", metavar="DIR", help="compare this folder with --antes, with no declaration")
     report.add_argument("--antes", metavar="DIR", help="the folder before the change (folder mode)")
@@ -174,16 +175,6 @@ def _capture(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
     return status
 
 
-def _notes(file: str) -> dict[str, str]:
-    try:
-        data = json.loads(Path(file).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise VisualError(f"{file} cannot be read as JSON: {exc}") from None
-    if not isinstance(data, dict) or not all(isinstance(text, str) for text in data.values()):
-        raise VisualError(f"{file} must hold a JSON object of relative paths to text")
-    return data
-
-
 def _scale(folder: Path) -> int:
     path = folder / SCALE_FILE
     if not path.is_file():
@@ -206,7 +197,7 @@ def _report_targets(args: argparse.Namespace, environ: Mapping[str, str]) -> int
     chosen = _selected(_declared(root), args.target)
     if (args.titulo is not None or args.notas is not None) and len(chosen) != 1:
         raise VisualError("--titulo and --notas need exactly one --target")
-    notes = _notes(args.notas) if args.notas is not None else None
+    notes = visual_notes.load(args.notas) if args.notas is not None else None
     base = _base(args, environ)
     repo = _repo_name(root)
     status = 0
@@ -246,7 +237,7 @@ def _report_folder(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
     _folder(depois, "--depois")
     if antes is not None:
         _folder(antes, "--antes")
-    notes = _notes(args.notas) if args.notas is not None else None
+    notes = visual_notes.load(args.notas) if args.notas is not None else None
     if args.out is not None:
         out = Path(args.out).absolute()
     else:

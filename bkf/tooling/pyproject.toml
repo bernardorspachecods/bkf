@@ -77,5 +77,6 @@ py-modules = [
     "validate_bundle",
     "bkf_visual",
     "visual_diff",
+    "visual_notes",
     "visual_report",
 ]

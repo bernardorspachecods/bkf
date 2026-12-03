@@ -16,6 +16,7 @@ from PIL import Image
 
 import bkf_store
 import bkf_visual
+import visual_notes
 import visual_report
 
 
@@ -30,6 +31,9 @@ SNAP = (
 
 def snap() -> str:
     return f"{shlex.quote(sys.executable)} -c {shlex.quote(SNAP)}"
+
+
+NOTES_V1 = {"version": 1, "images": {"shot.png": {"blocks": [{"type": "text", "text": "nota de teste"}]}}}
 
 
 def paint(folder: Path, name: str, color: tuple[int, int, int] = (255, 255, 255)) -> None:
@@ -239,7 +243,7 @@ class BKFVisualTest(unittest.TestCase):
         self.two_targets()
         self.capture_both()
         notes = self.root / "notas.json"
-        notes.write_text(json.dumps({"shot.png": "nota de teste"}), encoding="utf-8")
+        notes.write_text(json.dumps(NOTES_V1), encoding="utf-8")
 
         with patch("visual_report.write_report", wraps=visual_report.write_report) as spy:
             status, _, error = self.run_visual(
@@ -248,7 +252,7 @@ class BKFVisualTest(unittest.TestCase):
 
         self.assertEqual((status, error), (0, ""))
         self.assertEqual(spy.call_args.kwargs["titulo"], "Tela inicial")
-        self.assertEqual(spy.call_args.kwargs["notas"], {"shot.png": "nota de teste"})
+        self.assertEqual(spy.call_args.kwargs["notas"], visual_notes.parse(NOTES_V1, "notas"))
 
     def test_title_and_notes_need_exactly_one_target(self) -> None:
         self.two_targets()
@@ -346,6 +350,29 @@ class BKFVisualTest(unittest.TestCase):
                 self.assertEqual((status, out), (2, ""))
                 self.assertIn(str(notes), error)
                 self.assertFalse((self.root / "o").exists())
+
+    def test_note_for_a_missing_path_exits_two_naming_the_path(self) -> None:
+        paint(self.root / "lado" / "depois", "tela.png")
+        notes = self.root / "notas.json"
+        notes.write_text(json.dumps({"version": 1, "images": {"nao-existe.png": {"title": "x"}}}), encoding="utf-8")
+        status, out, error = self.run_visual(
+            "report", "--depois", str(self.root / "lado" / "depois"), "--notas", str(notes), "--out", str(self.root / "o"),
+        )
+        self.assertEqual((status, out), (2, ""))
+        self.assertIn("nao-existe.png", error)
+        self.assertFalse((self.root / "o").exists())
+
+    def test_folder_mode_accepts_the_same_notes_file(self) -> None:
+        paint(self.root / "lado" / "depois", "tela.png")
+        folder_notes = {"version": 1, "images": {"tela.png": {"blocks": [{"type": "text", "text": "nota de teste"}]}}}
+        notes = self.root / "notas.json"
+        notes.write_text(json.dumps(folder_notes), encoding="utf-8")
+        with patch("visual_report.write_report", wraps=visual_report.write_report) as spy:
+            status, _, error = self.run_visual(
+                "report", "--depois", str(self.root / "lado" / "depois"), "--notas", str(notes), "--out", str(self.root / "o"),
+            )
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(spy.call_args.kwargs["notas"], visual_notes.parse(folder_notes, "notas"))
 
     def test_value_error_from_the_report_exits_two(self) -> None:
         paint(self.root / "lado" / "depois", "tela.png")

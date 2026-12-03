@@ -439,12 +439,29 @@ the target mode. Without `--out`, the report goes to `<base>/report/<name>`, whe
 `<name>` is the title's slug with `--titulo`, otherwise the slugs of the last two
 folder segments, joined with `__`.
 
-`--notas FILE` is a JSON object that maps a relative path, as in the capture
-folder, to a note. Any other content is an error (exit `2`) that names the file.
+`--notas FILE` is a JSON object with `version` `1`; a change that breaks existing
+files raises it, and any other version is an error. Optional keys: `antes` and
+`depois`, which replace the folder paths in the report's header, `warnings`
+(text, shown as alerts under the title), `blocks` (shown after the totals), and
+`images`, which maps a relative path, as in the capture folder, to an object with
+a `title` (the name the image shows under) and `blocks` (shown after its figures).
+Each block has a `type`: `text`, `pre`, `list` (with `tone` `added` or `removed`),
+`diff` (lines with a `+` or `-` sign and an optional `where`) or `warning`; its
+optional `title` heads it. Any unknown key, wrong type or enumeration value is an
+error (exit `2`) that names the file and the key. A note for a path that is in
+neither folder is an error too.
 
-The report files: `relatorio.html` is what a person opens: a summary of the
-totals and each changed image, shown beside its before and after, with a real-size
-viewer. `resumo.md` is the same content as text, for an agent to read.
+An image appears in the report when its status is neither `igual` nor `residual`,
+or when its note has a block; a `title` alone only renames it. The report files:
+`relatorio.html` is what a person opens: a summary of the totals and each shown
+image, beside its before and after, with a real-size viewer. `resumo.md` is the
+same content as text, for an agent to read: its title, warnings and top blocks,
+then one section per shown image, then a `Sem diferenças` section that counts the
+hidden images and lists only the residual ones.
+`resultados.json` is for code that calls the command: one entry per image, in the
+report's order, with its `path`, `status`, `label`, the pixel counts and sizes, and
+`files` with the copies written under `img/` (each `null` when not written). Its
+`version` goes up when a change breaks a reader of the file.
 
 Each pair of images is classed by its changed pixels: a pixel counts as changed
 when a colour channel (alpha included) moves by more than 25 of 255. An image is
