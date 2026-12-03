@@ -39,7 +39,7 @@ grep -q "photo" db/schema.sql
 
 Receives and leaves ready are the contracts between units, the same facts on both sides; the tools read the `premise` fence. **Check each gate line against the state the unit finds and the one it leaves:** a check of a rule a later unit closes cannot pass yet.
 
-**Run independent units in waves.** Units with no dependency form a wave and run in parallel by default, each in its own worktree; units in one wave may change the same files. Run units in sequence only when one receives what another leaves ready. The coordinator integrates the wave: a clean integration needs only the wave's gate. Send a hand-resolved conflict to a reviewer as the resolution diff, judged against both briefs. See [conversation-run.md](conversation-run.md) for mechanics.
+**Run independent units in waves.** Units with no dependency form a wave and run in parallel by default, each in its own worktree; units in one wave may change the same files. Run units in sequence only when one receives what another leaves ready, a command its gate needs included. The coordinator integrates the wave: a clean integration needs only the wave's gate. Send a hand-resolved conflict to a reviewer as the resolution diff, judged against both briefs. See [conversation-run.md](conversation-run.md) for mechanics.
 
 ## 3. Plan state
 

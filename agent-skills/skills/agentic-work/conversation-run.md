@@ -17,7 +17,7 @@ Every Claude subagent, in one unit or in a wave, is launched with `run_in_backgr
 
 ## When you or the user review
 
-Run `check <brief> --dir <run>/units --gate-only`: it uses the receipt or runs the gate, and writes the diff (`patch:`), with no reviewer. Then decide on the diff yourself.
+Run `check <brief> --dir <run>/units --gate-only`: it uses the receipt or runs the gate, and writes the diff (`patch:`), with no reviewer. Then decide on the diff yourself, under the [review guide](roles/agentic-work-review.md): what the implementer's handoff claims is not evidence.
 
 ## A wave of parallel units
 
