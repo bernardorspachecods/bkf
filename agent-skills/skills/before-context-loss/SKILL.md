@@ -19,8 +19,7 @@ Choose the mode from the trigger:
   compact; carry on with the task.
 - **Manual:** The user is about to compact the chat or end the session. Check
   that everything needed to continue is written in documents, and write what
-  is missing. Suggest one message for the user to paste. It states the task in
-  progress, the next step, and the paths of the documents that carry the rest
-  (plan, specs, notes, changed files). It points to them instead of copying
-  them. For compaction, the message goes after `/compact`; for an end of
-  session, it opens the next session on this work.
+  is missing. The user will compact the session after. Likely uses are: waiting for 
+a long check/test, or the user going away for some time, and compacting avoid 
+rereading chached content when he comes back - eitherway the documments have 
+to sufice guiding the agent.
