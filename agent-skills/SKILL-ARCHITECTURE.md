@@ -29,6 +29,7 @@ It contains only package metadata and supported runtime metadata derived from th
 | [session-review](skills/session-review/SKILL.md) | Find the costliest recent Claude Code sessions and name up to 3 problems in each, with evidence and a fix. Use only when the user asks what wasted tokens or went wrong in their recent sessions. Do not use to export a session's data (use session-export) or to audit what one task read (use retrieval-chat-audit). | yes |
 | [skill-authoring](skills/skill-authoring/SKILL.md) | Create and maintain agent skills. |  |
 | [software-factory](skills/software-factory/SKILL.md) | Apply the software factory library to the current repository: see what it lacks for agents to work and verify on their own, agree where to start, clean an area, prune its documents, and report what the library missed. Use only when the user invokes it. | yes |
+| [unslop](skills/unslop/SKILL.md) | Cut AI tells from any writing. | yes |
 | [watch](skills/watch/SKILL.md) | Watch a video (URL or local path). Downloads with yt-dlp, extracts auto-scaled frames with ffmpeg, pulls the transcript from captions (or local WhisperX / cloud Whisper fallback), and hands the result to the agent so it can answer questions about what's in the video. With a Gemini API key, Google's agentic video model watches the full video instead. |  |
 
 ## agentic-work
@@ -248,6 +249,16 @@ It contains only package metadata and supported runtime metadata derived from th
 - Supported UI metadata:
   - `display_name`: Software factory
   - `short_description`: Apply the software factory library to a repository
+- Runtime policy: `explicit invocation required`
+
+## unslop
+
+- Description: Cut AI tells from any writing.
+- Package: [`agent-skills/skills/unslop`](skills/unslop/SKILL.md)
+- Runtime metadata: `present`
+- Supported UI metadata:
+  - `display_name`: Unslop
+  - `short_description`: Cut AI tells from any writing
 - Runtime policy: `explicit invocation required`
 
 ## watch
