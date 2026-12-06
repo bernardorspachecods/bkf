@@ -542,7 +542,9 @@ block for the selected directory. `--cwd` defaults to the process working
 directory. The output starts with `orientation (from PATH)`, followed by the
 map chain from the bundle root through
 the nearest map at or above the directory. Each map path is followed by its
-member inventory rows. Output is capped at 6,000 characters; omitted rows are
+member inventory rows. A last line points to `bkf search`, because agents that
+are not told it exists do not use it, and with it they find the same documents
+at lower cost (measured with `search_agent_bench.py` on two repositories). Output is capped at 6,000 characters; omitted rows are
 reported with a `read <map-path>` marker. It does not run validation: the `check`
 and `warnings` hooks report findings for the files the session changes (see
 [bkf hooks](#bkf-hooks)).

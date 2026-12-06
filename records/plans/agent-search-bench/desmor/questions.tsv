@@ -1,0 +1,13 @@
+id	origin	question
+D01	owner	Numa sugestão enviada em modo anónimo, o que é que a base de dados e a interface deixam de ligar à pessoa, e que riscos continuam aceites?
+D02	owner	Porque é que cada app tem o seu próprio schema na mesma base de dados, e que vantagens isso traz para privilégios e retenção?
+D03	owner	Como se arredonda o IVA de um orçamento quando as linhas têm taxas diferentes, por exemplo alojamento e refeições?
+D04	owner	Quem pode correr o comando que publica em Production, e em que fases de um release é que o utilizador tem de intervir?
+D05	howto	Chegou-me um aviso de erro do Sentry sobre a aplicação em produção; como é que o diagnostico e o que procuro no código?
+D06	howto	Como trato os pedidos de atualização de dependências que o Dependabot abriu esta semana, sem mexer no remoto?
+D07	howto	Como carrego dados de exemplo numa base de dados isolada para ver uma página com conteúdo, e como os removo no fim?
+D08	howto	Vou mexer na interface da aplicação web; o que tenho de ler antes de escrever código?
+D09	paraphrase	Antes de colocar no ar uma nova versão do site, como verifico todas as páginas e comparo o aspeto com a anterior?
+D10	paraphrase	Há gente nos registos antigos que não tem conta no sistema; ela entra na carga ou fica de fora?
+D11	paraphrase	Um responsável de topo do sistema precisa de perfis extra para ver os dados de RH das pessoas, ou já vê tudo por defeito?
+D12	paraphrase	Que coisas, que nenhuma suíte automática cobre, ainda falta alguém observar num ambiente real, e só depois disso levar as mudanças para o ar?

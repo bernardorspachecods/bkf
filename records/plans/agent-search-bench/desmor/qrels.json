@@ -1,0 +1,57 @@
+{
+ "D01": {
+  "/docs/core/fluxos.md": 2,
+  "/docs/core/permissoes.md": 1
+ },
+ "D02": {
+  "/docs/core/schema.md": 2,
+  "/docs/commercial/schema.md": 1
+ },
+ "D03": {
+  "/docs/commercial/orcamentos.md": 2,
+  "/docs/commercial/metricas.md": 1,
+  "/docs/commercial/schema.md": 1
+ },
+ "D04": {
+  "/repo-library/modules/release.md": 2,
+  "/repo-library/modules/railway.md": 1,
+  "/repo-library/modules/vercel.md": 1,
+  "/repo-library/modules/varrimento-ui.md": 1
+ },
+ "D05": {
+  "/repo-library/modules/erros-sentry.md": 2
+ },
+ "D06": {
+  "/repo-library/routines/dependencias.md": 2,
+  "/repo-library/modules/verificacao-ui.md": 1,
+  "/repo-library/modules/testes.md": 1
+ },
+ "D07": {
+  "/repo-library/modules/dados-de-exemplo.md": 2,
+  "/repo-library/modules/bases-de-dados.md": 1,
+  "/repo-library/modules/verificacao-api.md": 1
+ },
+ "D08": {
+  "/apps/web/AGENTS.md": 2,
+  "/apps/feedback-survey/AGENTS.md": 1
+ },
+ "D09": {
+  "/repo-library/modules/varrimento-ui.md": 2,
+  "/repo-library/modules/verificacao-ui.md": 1,
+  "/repo-library/modules/release.md": 1
+ },
+ "D10": {
+  "/docs/manutencao/importacao.md": 2,
+  "/docs/formacao/decisoes-import.md": 1,
+  "/docs/formacao/pendencias-import.md": 1
+ },
+ "D11": {
+  "/docs/core/permissoes.md": 2,
+  "/docs/core/schema.md": 1
+ },
+ "D12": {
+  "/plans/seguranca/confirmar.md": 2,
+  "/plans/seguranca/auditoria.md": 1,
+  "/plans/antes-do-release.md": 1
+ }
+}

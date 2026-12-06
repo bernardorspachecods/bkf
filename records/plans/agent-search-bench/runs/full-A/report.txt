@@ -1,0 +1,25 @@
+model haiku
+condition  runs  infra  agent  nDCG@5  recall@5  tok mean  tok median  out mean  cost mean  cost median  turns  tools  search>0  denied>0
+free         32      0      0   0.510     0.576    110902      106117      3442     0.0076       0.0065    7.6    6.6      0.00      0.00
+informed     32      0      0   0.480     0.643     42940       31478      1978     0.0027       0.0022    4.1    3.1      1.00      0.00
+directed     32      0      0   0.479     0.648     41179       32629      1833     0.0029       0.0025    4.1    3.1      1.00      0.03
+difference from free (condition minus free), with 95% bootstrap interval:
+  informed: nDCG@5 -0.030 [-0.135, 0.082] over 16 question(s); cost_usd -0.0049 [-0.0066, -0.0034]
+  directed: nDCG@5 -0.032 [-0.165, 0.097] over 16 question(s); cost_usd -0.0047 [-0.0063, -0.0033]
+per question (mean nDCG@5 by condition, spread between repeats):
+  Q01: free=0.000 (spread 0.000, n=2)  informed=0.099 (spread 0.090, n=2)  directed=0.197 (spread 0.000, n=2)
+  Q02: free=0.265 (spread 0.208, n=2)  informed=0.158 (spread 0.208, n=2)  directed=0.057 (spread 0.113, n=2)
+  Q03: free=0.635 (spread 0.109, n=2)  informed=0.525 (spread 0.137, n=2)  directed=0.561 (spread 0.079, n=2)
+  Q04: free=0.510 (spread 0.232, n=2)  informed=0.446 (spread 0.018, n=2)  directed=0.420 (spread 0.069, n=2)
+  Q05: free=0.376 (spread 0.018, n=2)  informed=0.300 (spread 0.022, n=2)  directed=0.588 (spread 0.055, n=2)
+  Q06: free=0.583 (spread 0.142, n=2)  informed=0.678 (spread 0.000, n=2)  directed=0.678 (spread 0.000, n=2)
+  Q07: free=0.828 (spread 0.206, n=2)  informed=0.635 (spread 0.274, n=2)  directed=0.553 (spread 0.045, n=2)
+  Q08: free=0.040 (spread 0.081, n=2)  informed=0.587 (spread 0.208, n=2)  directed=0.523 (spread 0.081, n=2)
+  Q09: free=0.000 (spread 0.000, n=2)  informed=0.187 (spread 0.000, n=2)  directed=0.197 (spread 0.021, n=2)
+  Q10: free=1.000 (spread 0.000, n=2)  informed=0.659 (spread 0.000, n=2)  directed=0.595 (spread 0.127, n=2)
+  Q11: free=0.886 (spread 0.119, n=2)  informed=0.826 (spread 0.000, n=2)  directed=0.826 (spread 0.000, n=2)
+  Q12: free=0.164 (spread 0.329, n=2)  informed=0.000 (spread 0.000, n=2)  directed=0.000 (spread 0.000, n=2)
+  Q13: free=0.511 (spread 0.445, n=2)  informed=0.645 (spread 0.078, n=2)  directed=0.707 (spread 0.000, n=2)
+  Q14: free=0.686 (spread 0.280, n=2)  informed=0.242 (spread 0.483, n=2)  directed=0.081 (spread 0.161, n=2)
+  Q15: free=0.785 (spread 0.212, n=2)  informed=0.788 (spread 0.000, n=2)  directed=0.712 (spread 0.153, n=2)
+  Q16: free=0.898 (spread 0.033, n=2)  informed=0.908 (spread 0.170, n=2)  directed=0.964 (spread 0.033, n=2)

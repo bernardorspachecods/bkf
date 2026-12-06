@@ -70,6 +70,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [orient.py](/bkf/tooling/orient.py) — Prints the map chain and validation health for session-start orientation.
 - [search.py](/bkf/tooling/search.py) — Maintains the persistent per-bundle SQLite FTS5 search index and falls back to an in-memory index when the cache is unavailable.
 - [search_eval.py](/bkf/tooling/search_eval.py) — Evaluates document search rankings against TSV questions and graded JSON relevance judgments.
+- [search_agent_bench.py](/bkf/tooling/search_agent_bench.py) — Runs, pools and reports the agent search benchmark with and without `bkf search`; open it to change how agents run or are scored.
 - [search_attached.py](/bkf/tooling/search_attached.py) — Loads attached-text search configuration and cuts sidecars into located passages.
 - [bkf_launch.py](/bkf/tooling/bkf_launch.py) — Opens an interactive Claude or Codex session in tmux with its worktree and prompt copy.
 - [bkf_store.py](/bkf/tooling/bkf_store.py) — The store folder, lock, atomic writes and repository identity; open it when a store write or lock misbehaves.

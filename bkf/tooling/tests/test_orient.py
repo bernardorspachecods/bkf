@@ -75,6 +75,7 @@ class OrientTests(unittest.TestCase):
         self.assertIn("orientation (from .)", result.stdout)
         self.assertIn("/MAP.md\n  /guide.md  A guide.", result.stdout)
         self.assertNotIn("bkf validate:", result.stdout)
+        self.assertTrue(result.stdout.endswith('bkf search "<keywords>" (ranked passages; bkf search --help).\n'))
 
     def test_nested_area_cwd_prints_map_chain(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

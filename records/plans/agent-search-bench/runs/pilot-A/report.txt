@@ -1,0 +1,13 @@
+model haiku
+condition  runs  infra  agent  nDCG@5  recall@5  tok mean  tok median  out mean  cost mean  cost median  turns  tools  search>0  denied>0
+free          4      0      0   0.237     0.312    135965      142809      3689     0.0080       0.0082    8.2    7.2      0.00      0.00
+informed      4      0      0   0.328     0.625     89306       86362      2527     0.0052       0.0049    5.2    4.2      1.00      0.00
+directed      4      0      0   0.386     0.625     61097       66730      2218     0.0041       0.0041    5.8    4.8      1.00      0.00
+difference from free (condition minus free), with 95% bootstrap interval:
+  informed: nDCG@5 0.091 [-0.131, 0.313] over 4 question(s); cost_usd -0.0028 [-0.0037, -0.0012]
+  directed: nDCG@5 0.149 [-0.063, 0.398] over 4 question(s); cost_usd -0.0039 [-0.0048, -0.0029]
+per question (mean nDCG@5 by condition, spread between repeats):
+  Q01: free=0.160 (spread —, n=1)  informed=0.000 (spread —, n=1)  directed=0.048 (spread —, n=1)
+  Q05: free=0.081 (spread —, n=1)  informed=0.498 (spread —, n=1)  directed=0.616 (spread —, n=1)
+  Q09: free=0.000 (spread —, n=1)  informed=0.208 (spread —, n=1)  directed=0.187 (spread —, n=1)
+  Q13: free=0.707 (spread —, n=1)  informed=0.606 (spread —, n=1)  directed=0.693 (spread —, n=1)

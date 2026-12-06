@@ -9,6 +9,7 @@ from pathlib import Path
 
 
 OUTPUT_LIMIT = 6000
+SEARCH_HINT = 'To find where something is documented: bkf search "<keywords>" (ranked passages; bkf search --help).'
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -33,6 +34,7 @@ def _render(root: Path, cwd: Path, map_paths: list[Path], entries_by_map: list[l
             )
             if omitted[index]:
                 lines.append(f"  ... {omitted[index]} more rows, read {map_label}")
+        lines.append(SEARCH_HINT)
         return lines
 
     lines = build_lines()
