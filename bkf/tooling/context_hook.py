@@ -96,12 +96,8 @@ def _context_path(home: Path, session_id: str) -> Path:
 def handle(data: dict, home: Path | None = None) -> dict | None:
     home = (home or Path.home()).expanduser().resolve()
     if "hookEventName" in data or "conversationId" in data:
-        if data.get("hookEventName") == "Stop":
-            return mission_hook.stop(data, home)
         return _handle_agy(data, home)
     event = data.get("hook_event_name")
-    if event == "Stop":
-        return mission_hook.stop(data, home)
     session_id = data.get("session_id", "")
     state_dir = home / ".agent-hooks" / "state"
     warned = hook_events._state(session_id, "context-warned", state_dir)
@@ -129,7 +125,7 @@ def handle(data: dict, home: Path | None = None) -> dict | None:
     if event not in {"PostToolUse", "UserPromptSubmit"} or data.get("agent_id"):
         return None
     if event == "UserPromptSubmit":
-        mission_hook.mark(data.get("prompt"), mission, data.get("transcript_path"))
+        mission_hook.mark(data.get("prompt"), mission)
     notice = _compaction_notice(data) if event == "PostToolUse" else None
     warning = _context_warning(data, home)
     texts = [text for text in (notice, warning) if text]
@@ -330,7 +326,7 @@ def _handle_agy(data: dict, home: Path) -> dict | None:
     final = hook_events._state(session_id, "context-final", state_dir)
     compacted = hook_events._state(session_id, "context-compacted", state_dir)
     mission = mission_hook.flag(session_id, home)
-    mission_hook.mark(data.get("lastUserInput"), mission, data.get("transcriptPath"))
+    mission_hook.mark(data.get("lastUserInput"), mission)
 
     transcript = data.get("transcriptPath")
     checkpoint_marker: int | None = None

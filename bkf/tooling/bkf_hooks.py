@@ -119,7 +119,7 @@ def registrations(home: Path, only: str | None) -> list[Registration]:
     wanted += [Registration("merge", event, None, merge, merge_owner) for event in ("UserPromptSubmit", "Stop", "PostToolUse")]
     context = f"{bkf_command(home)} hooks run context"
     context_owner = re.compile(r"(^|/)bkf hooks run context$")
-    for event in ("PostToolUse", "UserPromptSubmit", "SessionStart", "Stop"):
+    for event in ("PostToolUse", "UserPromptSubmit", "SessionStart"):
         wanted.append(Registration("context", event, None, context, context_owner, claude_only=True))
 
     bkf = bkf_command(home)
@@ -141,7 +141,6 @@ def registrations(home: Path, only: str | None) -> list[Registration]:
         Registration("merge", "Stop", None, merge, merge_owner, targets=("agy",)),
         Registration("merge", "PostToolUse", "*", merge, merge_owner, targets=("agy",)),
         Registration("context", "PreInvocation", None, context, context_owner, targets=("agy",)),
-        Registration("context", "Stop", None, context, context_owner, targets=("agy",)),
     ]
     return [item for item in wanted if only in (None, item.hook)]
 

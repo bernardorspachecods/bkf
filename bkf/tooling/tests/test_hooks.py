@@ -561,7 +561,6 @@ class HooksTest(unittest.TestCase):
                 f"{self.command} hooks run stop",
                 f"{self.command} hooks run last",
                 f"{self.command} hooks run merge",
-                f"{self.command} hooks run context",
             ],
         )
         self.assertEqual(bkf_cfg["Stop"][0]["timeout"], 60)
@@ -607,9 +606,8 @@ class HooksTest(unittest.TestCase):
         code, output = run("install", "--write", "--only", "context", "--home", self.home)
         self.assertEqual(code, 0, output)
         agy_cfg = self.config(".gemini", "config/hooks.json")["bkf"]
-        self.assertEqual(set(agy_cfg), {"PreInvocation", "Stop"})
+        self.assertEqual(set(agy_cfg), {"PreInvocation"})
         self.assertEqual(agy_cfg["PreInvocation"][0]["command"], f"{self.command} hooks run context")
-        self.assertEqual(agy_cfg["Stop"][0]["command"], f"{self.command} hooks run context")
         self.assertFalse((self.home / ".claude" / "settings.json").exists())
         self.assertEqual(run("status", "--only", "context", "--home", self.home)[0], 0)
 

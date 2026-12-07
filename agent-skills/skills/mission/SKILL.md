@@ -14,6 +14,4 @@ The user is here at two moments: at the start, to agree the intent, and at the e
 2. **Work.** `agentic-work`, with `code-work` for code. Nothing reaches the user until the report, not even a checkpoint that only informs; when the harness asks for an update, answer in one line. Keep each decision you take alone that changes what was agreed, with its reason, for the report. A decision only the user can take is a message whose first line starts with `**Decision:**`.
 3. **Before the report.** Correct every defect of the agreed work that the checks or your review of the diff find. Do not correct what widens the scope or needs the user's judgment: it is a weak point.
 4. **Report.** Its first line starts with `**Goal met:**`. It is the one `agentic-work` asks for, ending with which weak points to correct or whether to close with `git-worktree-cleanup`.
-
-The markers stay in English in any language. After the two start lines, a bkf hook refuses to end a turn that starts with neither `**Goal met:**` nor `**Decision:**`, unless the turn is waiting on background work or answering the user without tool calls.
 5. **After.** Corrections the user picks run as the same mission. A request to close goes to `git-worktree-cleanup`. Each of these turns ends with a report of only what changed, starting with `**Goal met:**`.

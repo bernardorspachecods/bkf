@@ -63,7 +63,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [agent_guard.py](/bkf/tooling/agent_guard.py) — Rewrites an Agent launch that is not `run_in_background: false` to run in the foreground (remote agents excepted); open it when a launch is wrongly rewritten or left alone.
 - [bkf_hooks.py](/bkf/tooling/bkf_hooks.py) — Previews, installs and reports the hook groups for Claude Code, Codex and Antigravity (`agy`); open it to register a hook.
 - [context_hook.py](/bkf/tooling/context_hook.py) — Warns before context compaction, restores the session continuation note after compaction, and notes when a finished subagent was compacted.
-- [mission_hook.py](/bkf/tooling/mission_hook.py) — Handles mission mode for the `context` hook; open it when a mission turn is wrongly blocked or allowed to end.
+- [mission_hook.py](/bkf/tooling/mission_hook.py) — Marks a `/mission` session and words the reminder the `context` hook sends after compaction.
 - [default_rules.txt](/bkf/tooling/default_rules.txt) — Holds the default standing rules that `bkf hooks install --write` copies to `~/.agent-hooks/rules.md` when that file is missing.
 - [agent_modes.py](/bkf/tooling/agent_modes.py) — Implements the `w:`, `t:` and `g:` prompt-prefix hook and the `git stash` block, copied to the user's home on install.
 - [bkf_cli.py](/bkf/tooling/bkf_cli.py) — Dispatches the installed `bkf` command to the focused tooling modules.
