@@ -60,7 +60,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [session_number.py](/bkf/tooling/session_number.py) — Chooses the `<repo><N>` name (`bkf1`, `bkf2`) that the `tabname` hook gives an interactive Claude session on its first prompt.
 - [merge_guard.py](/bkf/tooling/merge_guard.py) — Keeps subagents out of the merge queue; open it when a call is wrongly denied or allowed.
 - [monitor_guard.py](/bkf/tooling/monitor_guard.py) — Keeps subagents from waiting with Monitor and points them to the background-run form; open it when a call is wrongly denied or allowed.
-- [agent_guard.py](/bkf/tooling/agent_guard.py) — Rewrites an Agent launch that is not `run_in_background: false` to run in the foreground (remote agents excepted); open it when a launch is wrongly rewritten or left alone.
+- [agent_guard.py](/bkf/tooling/agent_guard.py) — Open it when an Agent launch is wrongly moved to the foreground or left in the background.
 - [bkf_hooks.py](/bkf/tooling/bkf_hooks.py) — Previews, installs and reports the hook groups for Claude Code, Codex and Antigravity (`agy`); open it to register a hook.
 - [context_hook.py](/bkf/tooling/context_hook.py) — Warns before context compaction, restores the session continuation note after compaction, and notes when a finished subagent was compacted.
 - [mission_hook.py](/bkf/tooling/mission_hook.py) — Marks a `/mission` session and words the reminder the `context` hook sends after compaction.
@@ -90,5 +90,5 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [visual_diff.py](/bkf/tooling/visual_diff.py) — Compares two folders of PNG captures for `bkf visual`: pairs them by relative path, classifies each image's pixel changes, and builds the diff images.
 - [bkf_visual.py](/bkf/tooling/bkf_visual.py) — Implements `bkf visual`: captures the antes and depois folders from each target's declared command, and writes the report of a target or of two folders.
 - [visual_notes.py](/bkf/tooling/visual_notes.py) — Reads and validates the `--notas` file of `bkf visual report` (contract version 1) and draws its blocks as HTML and Markdown.
-- [visual_report.py](/bkf/tooling/visual_report.py) — Writes the HTML report of two PNG capture folders, with the real-size image viewer and the `--notas` blocks, the `resumo.md` for agents (the same notes as text) and the `resultados.json` for code that calls the command.
+- [visual_report.py](/bkf/tooling/visual_report.py) — Open it to change the HTML report, `resumo.md` or `resultados.json` of a visual comparison.
 - [requirements.txt](/bkf/tooling/requirements.txt) — Declares YAML and Markdown parser dependencies for BKF tooling.

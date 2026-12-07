@@ -213,6 +213,25 @@ class HooksTest(unittest.TestCase):
         self.assertEqual(hooks["PreToolUse"][0], {"matcher": "AskUserQuestion", "hooks": [mine]})
         self.assertEqual(self.config(".codex", "hooks.json")["hooks"]["PreToolUse"][0], {"hooks": [mine]})
 
+    def test_install_removes_a_group_entry_on_an_event_it_no_longer_registers(self) -> None:
+        (self.home / ".gemini" / "config").mkdir(parents=True)
+        dropped = {"type": "command", "command": f"{self.command} hooks run context"}
+        mine = {"type": "command", "command": "echo mine"}
+        settings = self.home / ".claude" / "settings.json"
+        settings.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [mine]}, {"hooks": [dropped]}]}}))
+        agy = self.home / ".gemini" / "config" / "hooks.json"
+        agy.write_text(json.dumps({"bkf": {"Stop": [dropped, mine]}}))
+        code, output = run("install", "--only", "context", "--home", self.home)
+        self.assertIn("remove   claude  Stop", output)
+        self.assertIn("remove   agy     Stop", output)
+        code, output = run("install", "--write", "--only", "context", "--home", self.home)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.config(".claude", "settings.json")["hooks"]["Stop"], [{"hooks": [mine]}])
+        self.assertEqual(self.config(".gemini", "config/hooks.json")["bkf"]["Stop"], [mine])
+        self.assertIn("PostToolUse", self.config(".claude", "settings.json")["hooks"])
+        code, output = run("install", "--write", "--only", "check", "--home", self.home)
+        self.assertNotIn("remove", output)
+
     def test_a_second_install_after_the_retired_entries_are_removed_changes_nothing(self) -> None:
         owned = {"type": "command", "command": f"{self.command} hooks run task"}
         settings = self.home / ".claude" / "settings.json"

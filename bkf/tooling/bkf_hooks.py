@@ -219,10 +219,24 @@ def apply_registration(config: dict, registration: Registration, target_name: st
     _append_group(config, registration, entry, target_name)
 
 
-def _remove_stale_task_entries(config: dict, target: Target, lines: list[str]) -> bool:
+def _remove_stale_entries(config: dict, target: Target, wanted: list[Registration], only: str | None, lines: list[str]) -> bool:
+    """Remove entries a group in scope owns on an event it no longer registers for this target."""
     hooks = config.get(_target_root_key(target.name))
     if not isinstance(hooks, dict):
         return False
+    owners = [item.owns for item in wanted]
+    if only is None:
+        owners.append(RETIRED_TASK)
+    kept = [item for item in wanted if item.for_target(target.name)]
+
+    def stale(event: str, entry: object) -> bool:
+        if not isinstance(entry, dict) or entry.get("type") != "command":
+            return False
+        command = entry.get("command", "")
+        if not isinstance(command, str) or not any(owner.search(command) for owner in owners):
+            return False
+        return not any(item.event == event and item.owns.search(command) for item in kept)
+
     removed = False
     for event in list(hooks):
         items = hooks[event]
@@ -231,14 +245,10 @@ def _remove_stale_task_entries(config: dict, target: Target, lines: list[str]) -
         event_removed = False
         if not _is_grouped_event(target.name, event):
             for entry in list(items):
-                if not isinstance(entry, dict) or entry.get("type") != "command":
-                    continue
-                command = entry.get("command", "")
-                if not isinstance(command, str) or not RETIRED_TASK.search(command):
-                    continue
-                items.remove(entry)
-                lines.append(f"{'remove':<8} {target.name:<7} {event:<17} {command}")
-                event_removed = True
+                if stale(event, entry):
+                    items.remove(entry)
+                    lines.append(f"{'remove':<8} {target.name:<7} {event:<17} {entry['command']}")
+                    event_removed = True
         else:
             for group in list(items):
                 entries = group.get("hooks") if isinstance(group, dict) else None
@@ -246,14 +256,10 @@ def _remove_stale_task_entries(config: dict, target: Target, lines: list[str]) -
                     continue
                 group_removed = False
                 for entry in list(entries):
-                    if not isinstance(entry, dict) or entry.get("type") != "command":
-                        continue
-                    command = entry.get("command", "")
-                    if not isinstance(command, str) or not RETIRED_TASK.search(command):
-                        continue
-                    entries.remove(entry)
-                    lines.append(f"{'remove':<8} {target.name:<7} {event:<17} {command}")
-                    group_removed = True
+                    if stale(event, entry):
+                        entries.remove(entry)
+                        lines.append(f"{'remove':<8} {target.name:<7} {event:<17} {entry['command']}")
+                        group_removed = True
                 if group_removed and not entries:
                     items.remove(group)
                 event_removed |= group_removed
@@ -467,10 +473,9 @@ def report(
             if state != "ok":
                 apply_registration(config, registration, target.name)
                 changed = True
-        if only is None:
-            stale = _remove_stale_task_entries(config, target, lines)
-            current &= not stale
-            changed |= stale
+        stale = _remove_stale_entries(config, target, wanted, only, lines)
+        current &= not stale
+        changed |= stale
         if target.name == "claude" and context_values is not None:
             expected = {
                 "autoCompactEnabled": True,

@@ -806,12 +806,12 @@ manage eleven hook groups. Registration targets Claude Code
 `install` previews by default and prints one line per script and registration
 as `ok`, `missing`, or `differs`; `--write` applies it. Other settings and
 hooks in the files are kept, an entry that is already current is left alone,
-and an unreadable file stops the command before anything is written. The one
-removal is for old task-hook entries: a `bkf hooks run task` entry left by earlier
-versions is shown as `remove` and deleted by `--write`, in all target files, on a
-full `bkf hooks install --write` (no `--only`). Older installs' `bkf hooks run task`
-entries do nothing until then, and the next full `install --write` removes them. Other
-tools' entries are kept, and a second run changes nothing. After
+and an unreadable file stops the command before anything is written. An entry
+whose command a group in scope owns, on an event that group no longer registers
+for that file, is shown as `remove` and deleted by `--write`: with `--only`, only
+that group's entries are considered. A full install also removes the
+`bkf hooks run task` entries of earlier versions. Other tools' entries are kept,
+and a second run changes nothing. After
 `install --write`, each registered command is run with harmless probe input;
 any failed probe is printed as `broken` and makes the command return 1. `status`
 runs the same probes for existing entries. A probe checks the installed command
