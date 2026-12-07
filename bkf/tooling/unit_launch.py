@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -28,6 +29,7 @@ DEFAULTS = {
     "agy": ("gemini-4-hydrogen-medium", "medium"),
     "codex": ("gpt-6-luna", "high"),
 }
+WAVE_ERROR = 3
 
 
 def _next_launch_dir(unit_dir: Path) -> tuple[int, Path]:
@@ -270,6 +272,42 @@ def run_launch(
     model: str | None = None,
     effort: str | None = None,
 ) -> int:
+    code, launch_dir = _launch(agent, brief, unit_dir, checkout, notes, model, effort)
+    print(f"launch: {launch_dir}")
+    print(f"exit: {code}")
+    return code
+
+
+def run_wave(agent: str, units: list[tuple[str | Path, Path, str, object]], model: str | None = None,
+             effort: str | None = None) -> int:
+    with ThreadPoolExecutor(max_workers=len(units)) as pool:
+        futures = [
+            pool.submit(_launch, agent, brief, unit_dir, checkout, notes, model, effort)
+            for brief, unit_dir, checkout, notes in units
+        ]
+    failed = False
+    errored = False
+    for (_, unit_dir, _, _), future in zip(units, futures):
+        try:
+            code, launch_dir = future.result()
+        except (OSError, RunError) as error:
+            errored = True
+            print(f"{unit_dir.name}: error: {error}")
+            continue
+        failed = failed or code != 0
+        print(f"{unit_dir.name}: exit {code}, launch {launch_dir}")
+    return WAVE_ERROR if errored else int(failed)
+
+
+def _launch(
+    agent: str,
+    brief: str | Path,
+    unit_dir: Path,
+    checkout: str,
+    notes,
+    model: str | None,
+    effort: str | None,
+) -> tuple[int, Path]:
     brief_path = Path(brief)
     if not brief_path.is_file():
         raise RunError(f"missing brief: {brief}")
@@ -315,6 +353,4 @@ def run_launch(
     (launch_dir / "exit").write_text(f"{code}\n", encoding="utf-8")
     _write_diffstat(checkout, unit_dir / "base", launch_dir / "diffstat.txt")
     notes.note(f"launch {number}: {agent} {model} {effort} exit={code}")
-    print(f"launch: {launch_dir}")
-    print(f"exit: {code}")
-    return code
+    return code, launch_dir
