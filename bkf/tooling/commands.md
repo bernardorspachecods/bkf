@@ -30,6 +30,7 @@ tags: [bkf, tooling, installation, validation, map-inventory]
 | Open an agent session in tmux with a composed prompt | [bkf launch](#bkf-launch) |
 | Create, approve, list or report agentic-work plans | [bkf plan](#bkf-plan) |
 | Queue a session's branch to land on the target, one at a time | [bkf merge](#bkf-merge) |
+| Begin, gate, check and record the units of an agentic-work run | [bkf unit](#bkf-unit) |
 
 ## Install
 
@@ -1109,6 +1110,17 @@ is no Resume section.
 
 **Exit statuses.** `0` on success; `1` when a subcommand refuses, with one line on
 standard error starting `bkf plan: `; `2` for a usage error.
+
+## bkf unit
+
+`bkf unit` is the agentic-work unit driver. It runs the same subcommands, arguments,
+output and exit codes as `plan-unit.sh`, from the same code: `begin`, `gate`, `check`,
+`worktree`, `integrate`, `discard` and `verdict`. Each subcommand does what its one
+line of `bkf unit --help` says. Exit codes: `0` pass, `1` back, `2` escalate, `3` error.
+`--dir` defaults to `<plan>/units` for a brief in `<plan>/briefs/`. `verdict` records the
+coordinator's decision on the latest round. Give brief paths as absolute paths, because
+implementers run `gate` from their worktree. The flow itself is in the skill's
+`conversation-run.md`.
 
 ## bkf merge
 

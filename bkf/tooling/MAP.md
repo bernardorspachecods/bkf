@@ -78,6 +78,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [merge_git.py](/bkf/tooling/merge_git.py) — Reads the git state the merge queue checks (heads, cleanliness, ancestry, the target branch) and fast-forwards the target on land.
 - [bkf_merge.py](/bkf/tooling/bkf_merge.py) — Implements `bkf merge`: the queue commands, their exit statuses, and the status JSON the app reads.
 - [bkf_plan.py](/bkf/tooling/bkf_plan.py) — Implements `bkf plan`: creates, approves, lists and reports plan folders; open it when a plan lands in the wrong folder.
+- [bkf_unit.py](/bkf/tooling/bkf_unit.py) — Implements `bkf unit`: runs the agentic-work unit driver `plan_unit.py` with its subcommands and exit codes; open it when `bkf unit` does not match `plan-unit.sh`.
 - [session_tmux.py](/bkf/tooling/session_tmux.py) — Opens a window in tmux, iTerm2 or Terminal.app, grouped by repository, and names each repository's session; open it when a window lands in the wrong place.
 - [session_worktree.py](/bkf/tooling/session_worktree.py) — Creates or reuses the git worktree of a task under the main checkout's `.claude/worktrees` and records it on the task.
 - [session_prepare.py](/bkf/tooling/session_prepare.py) — Implements `bkf prepare`; open it when a folder is not prepared, is prepared again, or leaves a notice.

@@ -121,6 +121,12 @@ COMMANDS = {
         "by the agentic-work coordinator, and to see where a plan stands",
         "called by skills and sessions",
     ),
+    "unit": (
+        "bkf_unit",
+        "Begin, gate, check, integrate and record the units of an agentic-work run",
+        "called by the agentic-work coordinator and its implementers",
+        "called by skills and sessions",
+    ),
 }
 
 HELP_COMMAND = (
