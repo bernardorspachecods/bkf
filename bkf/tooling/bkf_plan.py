@@ -213,6 +213,34 @@ def unit_report(unit: Path) -> dict[str, Any]:
     }
 
 
+def _change_times(unit: Path) -> list[float]:
+    times = []
+    integration = unit / "pre-integration"
+    if integration.exists():
+        times.append(integration.stat().st_mtime)
+    if not (unit / "worktree-checkout").exists():
+        _, round_folder = _latest_round(unit)
+        verdict = round_folder / "verdict" if round_folder is not None else None
+        if verdict is not None and verdict.is_file():
+            times.append(verdict.stat().st_mtime)
+    return times
+
+
+def _stale_unit(plan: Path) -> str | None:
+    plan_md = plan / "plan.md"
+    if not plan_md.is_file():
+        return None
+    newest_time: float | None = None
+    newest_unit: str | None = None
+    for unit in unit_folders(plan):
+        for changed in _change_times(unit):
+            if newest_time is None or changed > newest_time:
+                newest_time, newest_unit = changed, unit.name
+    if newest_time is None or plan_md.stat().st_mtime >= newest_time:
+        return None
+    return newest_unit
+
+
 def resume_of(text: str) -> str | None:
     lines = text.splitlines()
     found = False
@@ -367,8 +395,10 @@ def cmd_status(scope: Scope, name: str | None, as_json: bool) -> str:
     plan_text = plan_text_path.read_text(encoding="utf-8") if plan_text_path.is_file() else None
     units = [unit_report(unit) for unit in unit_folders(path)]
     resume = resume_of(plan_text) if plan_text is not None else None
+    stale = _stale_unit(path)
     if as_json:
-        report = {"name": name, "state": state, "path": str(path.resolve()), "units": units, "resume": resume}
+        report = {"name": name, "state": state, "path": str(path.resolve()), "units": units, "resume": resume,
+                  "plan_stale": stale is not None}
         return json.dumps(report, indent=2, ensure_ascii=False) + "\n"
     lines = [f"plan {name} ({state}) {path.resolve()}"]
     lines.extend(unit_line(unit) for unit in units)
@@ -376,6 +406,9 @@ def cmd_status(scope: Scope, name: str | None, as_json: bool) -> str:
         lines.append("no plan.md")
     elif resume is not None:
         lines.extend(["", "Resume:", resume])
+    if stale is not None:
+        lines.append(f"warning: plan.md is older than the last unit change ({stale}); "
+                     "update it with bkf plan resume")
     return "\n".join(lines) + "\n"
 
 

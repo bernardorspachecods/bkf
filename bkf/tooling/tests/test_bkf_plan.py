@@ -340,8 +340,82 @@ class StatusTests(PlanTests):
                     },
                 ],
                 "resume": None,
+                "plan_stale": False,
             },
         )
+
+
+class StaleTests(PlanTests):
+    WARNING = "warning: plan.md is older than the last unit change ({unit}); update it with bkf plan resume"
+
+    def plan_file(self, when: int | None) -> None:
+        plan = self.pending_plan("alpha")
+        plan.mkdir(parents=True, exist_ok=True)
+        path = plan / "plan.md"
+        path.write_text("# Plan: alpha\n\n## Resume\n\nNext.\n", encoding="utf-8")
+        if when is not None:
+            os.utime(path, (when, when))
+
+    def base_unit(self, name: str) -> Path:
+        folder = self.unit(self.pending_plan("alpha"), name)
+        (folder / "base").write_text("", encoding="utf-8")
+        return folder
+
+    def verdict(self, folder: Path, when: int) -> None:
+        verdict = folder / "rounds" / "1" / "verdict"
+        verdict.parent.mkdir(parents=True, exist_ok=True)
+        verdict.write_text("approved\n", encoding="utf-8")
+        os.utime(verdict, (when, when))
+
+    def integration(self, folder: Path, when: int) -> None:
+        pre = folder / "pre-integration"
+        pre.write_text("", encoding="utf-8")
+        os.utime(pre, (when, when))
+
+    def assert_stale(self, unit: str | None) -> None:
+        status, output, error = self.run_plan("status", "alpha")
+        self.assertEqual((status, error), (0, ""))
+        if unit is None:
+            self.assertNotIn("warning:", output)
+        else:
+            self.assertEqual(output.splitlines()[-1], self.WARNING.format(unit=unit))
+        status, output, error = self.run_plan("status", "alpha", "--json")
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(json.loads(output)["plan_stale"], unit is not None)
+
+    def test_sequential_unit_verdict_warns(self) -> None:
+        self.plan_file(1000)
+        self.verdict(self.base_unit("u1"), 2000)
+        self.assert_stale("u1")
+
+    def test_integration_warns(self) -> None:
+        self.plan_file(1000)
+        self.integration(self.base_unit("u2"), 2000)
+        self.assert_stale("u2")
+
+    def test_newest_change_names_its_unit(self) -> None:
+        self.plan_file(1000)
+        self.verdict(self.base_unit("u1"), 2000)
+        self.integration(self.base_unit("u2"), 3000)
+        self.assert_stale("u2")
+
+    def test_verdict_of_live_worktree_does_not_warn(self) -> None:
+        self.plan_file(1000)
+        folder = self.base_unit("u3")
+        (folder / "worktree-checkout").write_text("x", encoding="utf-8")
+        self.verdict(folder, 2000)
+        self.assert_stale(None)
+
+    def test_newer_plan_does_not_warn(self) -> None:
+        self.plan_file(3000)
+        self.verdict(self.base_unit("u1"), 2000)
+        self.integration(self.base_unit("u2"), 2000)
+        self.assert_stale(None)
+
+    def test_no_plan_md_does_not_warn(self) -> None:
+        self.verdict(self.base_unit("u1"), 2000)
+        self.assertFalse((self.pending_plan("alpha") / "plan.md").exists())
+        self.assert_stale(None)
 
 
 if __name__ == "__main__":

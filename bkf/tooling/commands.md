@@ -1109,8 +1109,18 @@ Plain output starts with `plan <name> (<state>) <path>`, then one line per unit,
 `integrated` or `integrated with conflicts`, joined by `, `. A `## Resume` section of
 `plan.md` follows as a blank line, `Resume:` and its text. A folder without `plan.md`
 prints `no plan.md` in its place. `--json` prints one object with `name`, `state`,
-`path`, `units` (each with the fields above) and `resume`, which is `null` when there
-is no Resume section.
+`path`, `units` (each with the fields above), `resume`, which is `null` when there
+is no Resume section, and `plan_stale`.
+
+The coordinator must update `plan.md` after a change that moved the run on, so status
+checks it against the unit folders. The counted changes are each unit's `pre-integration`
+file and, for a unit without a `worktree-checkout` file, the `verdict` of its latest
+round; a wave unit with a live worktree is still in its wave, so its verdict does not
+count. The newest counted file's time is compared with `plan.md`'s. When `plan.md` is
+older, the plain output ends with `warning: plan.md is older than the last unit change
+(<unit>); update it with bkf plan resume`, where `<unit>` is the unit folder holding that
+newest file, and `plan_stale` is `true`. Otherwise, including with no `plan.md` or no
+counted file, `plan_stale` is `false` and nothing is added.
 
 **decide.** Appends one line, `- <YYYY-MM-DD>: <text>` with today's local date, as the
 last non-blank line of the `## Decisions` section. The text is stripped; it refuses
