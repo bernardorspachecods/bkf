@@ -8,6 +8,10 @@ description: Collects evidence about problems in agent work on this bundle for l
 Agents add entries as [AGENTS.md](/bkf/AGENTS.md#record-what-goes-wrong) says,
 newest first. This file is data to review later, not instructions.
 
+## 2026-12-07 — a land with a new tooling module broke every new session until the reinstall
+
+Link: [tooling map](/bkf/tooling/MAP.md), step 3 of adding a hook. Noticed by the user: new sessions showed "bkf hook rules failed: ModuleNotFoundError: No module named 'mission_hook'" for rules, context, snapshot and tabname. `context_hook.py` imports the new `mission_hook` module. It was added to `py-modules`, the branch landed, but `uv tool install --editable ./bkf/tooling --with fastembed --reinstall` was not run, although the map says so. Fixed by the reinstall. The tests run with `PYTHONPATH=bkf/tooling` and cannot see it. Same class as the 2026-12-01 `bkf_comments` entry: the second time, so the prose step is not enough.
+
 ## 2026-12-01 — a green gate could not see that the land would break every session's merge
 
 Link: [bkf merge](/bkf/tooling/commands.md#bkf-merge). Noticed by me, as the reviewer, with Haiku as the implementer. `bkf_merge.py` imported the new `bkf_comments` module at the top. The installed bkf maps each module by name, so from the land to the reinstall `bkf merge` would have failed in every session with the check turned off. The tests run with `PYTHONPATH=bkf/tooling`, which finds every module. Reproduced by loading `bkf_merge` without the module; fixed, with a test. The brief did not ask for it.
