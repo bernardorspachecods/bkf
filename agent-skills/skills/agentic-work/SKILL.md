@@ -26,4 +26,6 @@ When the work finishes, or stops on an escalation, report the outcome as it is (
 1. **Whether the goal is met:** yes, in part or no, and why, taken from the reviews, your own checks and the diff.
 2. **Weak points and next step,** including what appeared outside the focus.
 
+A finished branch lands on the target branch through the `git-merge-queue` skill.
+
 Maintainers: [the package's files](files.md).

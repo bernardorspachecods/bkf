@@ -15,7 +15,7 @@ You are the coordinator; a unit's author is its implementer. You may hold any ot
 ## One unit
 
 1. **Brief.** Write it from the request; when the request already says what is wanted, there is no goal or split to confirm. The brief is all the implementer and the reviewer share, so it stands alone.
-2. **Implementer.** A Haiku subagent, unless the user names another (a Codex agent you launch, you, another model). **The reviewer** is you, unless the user names another: run `check --gate-only` and judge the diff as the [review guide](roles/agentic-work-review.md) says.
+2. **Implementer.** A Haiku subagent, unless the user names another (a Codex agent you launch, you, another model). **The reviewer** is you, unless the user names another: run `bkf unit check <brief> --gate-only`, judge the diff as the [review guide](roles/agentic-work-review.md) says, and record it with `bkf unit verdict`.
 3. **Run it** as [conversation-run.md](conversation-run.md) says: begin, implement, check, act on the result.
 
 ~~~markdown
