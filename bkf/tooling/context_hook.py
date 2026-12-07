@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
 import hook_events
 
+SUBAGENT_TOOLS = ("Agent", "Task")
+AGENT_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 DEFAULT_WARN_PERCENT = 45
 DEFAULT_COMPACT_PERCENT = 55
 DEFAULT_WINDOW_TOKENS = 1_000_000
@@ -131,6 +134,62 @@ def handle(data: dict, home: Path | None = None) -> dict | None:
 
     if event not in {"PostToolUse", "UserPromptSubmit"} or data.get("agent_id"):
         return None
+    notice = _compaction_notice(data) if event == "PostToolUse" else None
+    warning = _context_warning(data, home)
+    texts = [text for text in (notice, warning) if text]
+    if not texts:
+        return None
+    return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": "\n\n".join(texts)}}
+
+
+def _compaction_notice(data: dict) -> str | None:
+    if data.get("tool_name") not in SUBAGENT_TOOLS:
+        return None
+    response = data.get("tool_response")
+    agent_id = response.get("agentId") if isinstance(response, dict) else None
+    if not isinstance(agent_id, str) or not AGENT_ID_PATTERN.fullmatch(agent_id):
+        return None
+    transcript = data.get("transcript_path")
+    if not isinstance(transcript, str) or not transcript:
+        return None
+    subagent = Path(transcript).with_suffix("") / "subagents" / f"agent-{agent_id}.jsonl"
+    compactions = _subagent_compactions(subagent)
+    if not compactions:
+        return None
+    pre_tokens = [pre for pre in compactions if pre is not None]
+    detail = f" (largest context before compaction: {max(pre_tokens)} tokens)" if pre_tokens else ""
+    return (
+        f"BKF context hook: subagent {agent_id} was compacted {len(compactions)} time(s) before it handed back{detail}. "
+        'Unit was probably too big, learn from it for the next units. "Keep units small"'
+    )
+
+
+def _subagent_compactions(path: Path) -> list[int | None]:
+    found: list[int | None] = []
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            for line in handle:
+                if "compact_boundary" not in line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(entry, dict) or entry.get("type") != "system" or entry.get("subtype") != "compact_boundary":
+                    continue
+                metadata = entry.get("compactMetadata")
+                pre = metadata.get("preTokens") if isinstance(metadata, dict) else None
+                found.append(pre if type(pre) is int else None)
+    except (OSError, UnicodeError):
+        return []
+    return found
+
+
+def _context_warning(data: dict, home: Path) -> str | None:
+    session_id = data.get("session_id", "")
+    state_dir = home / ".agent-hooks" / "state"
+    warned = hook_events._state(session_id, "context-warned", state_dir)
+    final = hook_events._state(session_id, "context-final", state_dir)
     transcript = data.get("transcript_path")
     if not isinstance(transcript, str) or not transcript:
         return None
@@ -167,4 +226,4 @@ def handle(data: dict, home: Path | None = None) -> dict | None:
         mark.parent.mkdir(parents=True, exist_ok=True)
         mark.write_text("warned\n", encoding="utf-8")
     hook_events._prune(state_dir)
-    return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": message}}
+    return message

@@ -748,7 +748,11 @@ manage eleven hook groups. Registration targets Claude Code
   crosses both percentages, only the first warning is sent. After
   compaction, the next session start resumes from that note and moves it to
   the `continue/used/` archive. If the note is missing after a warning, it
-  sends a `systemMessage`. Subagent tool calls are ignored. `--context-warn PCT`,
+  sends a `systemMessage`. Subagent tool calls are ignored. When a subagent that
+  an `Agent` or `Task` call launched was compacted during its run, that call's
+  result carries a notice with the number of compactions and the largest context
+  before compaction, and says the unit was probably too big, so the coordinator
+  can size the next units. `--context-warn PCT`,
   `--context-compact PCT` and `--context-window TOKENS` set the warning and
   compaction percentages and the context window; defaults are 45, 55 and
   1000000 (the 1M window of Opus and Sonnet). Percentages must be 1–99, warn must be below compact, and the window
