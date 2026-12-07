@@ -1,6 +1,6 @@
 ---
 name: repo-maintenance
-description: Use when your change makes a repository's document false or you are about to add to one, when organizing or restructuring them, or when writing or revising a document that other agents will act on, mostly under BKF.
+description: Use when your change makes a repository's document false or you are about to add to one, when organizing, restructuring or pruning them, or when writing or revising a document that other agents will act on, mostly under BKF.
 ---
 
 # Repo maintenance
@@ -15,3 +15,18 @@ A BKF repository is written for agents. Each document's description says what it
 - **Revise, do not append.** Leave each document you touch reading as if written once. Keep facts, paths and identifiers exact, and check what the old text required that the new one drops.
 - **Work in progress and history are not documents.** Plans live where the repository keeps them; measurements, dates and how it came to be stay in git. Of a finished plan, only the intent worth recording moves to its owner.
 - **Fix what is clearly wrong, ask about what is not.** Correct a clear contradiction you meet and say so. When maps are stale in several places or an area no longer matches how it is used, stop: restructuring is a conversation the user starts.
+
+## Prune the documents
+
+When the user asks to prune the documents of the whole repository or of one area. The criterion is the rules above; this is the order to apply them in.
+
+1. **Measure.** Count the words of each document before you start.
+2. **One batch per area,** one commit per batch. Read the code an area documents before its documents.
+3. **Confront each sentence with the code.** Delete what the code, a check or a test already says, and what is false. Keep the intent, the why, the decisions refused, the risks accepted, the rules with no proof in the code, the requirements still to build, the procedures, and the provenance of each decision (who decided). A decision made by the user is not undone without asking the user.
+   - Before you call a sentence false, prove it in the code. For example, check whether what a rule lists is reachable from the code at all. An exception list does not prove a rule false.
+   - Never label something accepted, decided or an accepted risk without a source that says so. An open gap stays a gap.
+   - When you merge sections or columns, check that each requirement and each block still sits in the right place. Merging loses requirements and attaches blocks to the wrong flow.
+4. **Keep the reasons.** A reason inside a description of code stays in the document, or becomes a check or a code change.
+5. **Hand contradictions to the user.** Where a document and the code disagree on a rule of product, access, calculation, privacy or security, keep the sentence and report the case. Do not choose the side.
+6. **Fix what pointed at deleted text:** maps, links and anchors. Run the repository's checks.
+7. **Report** the words before and after for each document, and the contradictions handed over.

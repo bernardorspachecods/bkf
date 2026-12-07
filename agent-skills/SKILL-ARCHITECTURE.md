@@ -23,7 +23,7 @@ It contains only package metadata and supported runtime metadata derived from th
 | [own-words](skills/own-words/SKILL.md) | Restate in your own words what you think the user's goals are and what problem they are trying to solve. Use only when the user invokes it. | yes |
 | [prototype](skills/prototype/SKILL.md) | Build throwaway page variants that answer what a page should look like, then carry the decision into the real code. Use when the user asks for a prototype, a demo to try, or design variants to compare; do not use for code that will ship. |  |
 | [repo-library](skills/repo-library/SKILL.md) | Use when adding or reviewing an entry of a repository's repo-library: a procedure or rule set that the repository applies repeatedly. |  |
-| [repo-maintenance](skills/repo-maintenance/SKILL.md) | Use when your change makes a repository's document false or you are about to add to one, when organizing or restructuring them, or when writing or revising a document that other agents will act on, mostly under BKF. |  |
+| [repo-maintenance](skills/repo-maintenance/SKILL.md) | Use when your change makes a repository's document false or you are about to add to one, when organizing, restructuring or pruning them, or when writing or revising a document that other agents will act on, mostly under BKF. |  |
 | [retrieval-chat-audit](skills/retrieval-chat-audit/SKILL.md) | Report what repository material an agent inspected during a task, what it contributed, and where retrieval was inefficient. Use only when the user explicitly asks for a read or retrieval audit; do not add reports to ordinary task responses. | yes |
 | [session-export](skills/session-export/SKILL.md) | Export chosen Claude Code or Codex sessions to readable files with what the chat itself does not show (tokens per turn, models, what woke each turn, messages between sessions), to analyze how skills and instructions behave. Use only when the user asks to export or analyze specific sessions; do not use to summarize a conversation or to export sessions on your own initiative. | yes |
 | [session-review](skills/session-review/SKILL.md) | Find the costliest recent Claude Code sessions and name up to 3 problems in each, with evidence and a fix. Use only when the user asks what wasted tokens or went wrong in their recent sessions. Do not use to export a session's data (use session-export) or to audit what one task read (use retrieval-chat-audit). | yes |
@@ -195,7 +195,7 @@ It contains only package metadata and supported runtime metadata derived from th
 
 ## repo-maintenance
 
-- Description: Use when your change makes a repository's document false or you are about to add to one, when organizing or restructuring them, or when writing or revising a document that other agents will act on, mostly under BKF.
+- Description: Use when your change makes a repository's document false or you are about to add to one, when organizing, restructuring or pruning them, or when writing or revising a document that other agents will act on, mostly under BKF.
 - Package: [`agent-skills/skills/repo-maintenance`](skills/repo-maintenance/SKILL.md)
 - Runtime metadata: `present`
 - Supported UI metadata:

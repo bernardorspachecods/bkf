@@ -9,9 +9,11 @@ description: "Use whenever you write or fix code: the principles for building it
 
 ### Building
 
-- Small steps, long-term decisions: the smallest version that works end to end, then extend it. No stopgap meant to be replaced later.
+- Code is what the next agent copies: every example that survives spreads. Small steps, long-term decisions: the smallest version that works end to end, then extend it. No stopgap meant to be replaced later and no exception "just this once".
 - Integrate a new requirement as if it had been there from the start: ask what you would build from scratch with it, change the design instead of bolting it on, and deliver that in small steps.
 - An operation that changes state ends in the same place however often it runs: derive each step from the state that exists, and ask what happens if it runs twice or the previous run stopped halfway.
+- One source of truth: each value, rule or contract lives in one place, and the rest, checks and scripts included, reads it instead of keeping a copy.
+- Hold a rule with the strongest means, in this order: a design or shared API that only lets it be done right, then a check, then verification at runtime, and a document only for what none of them can hold.
 - Reuse before building: an existing pattern, dependency or library before a new abstraction.
 - Avoid these smells (a documented repository standard overrides them):
   - Duplicated logic: extract it into one function.
@@ -24,8 +26,12 @@ description: "Use whenever you write or fix code: the principles for building it
 
 - Code decides what code can decide: every required behavior has a test, type check or script. Reading code is not evidence.
 - A check must be able to fail: show it failing once before relying on it. Never weaken an existing one.
+- A check's failure message says where, what is wrong and how to fix it. A shortcut is never justified by a comment: fix the cause.
+- A new check on existing code: when the fix is mechanical and equivalent, fix all of it at once. Otherwise keep a baseline that only goes down: the check fails on a new case and when the baseline is above the real count.
+- A correction that reaches review is a missing check: add the check or the API change that removes the whole class, not only the case.
 - A test must also survive a change that only touches internals: assert what the code's users can observe, with the expected value taken from the requirement.
 - Explain a number before acting on it. Before measuring, write down the result that would change the decision; after, rule out what else the number could be measuring.
+- Verify on your own, in an isolated environment: start the product, sign in and exercise it with the repository's commands, headless. Never the user's browser, nor a window that takes their focus.
 - What code cannot decide is reported as unverified, not passed. Report what ran and what came out, failures included.
 - Wait for a long command once: start it in the background and let its exit notify you. When several must run, chain them into that one command instead of starting several in the background, so you are woken once, when there is something to act on.
 - A change people see (an app screen, a page) is shown with [bkf visual](../../../bkf/tooling/commands.md#bkf-visual): `capture antes` before the first edit, `capture depois` when done, then `report`.
