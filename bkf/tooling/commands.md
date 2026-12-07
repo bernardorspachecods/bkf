@@ -768,8 +768,10 @@ manage eleven hook groups. Registration targets Claude Code
   following the `mission` skill. Once the agent has written the skill's
   `**Stops for good:**` start lines, the `Stop` hook blocks the end of a turn
   whose last message starts with neither `**Goal met:**` nor `**Decision:**`,
-  once per turn, and appends each turn's outcome, words written between tool
-  calls and words of the last message to `~/.agent-hooks/reports/mission.jsonl`. Subagent tool calls are ignored. When a subagent that
+  once per turn, except on Claude Code when a background Bash or Agent task is
+  still pending (`waiting`) or when the turn answered a human prompt without
+  tool calls (`answer`), and appends each turn's outcome, words written between
+  tool calls and words of the last message to `~/.agent-hooks/reports/mission.jsonl`. Subagent tool calls are ignored. When a subagent that
   an `Agent` or `Task` call launched was compacted during its run, that call's
   result carries a notice with the number of compactions and the largest context
   before compaction, and says the unit was probably too big, so the coordinator

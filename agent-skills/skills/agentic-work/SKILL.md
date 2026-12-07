@@ -21,10 +21,11 @@ At a checkpoint (an escalation, the end, and the start of a plan), stop until th
 
 ## What the user receives
 
-When the work finishes, or stops on an escalation, report the outcome as it is (what passed, what escalated, what was skipped, what you did yourself). Never hand the user a check you could run yourself.
+When the work finishes, or stops on an escalation, report only what the user acts on, as briefly as possible. Whatever the report does not name is taken as done as agreed, so do not recap the work: link the plan folder, where the user reads the details. Never hand the user a check you could run yourself.
 
-1. **Whether the goal is met:** yes, in part or no, and why, taken from the reviews, your own checks and the diff.
-2. **Weak points and next step,** including what appeared outside the focus.
+1. **Whether the goal is met:** yes, in part or no, in one line, taken from the reviews, your own checks and the diff.
+2. **What diverged from the plan:** what was done differently, skipped or escalated, and the decisions you took alone that change what was agreed, each with its reason; or "none".
+3. **Weak points and next step,** including what appeared outside the focus.
 
 A finished branch lands on the target branch through the `git-merge-queue` skill.
 

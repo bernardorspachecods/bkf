@@ -16,9 +16,10 @@ AGY_SKILLS = "~/.agents/skills"
 BLOCK_REASON = (
     "Mission mode: a turn ends only with the final report, whose first line starts with **Goal met:**, "
     "or with a decision only the user can take, starting with **Decision:** (these markers stay in English). "
-    "Keep working toward the agreed end and send no status. If the user asked you something directly, "
-    "answer it and stop again."
+    "Keep working toward the agreed end and send no status."
 )
+_NON_HUMAN_PREFIXES = ("<task-notification>", "Stop hook feedback:", "<system-reminder>")
+_TASK_ID = re.compile(r"<task-id>([^<]+)</task-id>")
 
 
 def reminder(skills: str) -> str:
@@ -35,7 +36,7 @@ def flag(session_id: str, home: Path) -> Path:
 
 def mark(prompt: object, path: Path, transcript: object) -> None:
     if isinstance(prompt, str) and COMMAND.match(prompt) and not path.exists():
-        _save(path, {"phase": "align", "offset": _size(transcript)})
+        _save(path, {"phase": "align", "offset": _size(transcript), "pending": []})
 
 
 def stop(data: dict, home: Path) -> dict | None:
@@ -51,11 +52,12 @@ def stop(data: dict, home: Path) -> dict | None:
     if state is None:
         return None
     transcript = hook_events._transcript_path(data)
-    texts, offset = _assistant_texts(transcript, state["offset"])
+    pending = set(state["pending"])
+    texts, offset, plain_answer = _read_transcript(transcript, state["offset"], pending)
     if state["phase"] == "align":
         started = [index for index, text in enumerate(texts) if WORK_MARKER in text]
         if not started:
-            _save(path, {"phase": "align", "offset": offset})
+            _save(path, {"phase": "align", "offset": offset, "pending": sorted(pending)})
             return None
         texts = texts[started[-1]:]
     last = data.get("last_assistant_message")
@@ -67,9 +69,13 @@ def stop(data: dict, home: Path) -> dict | None:
         outcome = "start"
     elif data.get("stop_hook_active") is True or data.get("continuationActive") is True:
         outcome = "forced"
+    elif not agy and pending:
+        outcome = "waiting"
+    elif not agy and plain_answer:
+        outcome = "answer"
     else:
         outcome = "blocked"
-    _save(path, {"phase": "work", "offset": offset})
+    _save(path, {"phase": "work", "offset": offset, "pending": sorted(pending)})
     _record(home, {
         "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "session": session_id,
@@ -97,7 +103,12 @@ def _load(path: Path) -> dict | None:
     except (OSError, UnicodeError, ValueError):
         state = None
     if not isinstance(state, dict) or state.get("phase") not in {"align", "work"} or type(state.get("offset")) is not int:
-        return {"phase": "align", "offset": 0}
+        return {"phase": "align", "offset": 0, "pending": []}
+    pending = state.get("pending")
+    if pending is None:
+        state["pending"] = []
+    elif not isinstance(pending, list) or not all(isinstance(item, str) for item in pending):
+        return {"phase": "align", "offset": 0, "pending": []}
     return state
 
 
@@ -113,9 +124,9 @@ def _record(home: Path, entry: dict) -> None:
         handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
-def _assistant_texts(transcript: object, offset: int) -> tuple[list[str], int]:
+def _read_transcript(transcript: object, offset: int, pending: set[str]) -> tuple[list[str], int, bool]:
     if not isinstance(transcript, str) or not transcript:
-        return [], offset
+        return [], offset, False
     try:
         with Path(transcript).open("rb") as handle:
             if handle.seek(0, 2) < offset:
@@ -123,30 +134,88 @@ def _assistant_texts(transcript: object, offset: int) -> tuple[list[str], int]:
             handle.seek(offset)
             content = handle.read()
     except OSError:
-        return [], offset
+        return [], offset, False
     complete = content[: content.rfind(b"\n") + 1]
     texts: list[str] = []
+    saw_human_prompt = False
+    tool_call_after_prompt = False
     for line in complete.decode("utf-8", errors="replace").splitlines():
         try:
             entry = json.loads(line)
         except ValueError:
             continue
-        if isinstance(entry, dict):
-            texts.extend(_entry_texts(entry))
-    return texts, offset + len(complete)
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("type") == "user":
+            launched = _launched_task_id(entry)
+            if launched:
+                pending.add(launched)
+            text, has_tool_result = _user_text(entry)
+            if text is not None and "<task-notification>" in text:
+                for task_id in _TASK_ID.findall(text):
+                    pending.discard(task_id.strip())
+            if _is_human_prompt(entry, text, has_tool_result):
+                saw_human_prompt = True
+                tool_call_after_prompt = False
+            continue
+        entry_texts, has_tool_use = _entry_texts(entry)
+        texts.extend(entry_texts)
+        if saw_human_prompt and has_tool_use:
+            tool_call_after_prompt = True
+    return texts, offset + len(complete), saw_human_prompt and not tool_call_after_prompt
 
 
-def _entry_texts(entry: dict) -> list[str]:
+def _launched_task_id(entry: dict) -> str | None:
+    result = entry.get("toolUseResult")
+    if not isinstance(result, dict):
+        return None
+    task_id = result.get("backgroundTaskId")
+    if isinstance(task_id, str) and task_id:
+        return task_id
+    if result.get("status") == "async_launched":
+        agent_id = result.get("agentId")
+        if isinstance(agent_id, str) and agent_id:
+            return agent_id
+    return None
+
+
+def _user_text(entry: dict) -> tuple[str | None, bool]:
+    message = entry.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, str):
+        return content, False
+    if not isinstance(content, list):
+        return None, False
+    has_tool_result = any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content)
+    texts = [b["text"] for b in content if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)]
+    if not texts:
+        return None, has_tool_result
+    return "\n".join(texts), has_tool_result
+
+
+def _is_human_prompt(entry: dict, text: str | None, has_tool_result: bool) -> bool:
+    if entry.get("isMeta") is True or entry.get("isSidechain") is True:
+        return False
+    if entry.get("toolUseResult") is not None:
+        return False
+    if text is None or has_tool_result:
+        return False
+    return not text.lstrip().startswith(_NON_HUMAN_PREFIXES)
+
+
+def _entry_texts(entry: dict) -> tuple[list[str], bool]:
     if entry.get("type") == "PLANNER_RESPONSE":
         content = entry.get("content")
-        return [content] if isinstance(content, str) and content.strip() else []
+        return ([content] if isinstance(content, str) and content.strip() else []), False
     if entry.get("type") != "assistant" or entry.get("isSidechain") is True:
-        return []
+        return [], False
     message = entry.get("message")
     blocks = message.get("content") if isinstance(message, dict) else None
     if not isinstance(blocks, list):
-        return []
-    return [
+        return [], False
+    texts = [
         block["text"] for block in blocks
         if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str) and block["text"].strip()
     ]
+    has_tool_use = any(isinstance(block, dict) and block.get("type") == "tool_use" for block in blocks)
+    return texts, has_tool_use
