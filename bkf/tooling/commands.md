@@ -763,7 +763,9 @@ manage eleven hook groups. Registration targets Claude Code
   crosses both percentages, only the first warning is sent. After
   compaction, the next session start resumes from that note and moves it to
   the `continue/used/` archive. If the note is missing after a warning, it
-  sends a `systemMessage`. Subagent tool calls are ignored. When a subagent that
+  sends a `systemMessage`. A prompt that starts with `/mission` marks the
+  session, and every compaction after it also reminds the agent to keep
+  following the `mission` skill. Subagent tool calls are ignored. When a subagent that
   an `Agent` or `Task` call launched was compacted during its run, that call's
   result carries a notice with the number of compactions and the largest context
   before compaction, and says the unit was probably too big, so the coordinator

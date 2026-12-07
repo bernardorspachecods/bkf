@@ -1,5 +1,0 @@
-interface:
-  display_name: "Run to completion"
-  short_description: "Last message before leaving, then work alone to the end"
-policy:
-  allow_implicit_invocation: false

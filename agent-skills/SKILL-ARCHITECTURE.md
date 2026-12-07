@@ -19,12 +19,12 @@ It contains only package metadata and supported runtime metadata derived from th
 | [git-worktree-cleanup](skills/git-worktree-cleanup/SKILL.md) | Close out git worktrees and branches. `mine` (default) commits this session's changes, lands its branch on the default branch through the merge queue (bkf merge, never a rebase), then removes the session worktree (if any) and branch. `all` deletes every worktree and local branch already merged into the default branch. Pull requests only when the user asks. Use only when the user asks to clean up or close worktrees or branches; do not use to commit changes alone (use git-status-cleanup). | yes |
 | [handoff](skills/handoff/SKILL.md) | Write a handoff for the task in progress and open a fresh agent session on it in a new terminal tab, so the work continues without the old chat's context. Use only when the user asks to continue in a new chat; do not use to summarize a conversation or to record knowledge that outlives the task. |  |
 | [mac-app-testing](skills/mac-app-testing/SKILL.md) | See and drive a running macOS app in the background with the Peekaboo CLI (window screenshots, accessibility tree, clicks, values, menus) while the user keeps working in their own apps. Use when a change to a native Mac app must be checked in the real app, for its look or its behavior. Do not use for web pages (use a browser skill) or for checks that tests in the repository already cover. |  |
+| [mission](skills/mission/SKILL.md) | Run a task as a mission: agree the intent with the user, then work alone and without messages through the repository's workflow and checks, and hand back one final report with the weak points. Use only when the user invokes it, at the start of a task or midway when they leave; do not use for small or quick sessions. | yes |
 | [own-words](skills/own-words/SKILL.md) | Restate in your own words what you think the user's goals are and what problem they are trying to solve. Use only when the user invokes it. | yes |
 | [prototype](skills/prototype/SKILL.md) | Build throwaway page variants that answer what a page should look like, then carry the decision into the real code. Use when the user asks for a prototype, a demo to try, or design variants to compare; do not use for code that will ship. |  |
 | [repo-library](skills/repo-library/SKILL.md) | Use when adding or reviewing an entry of a repository's repo-library: a procedure or rule set that the repository applies repeatedly. |  |
 | [repo-maintenance](skills/repo-maintenance/SKILL.md) | Use when your change makes a repository's document false or you are about to add to one, when organizing or restructuring them, or when writing or revising a document that other agents will act on, mostly under BKF. |  |
 | [retrieval-chat-audit](skills/retrieval-chat-audit/SKILL.md) | Report what repository material an agent inspected during a task, what it contributed, and where retrieval was inefficient. Use only when the user explicitly asks for a read or retrieval audit; do not add reports to ordinary task responses. | yes |
-| [run-to-completion](skills/run-to-completion/SKILL.md) | The user's last interaction before they leave. Tells them in two lines where the work stops for good and whether it needs anything from them right now to avoid that, then works alone to the agreed end. Use only when the user invokes it; do not use for small work or to start a task that has no agreed end. | yes |
 | [session-export](skills/session-export/SKILL.md) | Export chosen Claude Code or Codex sessions to readable files with what the chat itself does not show (tokens per turn, models, what woke each turn, messages between sessions), to analyze how skills and instructions behave. Use only when the user asks to export or analyze specific sessions; do not use to summarize a conversation or to export sessions on your own initiative. | yes |
 | [session-review](skills/session-review/SKILL.md) | Find the costliest recent Claude Code sessions and name up to 3 problems in each, with evidence and a fix. Use only when the user asks what wasted tokens or went wrong in their recent sessions. Do not use to export a session's data (use session-export) or to audit what one task read (use retrieval-chat-audit). | yes |
 | [skill-authoring](skills/skill-authoring/SKILL.md) | Create and maintain agent skills. |  |
@@ -155,6 +155,16 @@ It contains only package metadata and supported runtime metadata derived from th
   - `display_name`: Mac App Testing
   - `short_description`: See and drive a running macOS app in the background, without taking the user's focus
 
+## mission
+
+- Description: Run a task as a mission: agree the intent with the user, then work alone and without messages through the repository's workflow and checks, and hand back one final report with the weak points. Use only when the user invokes it, at the start of a task or midway when they leave; do not use for small or quick sessions.
+- Package: [`agent-skills/skills/mission`](skills/mission/SKILL.md)
+- Runtime metadata: `present`
+- Supported UI metadata:
+  - `display_name`: Mission
+  - `short_description`: Agree the intent, work alone, one final report
+- Runtime policy: `explicit invocation required`
+
 ## own-words
 
 - Description: Restate in your own words what you think the user's goals are and what problem they are trying to solve. Use only when the user invokes it.
@@ -200,16 +210,6 @@ It contains only package metadata and supported runtime metadata derived from th
 - Supported UI metadata:
   - `display_name`: Retrieval Chat Audit
   - `short_description`: Audit repository reading and retrieval
-- Runtime policy: `explicit invocation required`
-
-## run-to-completion
-
-- Description: The user's last interaction before they leave. Tells them in two lines where the work stops for good and whether it needs anything from them right now to avoid that, then works alone to the agreed end. Use only when the user invokes it; do not use for small work or to start a task that has no agreed end.
-- Package: [`agent-skills/skills/run-to-completion`](skills/run-to-completion/SKILL.md)
-- Runtime metadata: `present`
-- Supported UI metadata:
-  - `display_name`: Run to completion
-  - `short_description`: Last message before leaving, then work alone to the end
 - Runtime policy: `explicit invocation required`
 
 ## session-export

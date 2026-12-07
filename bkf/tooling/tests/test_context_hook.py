@@ -11,6 +11,7 @@ TOOLING = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLING))
 import context_hook
 import hook_events
+import mission_hook
 
 
 class ContextHookTest(unittest.TestCase):
@@ -142,6 +143,46 @@ class ContextHookTest(unittest.TestCase):
         output = context_hook.handle({"hook_event_name": "SessionStart", "source": "compact", "session_id": "s"}, self.home)
         self.assertEqual(output, {"systemMessage": "bkf context: compacted without a continuation message"})
         self.assertFalse(mark.exists())
+
+    def prompt(self, text: str, **extra) -> dict | None:
+        data = {"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": text}
+        data.update(extra)
+        return context_hook.handle(data, self.home)
+
+    def compact(self, session_id: str = "s") -> dict | None:
+        return context_hook.handle({"hook_event_name": "SessionStart", "source": "compact", "session_id": session_id}, self.home)
+
+    claude_reminder = mission_hook.reminder(mission_hook.CLAUDE_SKILLS)
+
+    def test_mission_command_is_reminded_after_every_compaction(self) -> None:
+        self.prompt("  /mission fix the login bug")
+        for _ in range(2):
+            payload = self.compact()["hookSpecificOutput"]
+            self.assertEqual(payload["hookEventName"], "SessionStart")
+            self.assertEqual(payload["additionalContext"], self.claude_reminder)
+        self.assertIsNone(self.compact("other"))
+
+    def test_only_the_mission_command_typed_by_the_user_starts_mission_mode(self) -> None:
+        self.prompt("/missionary work")
+        self.prompt("please /mission")
+        self.prompt("/mission", agent_id="sub")
+        self.assertIsNone(self.compact())
+        self.prompt("/mission")
+        self.assertIsNotNone(self.compact())
+
+    def test_mission_reminder_follows_continuation_and_keeps_missing_note_message(self) -> None:
+        self.prompt("/mission")
+        continue_dir = self.home / ".agent-hooks" / "continue"
+        continue_dir.mkdir(parents=True)
+        (continue_dir / "s.md").write_text("Finish the parser.", encoding="utf-8")
+        context = self.compact()["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Finish the parser.", context)
+        self.assertTrue(context.endswith(self.claude_reminder))
+        warned = hook_events._state("s", "context-warned", self.home / ".agent-hooks" / "state")
+        warned.write_text("warned\n")
+        output = self.compact()
+        self.assertEqual(output["systemMessage"], "bkf context: compacted without a continuation message")
+        self.assertEqual(output["hookSpecificOutput"]["additionalContext"], self.claude_reminder)
 
     def test_noncompact_session_start_and_malformed_transcript_are_silent(self) -> None:
         self.assertIsNone(context_hook.handle({"hook_event_name": "SessionStart", "source": "startup", "session_id": "s"}, self.home))
@@ -414,6 +455,30 @@ class ContextHookTest(unittest.TestCase):
         )
         warned = hook_events._state("agy/session-1", "context-warned", self.home / ".agent-hooks" / "state")
         self.assertFalse(warned.exists())
+
+    def test_agy_mission_is_reminded_with_the_agy_skill_path_after_compaction(self) -> None:
+        reminder = mission_hook.reminder(mission_hook.AGY_SKILLS)
+        self.write_transcript(self.agy_planner(10_000))
+        self.assertIsNone(self.agy_pre_invocation(lastUserInput="/mission fix the parser"))
+        self.write_transcript(self.agy_planner(10_000), {"type": "CHECKPOINT", "step_index": 2}, self.agy_planner(5_000))
+        self.assertEqual(
+            self.agy_pre_invocation(lastUserInput="continue"),
+            {"injectSteps": [{"systemMessage": {"systemMessage": reminder}}]},
+        )
+
+        self.write_transcript(self.agy_planner(500_000))
+        self.assertIsNotNone(self.agy_pre_invocation())
+        self.write_transcript(self.agy_planner(500_000), {"type": "CHECKPOINT", "step_index": 9}, self.agy_planner(5_000))
+        self.assertEqual(
+            self.agy_pre_invocation()["injectSteps"][0]["systemMessage"],
+            {"systemMessage": reminder, "metadata": {"user_markdown": "bkf context: compacted without a continuation message"}},
+        )
+
+    def test_agy_without_mission_compaction_without_warning_is_silent(self) -> None:
+        self.write_transcript(self.agy_planner(10_000))
+        self.agy_pre_invocation(lastUserInput="/missionary")
+        self.write_transcript(self.agy_planner(10_000), {"type": "CHECKPOINT", "step_index": 2}, self.agy_planner(5_000))
+        self.assertIsNone(self.agy_pre_invocation())
 
     def test_agy_rearms_warnings_after_compaction(self) -> None:
         self.write_transcript(self.agy_planner(450_000))

@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import hook_events
+import mission_hook
 
 SUBAGENT_TOOLS = ("Agent", "Task")
 AGENT_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
@@ -15,7 +16,6 @@ DEFAULT_COMPACT_PERCENT = 55
 DEFAULT_WINDOW_TOKENS = 1_000_000
 FINAL_MARGIN_PERCENT = 3
 TITLE_TAIL_BYTES = hook_events.TITLE_TAIL_BYTES
-
 
 def load_config(home: Path) -> dict[str, int]:
     defaults = {
@@ -96,34 +96,40 @@ def _context_path(home: Path, session_id: str) -> Path:
 def handle(data: dict, home: Path | None = None) -> dict | None:
     home = (home or Path.home()).expanduser().resolve()
     if "hookEventName" in data or "conversationId" in data:
+        if data.get("hookEventName") == "Stop":
+            return mission_hook.stop(data, home)
         return _handle_agy(data, home)
     event = data.get("hook_event_name")
+    if event == "Stop":
+        return mission_hook.stop(data, home)
     session_id = data.get("session_id", "")
     state_dir = home / ".agent-hooks" / "state"
     warned = hook_events._state(session_id, "context-warned", state_dir)
     final = hook_events._state(session_id, "context-final", state_dir)
+    mission = mission_hook.flag(session_id, home)
 
     if event == "SessionStart":
         if data.get("source") != "compact":
             return None
         restored = _restore_continuation(home, session_id)
-        output = None
-        if restored is not None:
-            output = {
-                "hookSpecificOutput": {
-                    "hookEventName": "SessionStart",
-                    "additionalContext": restored,
-                }
+        texts = [text for text in (restored, mission_hook.reminder(mission_hook.CLAUDE_SKILLS) if mission.exists() else None) if text]
+        output: dict = {}
+        if texts:
+            output["hookSpecificOutput"] = {
+                "hookEventName": "SessionStart",
+                "additionalContext": "\n\n".join(texts),
             }
-        elif warned.exists():
-            output = {"systemMessage": "bkf context: compacted without a continuation message"}
+        if restored is None and warned.exists():
+            output["systemMessage"] = "bkf context: compacted without a continuation message"
         warned.unlink(missing_ok=True)
         final.unlink(missing_ok=True)
         hook_events._prune(state_dir)
-        return output
+        return output or None
 
     if event not in {"PostToolUse", "UserPromptSubmit"} or data.get("agent_id"):
         return None
+    if event == "UserPromptSubmit":
+        mission_hook.mark(data.get("prompt"), mission, data.get("transcript_path"))
     notice = _compaction_notice(data) if event == "PostToolUse" else None
     warning = _context_warning(data, home)
     texts = [text for text in (notice, warning) if text]
@@ -323,6 +329,8 @@ def _handle_agy(data: dict, home: Path) -> dict | None:
     warned = hook_events._state(session_id, "context-warned", state_dir)
     final = hook_events._state(session_id, "context-final", state_dir)
     compacted = hook_events._state(session_id, "context-compacted", state_dir)
+    mission = mission_hook.flag(session_id, home)
+    mission_hook.mark(data.get("lastUserInput"), mission, data.get("transcriptPath"))
 
     transcript = data.get("transcriptPath")
     checkpoint_marker: int | None = None
@@ -353,11 +361,9 @@ def _handle_agy(data: dict, home: Path) -> dict | None:
             compacted.parent.mkdir(parents=True, exist_ok=True)
             compacted.write_text(f"{checkpoint_marker}\n", encoding="utf-8")
         restored = _restore_continuation(home, session_id)
-        output = None
-        if restored is not None:
-            output = _agy_inject(restored)
-        elif warned.exists():
-            output = _agy_inject("", "bkf context: compacted without a continuation message")
+        texts = [text for text in (restored, mission_hook.reminder(mission_hook.AGY_SKILLS) if mission.exists() else None) if text]
+        missing = "bkf context: compacted without a continuation message" if restored is None and warned.exists() else None
+        output = _agy_inject("\n\n".join(texts), missing) if texts or missing else None
         warned.unlink(missing_ok=True)
         final.unlink(missing_ok=True)
         hook_events._prune(state_dir)
