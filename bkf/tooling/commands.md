@@ -754,8 +754,8 @@ manage eleven hook groups. Registration targets Claude Code
   renames the tmux window at once. A name chosen with `/rename` or `--name`, or
   already of that form, is kept; a number is free again when its session ends.
   [session_number.py](/bkf/tooling/session_number.py) owns the choice.
-- **context** registers Claude Code `PostToolUse`, `UserPromptSubmit` and
-  `SessionStart` hooks (and Antigravity `PreInvocation`). At the configured warning percentage it tells the
+- **context** registers Claude Code `PostToolUse`, `UserPromptSubmit`,
+  `SessionStart` and `Stop` hooks (and Antigravity `PreInvocation` and `Stop`). At the configured warning percentage it tells the
   agent to write a continuation note in `~/.agent-hooks/continue/`. Three
   points before the compaction percentage it warns once more, telling the
   agent to rewrite the note so it matches the current state (and, for a plan
@@ -765,7 +765,11 @@ manage eleven hook groups. Registration targets Claude Code
   the `continue/used/` archive. If the note is missing after a warning, it
   sends a `systemMessage`. A prompt that starts with `/mission` marks the
   session, and every compaction after it also reminds the agent to keep
-  following the `mission` skill. Subagent tool calls are ignored. When a subagent that
+  following the `mission` skill. Once the agent has written the skill's
+  `**Stops for good:**` start lines, the `Stop` hook blocks the end of a turn
+  whose last message starts with neither `**Goal met:**` nor `**Decision:**`,
+  once per turn, and appends each turn's outcome, words written between tool
+  calls and words of the last message to `~/.agent-hooks/reports/mission.jsonl`. Subagent tool calls are ignored. When a subagent that
   an `Agent` or `Task` call launched was compacted during its run, that call's
   result carries a notice with the number of compactions and the largest context
   before compaction, and says the unit was probably too big, so the coordinator
