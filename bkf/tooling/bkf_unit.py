@@ -1,5 +1,3 @@
-"""Run the agentic-work unit driver for `bkf unit`: the subcommands, arguments and exit codes of plan-unit.sh."""
-
 from __future__ import annotations
 
 import sys
