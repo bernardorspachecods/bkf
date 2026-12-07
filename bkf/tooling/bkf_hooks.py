@@ -220,7 +220,6 @@ def apply_registration(config: dict, registration: Registration, target_name: st
 
 
 def _remove_stale_entries(config: dict, target: Target, wanted: list[Registration], only: str | None, lines: list[str]) -> bool:
-    """Remove entries a group in scope owns on an event it no longer registers for this target."""
     hooks = config.get(_target_root_key(target.name))
     if not isinstance(hooks, dict):
         return False
