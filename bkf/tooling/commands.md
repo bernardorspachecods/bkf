@@ -28,6 +28,7 @@ tags: [bkf, tooling, installation, validation, map-inventory]
 | Evaluate search rankings against questions and relevance judgments | [bkf search-eval](#bkf-search-eval) |
 | Prepare a folder with what its repository declares | [bkf prepare](#bkf-prepare) |
 | Open an agent session in tmux with a composed prompt | [bkf launch](#bkf-launch) |
+| Create, approve, list or report agentic-work plans | [bkf plan](#bkf-plan) |
 | Queue a session's branch to land on the target, one at a time | [bkf merge](#bkf-merge) |
 
 ## Install
@@ -549,8 +550,16 @@ reported with a `read <map-path>` marker. It does not run validation: the `check
 and `warnings` hooks report findings for the files the session changes (see
 [bkf hooks](#bkf-hooks)).
 
-If the
-directory is outside a bundle, the command prints nothing. An unexpected failure prints a JSON `systemMessage`
+When the directory is in a linked git worktree, the output also holds one
+`worktree:` line that names the worktree top level, its branch (or detached
+commit), and the main checkout, and tells the agent to work and commit in that
+worktree rather than create another. It comes right after the `orientation`
+line, and the bundle maps follow. The line is never trimmed by the size cap.
+Outside a bundle, a linked worktree prints only this line (no maps and no
+search hint). The main checkout (also from a subfolder of it), a folder outside
+git, and a failing or missing git print no line and no error. If the directory is
+outside a bundle and not in a linked worktree, the command prints nothing. An
+unexpected failure prints a JSON `systemMessage`
 for the user and returns success; `--debug` prints the failure to stderr and
 returns 1.
 
@@ -1033,6 +1042,73 @@ skipped the preparation, and exit `130` with no traceback.
 a value that is not a finite number above zero is refused and the notice is left as it is.
 A refusal prints one `bkf prepare: ` line and exits `1`. The declared commands must be safe
 to run again, since every run runs them in the folder.
+
+## bkf plan
+
+`bkf plan` creates, approves, lists and reports the plan folders of agentic-work
+runs, so the coordinator never builds those paths by hand. A plan is one folder per
+repository and name. A pending plan lives in `~/.plan-runs-pending/<repo>/<name>/`
+and a running one in `~/.plan-runs/<repo>/<name>/`. The environment variables
+`BKF_PLAN_PENDING_DIR` and `BKF_PLAN_RUNS_DIR` replace those two roots; the
+`<repo>/<name>` levels stay below them.
+
+`<repo>` is the folder name of the repository's main checkout: the parent of
+`git rev-parse --git-common-dir`, run in the current directory. A linked worktree
+therefore gets the same `<repo>` as the main checkout. Outside a git repository
+every subcommand refuses.
+
+```sh
+bkf plan new <name>
+bkf plan approve <name>
+bkf plan list
+bkf plan status [<name>] [--json]
+```
+
+**new.** `<name>` matches `[a-z0-9][a-z0-9-]*`. It refuses when the name already
+exists for this repository under either root. It creates `briefs/`, `units/` and a
+`plan.md` template with the headings Goal, Done when, Decisions, Waves, Gate lines
+and Resume, and prints the folder's absolute path.
+
+**approve.** It moves the folder from the pending root to the running root, creating
+`<runs>/<repo>/` when needed, and prints the new path. It refuses when the pending
+folder is missing, when the target exists, or when a unit folder has a
+`worktree-checkout` file, because moving the folder would break git's worktree
+registration.
+
+**list.** One line per plan of this repository under both roots, sorted by name:
+`<name>  <pending|running>  <N> unit(s)  <absolute path>`. With no plans it prints
+nothing.
+
+**status.** Reports one plan. With no name it takes the only plan of this repository;
+it refuses with `no plan for <repo>` when there is none and with
+`several plans for <repo>: <a>, <b>` when there are several. A name is looked up under
+the running root first, then the pending root. A folder without `plan.md` or `briefs/`
+is reported as it is.
+
+Each unit folder in `units/` is read from its files only; `status` never runs git or
+the gate:
+
+- `begun`: the `base` file exists.
+- `worktree`: the `worktree-checkout` file exists.
+- `receipt`: `receipt/receipt.json` gives `pass` when its integer `red` is 0 and
+  `fail` when it is above 0; `null` when the file is missing or unreadable. `pass`
+  says the gate passed on the tree it ran on, not that the tree is still current.
+- `round`: the highest numbered folder in `rounds/`, `0` when there is none.
+- `verdict`: the stripped text of `rounds/<round>/verdict`, `null` when missing.
+- `integrated`: the `pre-integration` file exists.
+- `conflicts`: `conflicts.txt` exists and is not empty.
+
+Plain output starts with `plan <name> (<state>) <path>`, then one line per unit,
+`  <unit>: not begun` or the parts `round N` or `no round`, `verdict <v>` or
+`review not recorded`, `receipt pass|fail` or `no receipt`, `worktree live`, and
+`integrated` or `integrated with conflicts`, joined by `, `. A `## Resume` section of
+`plan.md` follows as a blank line, `Resume:` and its text. A folder without `plan.md`
+prints `no plan.md` in its place. `--json` prints one object with `name`, `state`,
+`path`, `units` (each with the fields above) and `resume`, which is `null` when there
+is no Resume section.
+
+**Exit statuses.** `0` on success; `1` when a subcommand refuses, with one line on
+standard error starting `bkf plan: `; `2` for a usage error.
 
 ## bkf merge
 

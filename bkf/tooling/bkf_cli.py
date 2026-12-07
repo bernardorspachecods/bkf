@@ -115,6 +115,12 @@ COMMANDS = {
         "called by the handoff skill and skills that start a session; not by hand",
         "called by skills and sessions",
     ),
+    "plan": (
+        "bkf_plan",
+        "Create, approve, list and report agentic-work plans",
+        "by the agentic-work coordinator, and to see where a plan stands",
+        "called by skills and sessions",
+    ),
 }
 
 HELP_COMMAND = (

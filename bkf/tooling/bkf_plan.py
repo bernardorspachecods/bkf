@@ -1,0 +1,295 @@
+"""Create, approve, list and report the plan folders of agentic-work runs.
+
+A pending plan waits under the pending root and a running one under the runs root, each below its repository's
+folder name. The coordinator uses this command so it never builds these paths by hand. `status` reads the folders
+only: it never runs git or a gate.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import sys
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import bkf_store
+
+
+PENDING_ENV = "BKF_PLAN_PENDING_DIR"
+RUNS_ENV = "BKF_PLAN_RUNS_DIR"
+NAME_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*")
+NUMBERED_PATTERN = re.compile(r"[0-9]+")
+PLAN_TEMPLATE = """# Plan: {name}
+
+## Goal
+
+_What the plan achieves, in one or two sentences._
+
+## Done when
+
+_The checks that show the goal is met._
+
+## Decisions
+
+_Choices made with the user, and why._
+
+## Waves
+
+_The units in the order they run, and which run together._
+
+## Gate lines
+
+_The gate command of each unit, copied from its brief._
+
+## Resume
+
+_What a new session reads first to continue the plan._
+"""
+
+
+class PlanError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Scope:
+    pending: Path
+    runs: Path
+    repo: str
+
+    def folder(self, state: str, name: str) -> Path:
+        root = self.pending if state == "pending" else self.runs
+        return root / self.repo / name
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="bkf plan", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    new = commands.add_parser("new", help="create a pending plan folder")
+    new.add_argument("name")
+    approve = commands.add_parser("approve", help="move a pending plan to running")
+    approve.add_argument("name")
+    commands.add_parser("list", help="list the plans of this repository")
+    status = commands.add_parser("status", help="report one plan")
+    status.add_argument("name", nargs="?")
+    status.add_argument("--json", action="store_true", help="print the report as JSON")
+    return parser
+
+
+def scope_for(environ: Mapping[str, str], cwd: Path) -> Scope:
+    root = bkf_store.git_repo(cwd)
+    if root is None:
+        raise PlanError("not inside a git repository")
+    pending = Path(environ.get(PENDING_ENV) or Path.home() / ".plan-runs-pending")
+    runs = Path(environ.get(RUNS_ENV) or Path.home() / ".plan-runs")
+    return Scope(pending=pending, runs=runs, repo=Path(root).name)
+
+
+def check_name(name: str) -> None:
+    if not NAME_PATTERN.fullmatch(name):
+        raise PlanError(f"invalid plan name {name!r}: use lowercase letters, digits and hyphens")
+
+
+def plans(scope: Scope) -> list[tuple[str, str, Path]]:
+    found = []
+    for state in ("pending", "running"):
+        base = scope.folder(state, "")
+        if base.is_dir():
+            found.extend((child.name, state, child) for child in base.iterdir() if child.is_dir())
+    return sorted(found, key=lambda item: (item[0], item[1]))
+
+
+def unit_folders(plan: Path) -> list[Path]:
+    units = plan / "units"
+    if not units.is_dir():
+        return []
+    return sorted(child for child in units.iterdir() if child.is_dir())
+
+
+def cmd_new(scope: Scope, name: str) -> str:
+    check_name(name)
+    for state in ("pending", "running"):
+        if scope.folder(state, name).exists():
+            raise PlanError(f"plan {name} already exists for {scope.repo} ({state})")
+    path = scope.folder("pending", name)
+    (path / "briefs").mkdir(parents=True)
+    (path / "units").mkdir()
+    (path / "plan.md").write_text(PLAN_TEMPLATE.format(name=name), encoding="utf-8")
+    return f"{path.resolve()}\n"
+
+
+def cmd_approve(scope: Scope, name: str) -> str:
+    check_name(name)
+    source = scope.folder("pending", name)
+    if not source.is_dir():
+        raise PlanError(f"no pending plan {name} for {scope.repo}")
+    target = scope.folder("running", name)
+    if target.exists() or target.is_symlink():
+        raise PlanError(f"plan {name} is already running for {scope.repo}")
+    for unit in unit_folders(source):
+        if (unit / "worktree-checkout").exists():
+            raise PlanError(f"unit {unit.name} has a worktree-checkout, so the plan cannot move")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(source), str(target))
+    return f"{target.resolve()}\n"
+
+
+def cmd_list(scope: Scope) -> str:
+    lines = []
+    for name, state, path in plans(scope):
+        count = len(unit_folders(path))
+        lines.append(f"{name}  {state}  {count} unit(s)  {path.resolve()}")
+    return "".join(f"{line}\n" for line in lines)
+
+
+def _latest_round(unit: Path) -> tuple[int, Path | None]:
+    best: tuple[int, Path | None] = (0, None)
+    rounds = unit / "rounds"
+    if not rounds.is_dir():
+        return best
+    for child in rounds.iterdir():
+        if child.is_dir() and NUMBERED_PATTERN.fullmatch(child.name) and int(child.name) > best[0]:
+            best = (int(child.name), child)
+    return best
+
+
+def _receipt(unit: Path) -> str | None:
+    try:
+        data = json.loads((unit / "receipt" / "receipt.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    red = data.get("red") if isinstance(data, dict) else None
+    if isinstance(red, bool) or not isinstance(red, int):
+        return None
+    if red == 0:
+        return "pass"
+    if red > 0:
+        return "fail"
+    return None
+
+
+def _verdict(round_folder: Path | None) -> str | None:
+    if round_folder is None:
+        return None
+    try:
+        text = (round_folder / "verdict").read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return None
+    return text or None
+
+
+def _has_text(path: Path) -> bool:
+    try:
+        return bool(path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return False
+
+
+def unit_report(unit: Path) -> dict[str, Any]:
+    round_number, round_folder = _latest_round(unit)
+    return {
+        "name": unit.name,
+        "begun": (unit / "base").exists(),
+        "worktree": (unit / "worktree-checkout").exists(),
+        "receipt": _receipt(unit),
+        "round": round_number,
+        "verdict": _verdict(round_folder),
+        "integrated": (unit / "pre-integration").exists(),
+        "conflicts": _has_text(unit / "conflicts.txt"),
+    }
+
+
+def resume_of(text: str) -> str | None:
+    lines = text.splitlines()
+    found = False
+    collected: list[str] = []
+    for index, line in enumerate(lines):
+        if line.rstrip() == "## Resume":
+            found = True
+            for following in lines[index + 1:]:
+                if following.startswith("## "):
+                    break
+                collected.append(following)
+            break
+    if not found:
+        return None
+    return "\n".join(collected).strip()
+
+
+def unit_line(unit: dict[str, Any]) -> str:
+    if not unit["begun"]:
+        return f"  {unit['name']}: not begun"
+    parts = [f"round {unit['round']}" if unit["round"] else "no round"]
+    if unit["verdict"] is not None:
+        parts.append(f"verdict {unit['verdict']}")
+    elif unit["round"] > 0:
+        parts.append("review not recorded")
+    parts.append(f"receipt {unit['receipt']}" if unit["receipt"] else "no receipt")
+    if unit["worktree"]:
+        parts.append("worktree live")
+    if unit["integrated"]:
+        parts.append("integrated with conflicts" if unit["conflicts"] else "integrated")
+    return f"  {unit['name']}: " + ", ".join(parts)
+
+
+def cmd_status(scope: Scope, name: str | None, as_json: bool) -> str:
+    if name is None:
+        found = plans(scope)
+        if not found:
+            raise PlanError(f"no plan for {scope.repo}")
+        if len(found) > 1:
+            raise PlanError(f"several plans for {scope.repo}: " + ", ".join(item[0] for item in found))
+        name, state, path = found[0]
+    else:
+        check_name(name)
+        match = [(state, scope.folder(state, name)) for state in ("running", "pending")
+                 if scope.folder(state, name).is_dir()]
+        if not match:
+            raise PlanError(f"no plan {name} for {scope.repo}")
+        state, path = match[0]
+    plan_text_path = path / "plan.md"
+    plan_text = plan_text_path.read_text(encoding="utf-8") if plan_text_path.is_file() else None
+    units = [unit_report(unit) for unit in unit_folders(path)]
+    resume = resume_of(plan_text) if plan_text is not None else None
+    if as_json:
+        report = {"name": name, "state": state, "path": str(path.resolve()), "units": units, "resume": resume}
+        return json.dumps(report, indent=2, ensure_ascii=False) + "\n"
+    lines = [f"plan {name} ({state}) {path.resolve()}"]
+    lines.extend(unit_line(unit) for unit in units)
+    if plan_text is None:
+        lines.append("no plan.md")
+    elif resume is not None:
+        lines.extend(["", "Resume:", resume])
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None,
+         cwd: Path | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    environ = os.environ if environ is None else environ
+    try:
+        scope = scope_for(environ, Path.cwd() if cwd is None else cwd)
+        if args.command == "new":
+            output = cmd_new(scope, args.name)
+        elif args.command == "approve":
+            output = cmd_approve(scope, args.name)
+        elif args.command == "list":
+            output = cmd_list(scope)
+        else:
+            output = cmd_status(scope, args.name, args.json)
+    except (PlanError, OSError) as error:
+        print(f"bkf plan: {error}", file=sys.stderr)
+        return 1
+    sys.stdout.write(output)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

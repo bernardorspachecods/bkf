@@ -188,5 +188,107 @@ class OrientTests(unittest.TestCase):
         self.assertIn("bkf orient:", result.stderr)
 
 
+def git(cwd: Path, *arguments: str) -> str:
+    result = subprocess.run(
+        ["git", "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", *arguments],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout.strip()
+
+
+def make_repository(directory: Path, files: dict[str, str]) -> Path:
+    repository = directory / "checkout"
+    repository.mkdir()
+    git(repository, "init", "-q", "-b", "main")
+    for name, content in files.items():
+        (repository / name).parent.mkdir(parents=True, exist_ok=True)
+        (repository / name).write_text(content, encoding="utf-8")
+    git(repository, "add", "-A")
+    git(repository, "commit", "-q", "-m", "initial")
+    return repository
+
+
+WORKTREE_PREFIX = "worktree: this session runs in the linked worktree "
+
+
+class LinkedWorktreeTests(unittest.TestCase):
+    def test_linked_worktree_inside_bundle_prints_line_after_header(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            checkout = make_repository(
+                base,
+                {"MAP.md": map_text(root=True, description="Bundle."), "guide.md": document("Guide", "A guide.")},
+            )
+            worktree = base / "feature"
+            git(checkout, "worktree", "add", "-q", "-b", "feature", str(worktree))
+
+            result = run("--cwd", worktree)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines[0], "orientation (from .)")
+        self.assertTrue(lines[1].startswith(WORKTREE_PREFIX), result.stdout)
+        self.assertIn(f"linked worktree {worktree.resolve()} on branch feature; ", lines[1])
+        self.assertIn(f"(the repository's main checkout is {checkout.resolve()}; do not work there). ", lines[1])
+        self.assertTrue(lines[1].endswith("Units of a plan get their own worktree from bkf unit worktree."))
+        self.assertIn("/MAP.md\n  /guide.md  A guide.", result.stdout)
+
+    def test_linked_worktree_outside_bundle_prints_only_the_line(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            checkout = make_repository(base, {"README.md": "no bundle here\n"})
+            worktree = base / "feature"
+            git(checkout, "worktree", "add", "-q", "-b", "feature", str(worktree))
+
+            result = run("--cwd", worktree)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count("\n"), 1, result.stdout)
+        self.assertTrue(result.stdout.startswith(WORKTREE_PREFIX), result.stdout)
+        self.assertIn(f"linked worktree {worktree.resolve()} on branch feature; ", result.stdout)
+        self.assertNotIn("orientation", result.stdout)
+        self.assertNotIn("bkf search", result.stdout)
+
+    def test_detached_linked_worktree_names_the_commit(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            checkout = make_repository(base, {"MAP.md": map_text(root=True)})
+            worktree = base / "detached"
+            git(checkout, "worktree", "add", "-q", "--detach", str(worktree))
+            short = git(checkout, "rev-parse", "--short", "HEAD")
+
+            result = run("--cwd", worktree)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"linked worktree {worktree.resolve()} on a detached HEAD at {short}; ", result.stdout)
+        self.assertNotIn(" on branch ", result.stdout)
+
+    def test_main_checkout_and_its_subfolder_print_no_line(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            checkout = make_repository(
+                Path(directory),
+                {"MAP.md": map_text(root=True), "area/MAP.md": map_text(description="Area."), "area/guide.md": document("Guide", "A guide.")},
+            )
+
+            root_result = run("--cwd", checkout)
+            subfolder_result = run("--cwd", checkout / "area")
+
+        for result in (root_result, subfolder_result):
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("worktree:", result.stdout)
+            self.assertNotIn(WORKTREE_PREFIX, result.stdout)
+        self.assertTrue(subfolder_result.stdout.startswith("orientation (from area)\n"), subfolder_result.stdout)
+
+    def test_folder_outside_git_prints_no_line(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result = run("--cwd", directory)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "")
+
+
 if __name__ == "__main__":
     unittest.main()

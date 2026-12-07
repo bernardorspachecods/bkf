@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -19,12 +20,67 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _render(root: Path, cwd: Path, map_paths: list[Path], entries_by_map: list[list[object]]) -> str:
+def _git(cwd: Path, *arguments: str) -> str | None:
+    try:
+        result = subprocess.run(
+            ["git", *arguments],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip()
+
+
+def _linked_worktree_line(cwd: Path) -> str | None:
+    paths = _git(cwd, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
+    if paths is None:
+        return None
+    lines = paths.splitlines()
+    if len(lines) != 2:
+        return None
+    git_dir = Path(lines[0]).resolve()
+    common_dir = Path(lines[1]).resolve()
+    if git_dir == common_dir:
+        return None
+    top_level = _git(cwd, "rev-parse", "--show-toplevel")
+    if not top_level:
+        return None
+    branch = _git(cwd, "symbolic-ref", "--short", "-q", "HEAD")
+    if branch:
+        location = f"on branch {branch}"
+    else:
+        commit = _git(cwd, "rev-parse", "--short", "HEAD")
+        if not commit:
+            return None
+        location = f"on a detached HEAD at {commit}"
+    return (
+        f"worktree: this session runs in the linked worktree {top_level} {location}; "
+        "work and commit here and do not create another worktree "
+        f"(the repository's main checkout is {common_dir.parent}; do not work there). "
+        "Units of a plan get their own worktree from bkf unit worktree."
+    )
+
+
+def _render(
+    root: Path,
+    cwd: Path,
+    map_paths: list[Path],
+    entries_by_map: list[list[object]],
+    worktree_line: str | None = None,
+) -> str:
     relative_cwd = cwd.relative_to(root).as_posix() or "."
     omitted = [0] * len(map_paths)
 
     def build_lines() -> list[str]:
         lines = [f"orientation (from {relative_cwd})"]
+        if worktree_line:
+            lines.append(worktree_line)
         for index, (map_path, entries) in enumerate(zip(map_paths, entries_by_map)):
             map_label = "/" + map_path.relative_to(root).as_posix()
             lines.append(map_label)
@@ -60,8 +116,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         from bkf_common import MAP_NAME, find_bundle_root, inventory_entries
         cwd = (args.cwd or Path.cwd()).resolve()
+        worktree_line = _linked_worktree_line(cwd)
+        reconfigure = getattr(sys.stdout, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8")
         root = find_bundle_root(cwd)
         if root is None:
+            if worktree_line:
+                sys.stdout.write(worktree_line + "\n")
             return 0
 
         directories = [directory for directory in reversed(cwd.parents) if directory.is_relative_to(root)]
@@ -69,10 +131,7 @@ def main(argv: list[str] | None = None) -> int:
             directories.append(cwd)
         map_paths = [directory / MAP_NAME for directory in directories if (directory / MAP_NAME).is_file()]
         entries_by_map = [inventory_entries(root, map_path) for map_path in map_paths]
-        reconfigure = getattr(sys.stdout, "reconfigure", None)
-        if reconfigure is not None:
-            reconfigure(encoding="utf-8")
-        sys.stdout.write(_render(root, cwd, map_paths, entries_by_map))
+        sys.stdout.write(_render(root, cwd, map_paths, entries_by_map, worktree_line))
         return 0
     except Exception as exc:
         if args.debug:

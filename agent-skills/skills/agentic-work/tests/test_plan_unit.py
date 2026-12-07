@@ -618,6 +618,94 @@ class PlanUnitTests(unittest.TestCase):
         self.assertEqual((tree / "seed.txt").read_text(), "fresh main state\n")
         self.assertEqual(self.git("worktree", "list", "--porcelain").count("worktree " + str(tree) + "\n"), 1)
 
+    def test_dir_defaults_to_the_units_folder_beside_briefs_for_a_relative_brief(self):
+        brief = self.repo / "plan" / "briefs" / "unit.md"
+        brief.parent.mkdir(parents=True)
+        brief.write_text("## Result\nChange seed.\n", encoding="utf-8")
+        result = self.plan_unit("begin", "plan/briefs/unit.md")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.repo / "plan" / "units" / "unit" / "base").is_file())
+
+    def test_dir_is_required_outside_a_briefs_folder(self):
+        self.write_brief()
+        result = self.plan_unit("begin", str(self.brief))
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("give --dir", result.stderr)
+
+    def test_verdict_records_the_decision_note_and_status_line(self):
+        self.write_brief(gate="true")
+        self.begin()
+        self.implement()
+        self.assertEqual(self.check("--gate-only").returncode, 0)
+        result = self.plan_unit("verdict", str(self.brief), "--dir", str(self.out), "pass", "--note", "looks right")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "unit unit · round 1 · verdict: pass")
+        round_dir = self.out / "unit" / "rounds" / "1"
+        self.assertEqual((round_dir / "verdict").read_text(encoding="utf-8"), "pass\n")
+        self.assertEqual((round_dir / "problems.md").read_text(encoding="utf-8"), "looks right\n")
+        status = (self.out / "unit" / "status.log").read_text(encoding="utf-8").splitlines()
+        self.assertTrue(status[-1].endswith("\tround 1: verdict pass (coordinator)"), status)
+
+    def test_verdict_needs_a_begun_unit_and_a_round(self):
+        self.write_brief()
+        result = self.plan_unit("verdict", str(self.brief), "--dir", str(self.out), "back")
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("run begin first", result.stderr)
+        self.begin()
+        result = self.plan_unit("verdict", str(self.brief), "--dir", str(self.out), "back")
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("run check first", result.stderr)
+        self.assertFalse((self.out / "unit" / "rounds").exists())
+
+    def test_verdict_refuses_over_an_existing_verdict_and_writes_nothing(self):
+        self.write_brief(gate="grep -q never-there seed.txt")
+        self.begin()
+        self.implement()
+        self.assertEqual(self.check("--gate-only").returncode, 1)
+        status = self.out / "unit" / "status.log"
+        round_dir = self.out / "unit" / "rounds" / "1"
+        before = (status.read_text(encoding="utf-8"), (round_dir / "problems.md").read_text(encoding="utf-8"))
+        result = self.plan_unit("verdict", str(self.brief), "--dir", str(self.out), "pass", "--note", "late")
+        self.assertEqual(result.returncode, 3, result.stdout)
+        self.assertIn("already has a verdict", result.stderr)
+        self.assertEqual((round_dir / "verdict").read_text(encoding="utf-8"), "back\n")
+        after = (status.read_text(encoding="utf-8"), (round_dir / "problems.md").read_text(encoding="utf-8"))
+        self.assertEqual(after, before)
+
+    def test_verdict_takes_the_latest_round_by_number(self):
+        self.write_brief()
+        self.begin()
+        for number in (1, 9, 10):
+            (self.out / "unit" / "rounds" / str(number)).mkdir(parents=True)
+        result = self.plan_unit("verdict", str(self.brief), "--dir", str(self.out), "escalate")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("round 10", result.stdout)
+        self.assertEqual((self.out / "unit" / "rounds" / "10" / "verdict").read_text(encoding="utf-8"), "escalate\n")
+        self.assertFalse((self.out / "unit" / "rounds" / "9" / "verdict").exists())
+
+    def test_prog_names_the_parser_and_the_error_prefix(self):
+        import contextlib
+        import io
+        import sys
+
+        scripts = str(SCRIPT.parent)
+        harness = str(SCRIPT.parents[3] / "harness")
+        sys.path[:0] = [scripts, harness]
+        self.addCleanup(lambda: [sys.path.remove(path) for path in (scripts, harness) if path in sys.path])
+        import plan_unit
+
+        helped = io.StringIO()
+        with contextlib.redirect_stdout(helped), self.assertRaises(SystemExit):
+            plan_unit.main(["verdict", "--help"], prog="x")
+        self.assertIn("usage: x verdict", helped.getvalue())
+
+        self.write_brief()
+        failed = io.StringIO()
+        with contextlib.redirect_stderr(failed):
+            code = plan_unit.main(["begin", str(self.brief)], prog="x")
+        self.assertEqual(code, 3)
+        self.assertTrue(failed.getvalue().startswith("x: give --dir"), failed.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

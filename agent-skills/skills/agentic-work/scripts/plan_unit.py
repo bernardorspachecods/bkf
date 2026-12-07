@@ -15,6 +15,8 @@ working files, saving the prior tree in `pre-integration`, joined paths in `join
 paths in `conflicts.txt`, and the marked merge tree in `marked` when conflicts remain. It exits 0 for a clean merge,
 1 for conflicts, or 3 on error.
 `discard` removes the worktree and keeps the unit's evidence.
+`verdict` records the coordinator's own decision (pass, back or escalate) on the unit's latest round, for a round
+that `check --gate-only` created and no reviewer or failed gate decided.
 """
 import argparse
 import fcntl
@@ -64,6 +66,13 @@ def _checkout(directory=None):
 
 def _unit_dir(args):
     return Path(args.dir) / (args.unit or Path(args.brief).stem)
+
+
+def _default_dir(brief):
+    folder = Path(brief).resolve().parent
+    if folder.name != "briefs":
+        raise RunError("give --dir: the brief is not in a briefs folder, so the units folder cannot be found")
+    return str(folder.parent / "units")
 
 
 def _require_begun(unit_dir):
@@ -422,6 +431,15 @@ def _round_dir(unit_dir):
     return number, path
 
 
+def _latest_round(unit_dir):
+    rounds = unit_dir / "rounds"
+    numbers = [int(path.name) for path in rounds.iterdir() if path.is_dir() and path.name.isdigit()] \
+        if rounds.is_dir() else []
+    if not numbers:
+        raise RunError("no round to decide for unit {0}: run check first".format(unit_dir.name))
+    return max(numbers)
+
+
 def _gate_problems(gate_file, red, total):
     return "The gate failed: {0} of {1} command(s) did not pass. Fix the code, not the gate.\n\n{2}".format(
         red, total, gate_file.read_text(encoding="utf-8")
@@ -437,6 +455,22 @@ def _finish(unit_name, number, patch, gate_text, verdict, problems):
     if problems is not None:
         print("problems: {0}".format(problems))
     return _EXIT.get(verdict, PASS)
+
+
+def verdict(args):
+    unit_dir = _unit_dir(args)
+    _require_begun(unit_dir)
+    number = _latest_round(unit_dir)
+    round_dir = unit_dir / "rounds" / str(number)
+    if (round_dir / "verdict").exists():
+        raise RunError("round {0} of unit {1} already has a verdict: {2}".format(
+            number, unit_dir.name, (round_dir / "verdict").read_text(encoding="utf-8").strip()))
+    (round_dir / "verdict").write_text(args.value + "\n", encoding="utf-8")
+    if args.note:
+        (round_dir / "problems.md").write_text(args.note + "\n", encoding="utf-8")
+    _Notes(unit_dir / "status.log").note("round {0}: verdict {1} (coordinator)".format(number, args.value))
+    print("unit {0} · round {1} · verdict: {2}".format(unit_dir.name, number, args.value))
+    return PASS
 
 
 def gate(args):
@@ -522,8 +556,8 @@ def check(args):
     return _finish(unit_dir.name, number, patch, gate_text, result.verdict, round_dir / "problems.md")
 
 
-def _parser():
-    parser = argparse.ArgumentParser(prog="plan-unit.sh", description=__doc__.split("\n\n")[0])
+def _parser(prog):
+    parser = argparse.ArgumentParser(prog=prog, description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
     descriptions = {
         "begin": "save the current checkout as the unit's base",
@@ -532,6 +566,7 @@ def _parser():
         "worktree": "snapshot the main checkout and begin a unit in a prepared, detached worktree",
         "integrate": "three-way merge a unit's worktree into the main checkout's working files",
         "discard": "remove a unit's worktree and keep its evidence",
+        "verdict": "record the coordinator's verdict on the unit's latest round",
     }
     for name, description in descriptions.items():
         sub = commands.add_parser(name, help=description, description=description)
@@ -542,8 +577,12 @@ def _parser():
                           "Exits 0 for a clean merge, 1 with paths in conflicts.txt for conflicts, "
                           "or 3 on error. Run from the checkout that created the unit.")
         sub.add_argument("brief")
-        sub.add_argument("--dir", required=True, help="folder that holds the unit's files (diffs, gate logs, reviews)")
+        sub.add_argument("--dir", help="folder that holds the unit's files (default: the units folder beside the "
+                                       "briefs folder that holds the brief)")
         sub.add_argument("--unit", help="unit name (default: the brief's file name without extension)")
+        if name == "verdict":
+            sub.add_argument("value", choices=("pass", "back", "escalate"), help="the coordinator's verdict")
+            sub.add_argument("--note", help="text written to the round's problems.md")
         if name in ("begin", "worktree"):
             sub.add_argument("--restart", action="store_true", help="start an already begun unit over")
         elif name == "check":
@@ -556,14 +595,16 @@ def _parser():
     return parser
 
 
-def main(argv=None):
-    args = _parser().parse_args(argv)
-    handlers = {"begin": begin, "gate": gate, "check": check,
+def main(argv=None, prog="plan-unit.sh"):
+    args = _parser(prog).parse_args(argv)
+    handlers = {"begin": begin, "gate": gate, "check": check, "verdict": verdict,
                 "worktree": worktree, "integrate": integrate, "discard": discard}
     try:
+        if args.dir is None:
+            args.dir = _default_dir(args.brief)
         return handlers[args.command](args)
     except (OSError, RunError) as error:
-        print("plan-unit: {0}".format(error), file=sys.stderr)
+        print("{0}: {1}".format(prog, error), file=sys.stderr)
         return ERROR
 
 
