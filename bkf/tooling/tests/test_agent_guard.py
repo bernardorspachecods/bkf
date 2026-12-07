@@ -5,7 +5,7 @@ from pathlib import Path
 TOOLING = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLING))
 
-from agent_guard import REASON, check  # noqa: E402
+from agent_guard import check  # noqa: E402
 
 
 def agent(tool="Agent", **tool_input):
@@ -13,25 +13,33 @@ def agent(tool="Agent", **tool_input):
 
 
 class AgentGuardTests(unittest.TestCase):
-    def assertDenied(self, result):
+    def assertRewritten(self, result, tool_input):
         self.assertIsNotNone(result)
         output = result["hookSpecificOutput"]
         self.assertEqual(output["hookEventName"], "PreToolUse")
-        self.assertEqual(output["permissionDecision"], "deny")
-        self.assertEqual(output["permissionDecisionReason"], REASON)
+        self.assertEqual(output["permissionDecision"], "allow")
+        self.assertEqual(output["updatedInput"], {**tool_input, "run_in_background": False})
 
-    def test_a_foreground_launch_is_the_only_allowed_value(self):
+    def test_a_foreground_launch_is_left_alone(self):
         self.assertIsNone(agent(run_in_background=False, prompt="p"))
-        self.assertDenied(agent(prompt="p"))
-        self.assertDenied(agent(run_in_background=True, prompt="p"))
-        self.assertDenied(agent(run_in_background=None, prompt="p"))
-        self.assertDenied(agent(run_in_background="false", prompt="p"))
-        self.assertDenied(agent(run_in_background=0, prompt="p"))
 
-    def test_the_older_task_name_is_denied_the_same_way(self):
+    def test_a_background_or_missing_flag_is_rewritten_to_foreground(self):
+        self.assertRewritten(agent(prompt="p"), {"prompt": "p"})
+        self.assertRewritten(agent(run_in_background=True, prompt="p"), {"run_in_background": True, "prompt": "p"})
+        self.assertRewritten(agent(run_in_background=None, prompt="p"), {"run_in_background": None, "prompt": "p"})
+        self.assertRewritten(agent(run_in_background="false", prompt="p"), {"run_in_background": "false", "prompt": "p"})
+        self.assertRewritten(agent(run_in_background=0, prompt="p"), {"run_in_background": 0, "prompt": "p"})
+
+    def test_the_original_tool_input_is_not_mutated(self):
+        tool_input = {"prompt": "p", "run_in_background": True}
+        result = check({"tool_name": "Agent", "tool_input": tool_input})
+        self.assertEqual(tool_input, {"prompt": "p", "run_in_background": True})
+        self.assertIsNot(result["hookSpecificOutput"]["updatedInput"], tool_input)
+
+    def test_the_older_task_name_is_rewritten_the_same_way(self):
         self.assertIsNone(agent("Task", run_in_background=False))
-        self.assertDenied(agent("Task"))
-        self.assertDenied(agent("Task", run_in_background=True))
+        self.assertRewritten(agent("Task"), {})
+        self.assertRewritten(agent("Task", run_in_background=True), {"run_in_background": True})
 
     def test_a_remote_agent_is_allowed(self):
         self.assertIsNone(agent(isolation="remote"))
@@ -42,14 +50,16 @@ class AgentGuardTests(unittest.TestCase):
         self.assertIsNone(check({"tool_name": "Monitor", "tool_input": {"command": "tail -f x"}}))
         self.assertIsNone(check({"tool_name": "Bash"}))
 
-    def test_a_subagent_call_is_denied_the_same_way(self):
+    def test_a_subagent_call_is_rewritten_the_same_way(self):
         data = {"tool_name": "Agent", "tool_input": {"prompt": "p"}, "agent_id": "a1"}
-        self.assertDenied(check(data))
+        self.assertRewritten(check(data), {"prompt": "p"})
         data = {"tool_name": "Agent", "tool_input": {"prompt": "p", "run_in_background": False}, "agent_id": "a1"}
         self.assertIsNone(check(data))
 
-    def test_a_call_without_tool_input_is_denied(self):
-        self.assertDenied(check({"tool_name": "Agent"}))
+    def test_a_call_without_tool_input_is_rewritten_to_foreground_only(self):
+        result = check({"tool_name": "Agent"})
+        self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "allow")
+        self.assertEqual(result["hookSpecificOutput"]["updatedInput"], {"run_in_background": False})
 
 
 if __name__ == "__main__":

@@ -1,11 +1,5 @@
 from __future__ import annotations
 
-REASON = (
-    "Launch every agent with run_in_background: false, so its report comes back as this call's result and no "
-    "notification wakes you midway. Make your own edits before launching, not while agents run. To run agents in "
-    "parallel, launch them all in one response."
-)
-
 
 def check(data: dict) -> dict | None:
     if data.get("tool_name") not in ("Agent", "Task"):
@@ -19,6 +13,6 @@ def check(data: dict) -> dict | None:
         return None
     return {"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
-        "permissionDecision": "deny",
-        "permissionDecisionReason": REASON,
+        "permissionDecision": "allow",
+        "updatedInput": {**tool_input, "run_in_background": False},
     }}

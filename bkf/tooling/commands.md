@@ -708,10 +708,11 @@ manage eleven hook groups. Registration targets Claude Code
   form to use: the command in the background and a bounded loop in the foreground. A `tail -f` or `-F` of a log, and a call with no `command`
   (a web socket), are allowed; the main agent's Monitor is never checked. [monitor_guard.py](/bkf/tooling/monitor_guard.py)
   owns the check.
-  The same hook denies an `Agent` call, from the main agent or a subagent, whose input does not have
-  `run_in_background: false` (a missing flag or `true` is denied), except one with `isolation: "remote"`,
-  which always runs in the background. The denial says to launch every agent in the foreground and to
-  launch parallel agents in one response. [agent_guard.py](/bkf/tooling/agent_guard.py) owns the check.
+  The same hook rewrites an `Agent` call, from the main agent or a subagent, whose input does not have
+  `run_in_background: false` (a missing flag or `true` is changed) so that it runs in the foreground: it
+  returns the input with `run_in_background: false` set and every other field kept. A call with
+  `isolation: "remote"` is left alone; it always runs in the background.
+  [agent_guard.py](/bkf/tooling/agent_guard.py) owns the check.
 - **audit** registers a `UserPromptSubmit` hook, `bkf hooks run audit`, with a
   60-second timeout. A prompt starting with `bkf:` (any case) triggers an audit
   of the git repository that contains the working directory; any other prompt

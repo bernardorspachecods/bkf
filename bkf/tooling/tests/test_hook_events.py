@@ -396,7 +396,7 @@ class HookEventsTest(unittest.TestCase):
         self.assertEqual(result["hookSpecificOutput"]["hookEventName"], "PreToolUse")
         self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "deny")
 
-    def test_guard_event_denies_a_background_agent_launch(self) -> None:
+    def test_guard_event_rewrites_a_background_agent_launch_to_foreground(self) -> None:
         code, output, stderr = self.invoke(
             "guard",
             {"session_id": "s", "cwd": str(self.root), "hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_input": {"prompt": "p", "run_in_background": True}},
@@ -404,8 +404,8 @@ class HookEventsTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(stderr, "")
         result = json.loads(output)
-        self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "deny")
-        self.assertIn("run_in_background: false", result["hookSpecificOutput"]["permissionDecisionReason"])
+        self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "allow")
+        self.assertEqual(result["hookSpecificOutput"]["updatedInput"], {"prompt": "p", "run_in_background": False})
 
     def test_shell_change_blocks_without_a_recorder_call(self) -> None:
         self.init_git()
