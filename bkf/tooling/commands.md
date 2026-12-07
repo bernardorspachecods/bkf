@@ -591,9 +591,10 @@ the [Codex hooks documentation](https://learn.chatgpt.com/docs/hooks).
 `bkf hooks install [--write] [--only modes|orient|check|log|rules|guard|audit|tabname|context|comments|merge] [--context-warn PCT] [--context-compact PCT] [--context-window TOKENS] [--home PATH]` and
 `bkf hooks status [--only modes|orient|check|log|rules|guard|audit|tabname|context|comments|merge] [--home PATH]`
 manage eleven hook groups. Registration targets Claude Code
-(`~/.claude/settings.json`) and Codex (`~/.codex/hooks.json`). A tool whose folder is missing is skipped.
+(`~/.claude/settings.json`), Codex (`~/.codex/hooks.json`), and Antigravity
+(`~/.gemini/config/hooks.json`, under the `"bkf"` named hook). A tool whose folder is missing is skipped.
 
-- **modes** registers `UserPromptSubmit` and `PreToolUse` hooks that run a copy
+- **modes** registers `UserPromptSubmit` and `PreToolUse` hooks (and `PreInvocation` and `PreToolUse` on Antigravity) that run a copy
   of `agent_modes.py` placed at `~/.agent-hooks/mode.py`. A prompt starting with
   `w:` tells the agent to implement right away. A prompt starting with `g:`
   tells the agent to do its work in a separate git worktree before any edit,
@@ -614,7 +615,7 @@ manage eleven hook groups. Registration targets Claude Code
   or `git stash show`, because the checkout is shared and a stash moves other
   agents' uncommitted changes. The user can still run it with `!`.
 - **orient** registers a `SessionStart` hook that runs `bkf orient`, described
-  above, using the absolute path of the installed `bkf` command.
+  above, using the absolute path of the installed `bkf` command (or `bkf hooks run orient` on Antigravity).
 - **rules** registers a `SessionStart` hook that prints
   `~/.agent-hooks/rules.md` at every session start. Output is capped at 4,000
   characters and cut at a line boundary; a longer file ends with
@@ -623,9 +624,10 @@ manage eleven hook groups. Registration targets Claude Code
   environment variable `BKF_DELEGATED` is set, which the harness sets for every
   agent it starts. The hook never fails a session and `bkf hooks install --write`
   copies `default_rules.txt` to that path only when it does not exist, and never
-  overwrites or edits an existing file.
+  overwrites or edits an existing file. On Antigravity, `SessionStart` outputs
+  `injectSteps` `systemMessage` JSON (or `{}` when missing or empty).
 - **merge** registers, for Claude Code and Codex, a `UserPromptSubmit`, a `Stop`
-  and a `PostToolUse` hook, all running `bkf hooks run merge`. It renews the
+  and a `PostToolUse` hook (and `PreInvocation`, `Stop`, and `PostToolUse` `*` on Antigravity), all running `bkf hooks run merge`. It renews the
   merge lease of the queue entry that holds the merge turn when that entry's
   recorded window is the window the event comes from (see [bkf merge](#bkf-merge)).
   It renews for every session, interactive or not, and never prints anything. It
@@ -634,7 +636,8 @@ manage eleven hook groups. Registration targets Claude Code
 
 - **check** registers a `SessionStart` hook that records a git snapshot,
   a `PostToolUse` hook that records files written by editing tool calls
-  (`Edit`, `Write`, `NotebookEdit`, `MultiEdit`, `apply_patch`), and a `Stop`
+  (`Edit`, `Write`, `NotebookEdit`, `MultiEdit`, `apply_patch`; on Antigravity,
+  `edit_file`, `write_file`, `write_to_file`, `replace_file_content`, `multi_replace_file_content`), and a `Stop`
   hook that validates the bundles they identify. The hooks run `bkf hooks run
   snapshot`, `bkf hooks run record`, and `bkf hooks run stop`; each reads the
   hook's JSON from stdin and is not meant to be run by hand. The snapshot keeps
@@ -655,7 +658,7 @@ manage eleven hook groups. Registration targets Claude Code
   bundle check. With the switch off, the stop checks no comments. When the check does not
   block, the warnings that name a file changed in the session are saved for the
   session; `bkf hooks run warnings`, a `UserPromptSubmit` hook of this group,
-  gives them to the agent once as context with the next prompt, and shows the
+  gives them to the agent once as context with the next prompt (via `PreInvocation` on Antigravity), and shows the
   same warnings to the user as a `systemMessage` (without the map guidance). The recorder ignores edits made by subagents (payloads with `agent_id`), and the check ignores
   recorded paths that belong to another worktree than the session's working directory. The hook blocks at most
   once per session so an error the agent cannot fix cannot trap it, and a
@@ -665,7 +668,7 @@ manage eleven hook groups. Registration targets Claude Code
   in the same repository at the same moment are not told apart by the git
   snapshot. Records are kept per session in `~/.agent-hooks/state/` and pruned
   after 14 days.
-- **log** registers a `UserPromptSubmit` hook and a `Stop` hook. New entries go
+- **log** registers a `UserPromptSubmit` hook (or `PreInvocation` on Antigravity) and a `Stop` hook. New entries go
   at the top of the file, below its introduction. A prompt
   starting with `i:` is logged as an idea, and one starting with `f:` as
   feedback; neither reaches the model. The `i-:` and `f-:` forms log the
@@ -682,7 +685,7 @@ manage eleven hook groups. Registration targets Claude Code
   failure is reported to the user through `systemMessage` and does not block
   the session; a failed `i:` or `f:` entry still stops the prompt so the entry
   is not lost.
-- **guard** registers a `PreToolUse` hook for `Read`, `Bash`, `Monitor` and `Agent`. On the first
+- **guard** registers a `PreToolUse` hook for `Read`, `Bash`, `Monitor` and `Agent` (or `read_file`, `view_file` and `run_command` on Antigravity). On the first
   whole-file read or single-file `cat` of a Markdown file with a `## Navigation
   map` whose body (after the frontmatter) exceeds 350 lines or 2,000 words, the
   same size test and the same `## Navigation map` table that `bkf validate`
@@ -710,20 +713,21 @@ manage eleven hook groups. Registration targets Claude Code
   The same hook denies a subagent's `bkf merge` call that changes the queue: `enter`,
   `wait`, `verify`, `land`, `fail` and `leave`, in any shell form the check reads (a
   `bash -c` string, a command after `cd x &&`, a full path). The subagent's Bash calls
-  carry an `agent_id`, the main agent's do not; `bkf merge status` stays allowed. The
+  carry an `agent_id`, the main agent's do not (on Antigravity, subagents are identified by
+  `rootConversationId` differing from `conversationId`, or `BKF_DELEGATED=1` for delegated workers); `bkf merge status` stays allowed. The
   denial says the main agent merges. [merge_guard.py](/bkf/tooling/merge_guard.py) owns
   the check.
   The same hook denies a subagent's `Monitor` call that waits instead of following a log: a `command` with
   `sleep`, a `tail -f` on `/dev/null`, or anything without a `tail -f` or `-F`. The denial gives the
   form to use: the command in the background and a bounded loop in the foreground. A `tail -f` or `-F` of a log, and a call with no `command`
-  (a web socket), are allowed; the main agent's Monitor is never checked. [monitor_guard.py](/bkf/tooling/monitor_guard.py)
+  (a web socket), are allowed; the main agent's Monitor is never checked (not registered on Antigravity). [monitor_guard.py](/bkf/tooling/monitor_guard.py)
   owns the check.
   The same hook rewrites an `Agent` call, from the main agent or a subagent, whose input does not have
   `run_in_background: false` (a missing flag or `true` is changed) so that it runs in the foreground: it
   returns the input with `run_in_background: false` set and every other field kept. A call with
-  `isolation: "remote"` is left alone; it always runs in the background.
+  `isolation: "remote"` is left alone; it always runs in the background (not registered on Antigravity).
   [agent_guard.py](/bkf/tooling/agent_guard.py) owns the check.
-- **audit** registers a `UserPromptSubmit` hook, `bkf hooks run audit`, with a
+- **audit** registers a `UserPromptSubmit` hook (or `PreInvocation` on Antigravity), `bkf hooks run audit`, with a
   60-second timeout. A prompt starting with `bkf:` (any case) triggers an audit
   of the git repository that contains the working directory; any other prompt
   is left alone. Unlike `log`, the prompt still reaches the agent. The audit
@@ -736,7 +740,7 @@ manage eleven hook groups. Registration targets Claude Code
   are kept. The audit changes nothing in the repository. Outside a git
   repository it says so and stops.
 - **tabname** registers `bkf hooks run tabname` on `SessionStart`,
-  `UserPromptSubmit` and `Stop`. Inside tmux it renames the session's tmux
+  `UserPromptSubmit` and `Stop` (for Claude Code and Codex; excluded on Antigravity). Inside tmux it renames the session's tmux
   window (the tab under iTerm2's `tmux -CC`) to the session's name: the last
   `/rename` title, else the generated title, read from the session transcript
   and cut at 80 characters. The session is the source: renaming the tab by hand
@@ -751,7 +755,7 @@ manage eleven hook groups. Registration targets Claude Code
   already of that form, is kept; a number is free again when its session ends.
   [session_number.py](/bkf/tooling/session_number.py) owns the choice.
 - **context** registers Claude Code `PostToolUse`, `UserPromptSubmit` and
-  `SessionStart` hooks. At the configured warning percentage it tells the
+  `SessionStart` hooks (and Antigravity `PreInvocation`). At the configured warning percentage it tells the
   agent to write a continuation note in `~/.agent-hooks/continue/`. Three
   points before the compaction percentage it warns once more, telling the
   agent to rewrite the note so it matches the current state (and, for a plan
@@ -763,7 +767,7 @@ manage eleven hook groups. Registration targets Claude Code
   an `Agent` or `Task` call launched was compacted during its run, that call's
   result carries a notice with the number of compactions and the largest context
   before compaction, and says the unit was probably too big, so the coordinator
-  can size the next units. `--context-warn PCT`,
+  can size the next units (Claude Code only). `--context-warn PCT`,
   `--context-compact PCT` and `--context-window TOKENS` set the warning and
   compaction percentages and the context window; defaults are 45, 55 and
   1000000 (the 1M window of Opus and Sonnet). Percentages must be 1–99, warn must be below compact, and the window
@@ -772,7 +776,10 @@ manage eleven hook groups. Registration targets Claude Code
   `env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` and
   `env.CLAUDE_CODE_AUTO_COMPACT_WINDOW` in `~/.claude/settings.json`, and adds
   `Write(~/.agent-hooks/continue/**)` and `Edit(~/.agent-hooks/continue/**)`
-  to `permissions.allow`. Claude Code applies the percentage to the window
+  to `permissions.allow`. On Antigravity, automatic compaction uses the
+  `AGY_CLI_AUTO_COMPACT_OVERRIDE` environment variable (`<compact_percent>%`):
+  `bkf launch agy` sets it automatically from `~/.agent-hooks/context.json`, and
+  manual `agy` sessions read it from the shell environment. Claude Code applies the percentage to the window
   minus the space it reserves for output, so compaction fires somewhat earlier
   than `compact_percent` of `window_tokens` (about 539k rather than 550k with
   the defaults). The window must match the sessions' real context window: the
@@ -780,8 +787,9 @@ manage eleven hook groups. Registration targets Claude Code
   value makes every larger session look full.
 
 - **comments** registers a `PostToolUse` hook for the editing tools (`Edit`,
-  `Write`, `NotebookEdit`, `MultiEdit` and `apply_patch`), for Claude Code and
-  Codex, that runs `bkf hooks run comments`. It does nothing while the check is
+  `Write`, `NotebookEdit`, `MultiEdit` and `apply_patch`; on Antigravity,
+  `edit_file`, `write_file`, `write_to_file`, `replace_file_content`, and
+  `multi_replace_file_content`), for Claude Code, Codex, and Antigravity, that runs `bkf hooks run comments`. It does nothing while the check is
   off (see [`bkf comments --enforce`](#bkf-comments)); the hook then prints
   nothing and does not run git or the parser. While it is on, the hook checks
   the files the call edited, each in the git repository that holds it, and
@@ -798,7 +806,7 @@ as `ok`, `missing`, or `differs`; `--write` applies it. Other settings and
 hooks in the files are kept, an entry that is already current is left alone,
 and an unreadable file stops the command before anything is written. The one
 removal is for old task-hook entries: a `bkf hooks run task` entry left by earlier
-versions is shown as `remove` and deleted by `--write`, in both tools' files, on a
+versions is shown as `remove` and deleted by `--write`, in all target files, on a
 full `bkf hooks install --write` (no `--only`). Older installs' `bkf hooks run task`
 entries do nothing until then, and the next full `install --write` removes them. Other
 tools' entries are kept, and a second run changes nothing. After
@@ -1383,8 +1391,9 @@ Each value is shell-quoted. The prompt is expanded by the window's shell, becaus
 typed line of tens of KB overflows the terminal.
 
 **Window.** `session_tmux.open_window`, named by `--window` (else `--title`, else the
-tmux default), with `BKF_STATE_DIR` when the caller has it set and `BKF_DELEGATED=1`
-with `--delegated`. `--size` sizes a new session. The placement rules are those of
+tmux default), with `BKF_STATE_DIR` when the caller has it set, `BKF_DELEGATED=1`
+with `--delegated`, and for `agy` `AGY_CLI_AUTO_COMPACT_OVERRIDE` (from the caller's
+environment when set, else `<compact_percent>%` from `~/.agent-hooks/context.json`). `--size` sizes a new session. The placement rules are those of
 `session_tmux.py`: inside tmux, the window goes into the caller's session, grouped
 with the windows of the same repository (right after the caller's window when the
 working directory is in its repository, else right after the last window of that

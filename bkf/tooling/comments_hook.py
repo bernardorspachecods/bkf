@@ -5,7 +5,7 @@ from pathlib import Path
 
 import bkf_comments
 from bkf_comments import FIX_LINE, Finding
-from hook_events import REASON_LIMIT, edited_paths
+from hook_events import REASON_LIMIT, edited_paths, is_agy
 
 PER_FILE = 10
 HEADER = "BKF comments check failed for files this session edited; the repository does not land while a comment remains."
@@ -31,6 +31,9 @@ def _repositories(data: dict) -> dict[Path, list[str]]:
 
 
 def handle(data: dict, home: Path | None = None) -> dict | None:
+    agy = is_agy(data)
+    if agy and data.get("error"):
+        return None
     if not bkf_comments.enforced(home):
         return None
     findings: list[Finding] = []
@@ -39,4 +42,6 @@ def handle(data: dict, home: Path | None = None) -> dict | None:
     if not findings:
         return None
     lines = [HEADER, FIX_LINE, *bkf_comments.listing(findings, PER_FILE)]
+    if agy:
+        return {"overwriteResult": ("Edit applied.\n\n" + "\n".join(lines))[:REASON_LIMIT]}
     return {"decision": "block", "reason": "\n".join(lines)[:REASON_LIMIT]}

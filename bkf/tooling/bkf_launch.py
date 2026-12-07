@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import bkf_store
+import context_hook
 import session_prepare
 import session_tmux
 import session_worktree
@@ -27,6 +28,7 @@ TITLE_LIMIT = 80
 FALLBACK_TITLE = "session"
 STATE_DIR_ENV = "BKF_STATE_DIR"
 DELEGATED_ENV = "BKF_DELEGATED"
+AGY_COMPACT_ENV = "AGY_CLI_AUTO_COMPACT_OVERRIDE"
 SIZE = re.compile(r"([1-9][0-9]*)x([1-9][0-9]*)")
 LAUNCH_ONLY = (
     "agent", "prompt_file", "model", "effort", "name", "permission_mode", "remote_control", "window",
@@ -148,6 +150,13 @@ def _launch(args: argparse.Namespace) -> int:
         environment[STATE_DIR_ENV] = os.environ[STATE_DIR_ENV]
     if args.delegated:
         environment[DELEGATED_ENV] = "1"
+    if args.agent == "agy":
+        override = os.environ.get(AGY_COMPACT_ENV)
+        if override:
+            environment[AGY_COMPACT_ENV] = override
+        else:
+            compact = context_hook.load_config(Path.home())["compact_percent"]
+            environment[AGY_COMPACT_ENV] = f"{compact}%"
     if prepare:
         session_prepare.write_pending_notice(store, session_dir)
         command = f"trap : INT; {_prepare_command(session_dir)}; {command}"

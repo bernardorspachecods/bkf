@@ -517,6 +517,202 @@ class HooksTest(unittest.TestCase):
         self.assertEqual(settings.read_text(), "{not json")
         self.assertFalse((self.home / ".agent-hooks").exists())
 
+    def test_install_registers_antigravity_and_is_idempotent(self) -> None:
+        (self.home / ".gemini").mkdir()
+        hooks_path = self.home / ".gemini" / "config" / "hooks.json"
+        hooks_path.parent.mkdir(parents=True)
+        hooks_path.write_text(json.dumps({"lint-checker": {"Stop": []}, "bkf": {"enabled": False}}))
+
+        code, output = run("install", "--write", "--home", self.home)
+        self.assertEqual(code, 0, output)
+        once = hooks_path.read_text(encoding="utf-8")
+        config = json.loads(once)
+        self.assertEqual(config["lint-checker"], {"Stop": []})
+        bkf_cfg = config["bkf"]
+        self.assertIs(bkf_cfg["enabled"], False)
+
+        expected_events = {"SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop"}
+        self.assertEqual(set(bkf_cfg) - {"enabled"}, expected_events)
+
+        mode_cmd = "python3 " + str((self.home / ".agent-hooks" / "mode.py").resolve())
+        self.assertEqual(
+            [e["command"] for e in bkf_cfg["SessionStart"]],
+            [
+                f"{self.command} hooks run orient",
+                f"{self.command} hooks run rules",
+                f"{self.command} hooks run snapshot",
+            ],
+        )
+        self.assertEqual(
+            [e["command"] for e in bkf_cfg["PreInvocation"]],
+            [
+                mode_cmd,
+                f"{self.command} hooks run warnings",
+                f"{self.command} hooks run log",
+                f"{self.command} hooks run audit",
+                f"{self.command} hooks run merge",
+                f"{self.command} hooks run context",
+            ],
+        )
+        self.assertEqual(
+            [e["command"] for e in bkf_cfg["Stop"]],
+            [
+                f"{self.command} hooks run stop",
+                f"{self.command} hooks run last",
+                f"{self.command} hooks run merge",
+            ],
+        )
+        self.assertEqual(bkf_cfg["Stop"][0]["timeout"], 60)
+
+        self.assertEqual(
+            [(g["matcher"], g["hooks"][0]["command"]) for g in bkf_cfg["PreToolUse"]],
+            [
+                ("*", mode_cmd),
+                (bkf_hooks.AGY_GUARD_TOOLS, f"{self.command} hooks run guard"),
+            ],
+        )
+        self.assertEqual(
+            [(g["matcher"], g["hooks"][0]["command"]) for g in bkf_cfg["PostToolUse"]],
+            [
+                (bkf_hooks.AGY_EDIT_TOOLS, f"{self.command} hooks run record"),
+                (bkf_hooks.AGY_EDIT_TOOLS, f"{self.command} hooks run comments"),
+                ("*", f"{self.command} hooks run merge"),
+            ],
+        )
+        all_cmds = [
+            e["command"]
+            for ev in ("SessionStart", "PreInvocation", "Stop")
+            for e in bkf_cfg[ev]
+        ] + [
+            e["command"]
+            for ev in ("PreToolUse", "PostToolUse")
+            for g in bkf_cfg[ev]
+            for e in g["hooks"]
+        ]
+        self.assertFalse(any("tabname" in cmd for cmd in all_cmds))
+
+        code, output = run("install", "--write", "--home", self.home)
+        self.assertEqual(code, 0, output)
+        self.assertIn("nothing to do", output)
+        self.assertEqual(hooks_path.read_text(encoding="utf-8"), once)
+        self.assertEqual(run("status", "--home", self.home)[0], 0)
+
+    def test_antigravity_only_installs_and_exclusions(self) -> None:
+        (self.home / ".gemini").mkdir()
+        (self.home / ".claude").rmdir()
+        (self.home / ".codex").rmdir()
+
+        code, output = run("install", "--write", "--only", "context", "--home", self.home)
+        self.assertEqual(code, 0, output)
+        agy_cfg = self.config(".gemini", "config/hooks.json")["bkf"]
+        self.assertEqual(set(agy_cfg), {"PreInvocation"})
+        self.assertEqual(agy_cfg["PreInvocation"][0]["command"], f"{self.command} hooks run context")
+        self.assertFalse((self.home / ".claude" / "settings.json").exists())
+        self.assertEqual(run("status", "--only", "context", "--home", self.home)[0], 0)
+
+        code, output = run("install", "--write", "--only", "tabname", "--home", self.home)
+        self.assertEqual(code, 0, output)
+        self.assertIn("nothing to do", output)
+
+        run("install", "--write", "--only", "orient", "--home", self.home)
+        agy_cfg = self.config(".gemini", "config/hooks.json")["bkf"]
+        self.assertEqual(agy_cfg["SessionStart"][0]["command"], f"{self.command} hooks run orient")
+
+        run("install", "--write", "--only", "guard", "--home", self.home)
+        agy_cfg = self.config(".gemini", "config/hooks.json")["bkf"]
+        self.assertEqual(agy_cfg["PreToolUse"][0]["matcher"], bkf_hooks.AGY_GUARD_TOOLS)
+
+        run("install", "--write", "--only", "comments", "--home", self.home)
+        agy_cfg = self.config(".gemini", "config/hooks.json")["bkf"]
+        self.assertEqual(agy_cfg["PostToolUse"][0]["matcher"], bkf_hooks.AGY_EDIT_TOOLS)
+        self.assertEqual(run("status", "--only", "comments", "--home", self.home)[0], 0)
+
+    def test_run_rules_antigravity_mode(self) -> None:
+        payload = json.dumps({"hookEventName": "SessionStart", "conversationId": "conv-1"})
+        with patch("sys.stdin", io.StringIO(payload)):
+            code, output = run("run", "rules", "--home", self.home)
+        self.assertEqual((code, output.strip()), (0, "{}"))
+
+        path = self.home / ".agent-hooks" / "rules.md"
+        path.parent.mkdir()
+        path.write_text("", encoding="utf-8")
+        with patch("sys.stdin", io.StringIO(payload)):
+            code, output = run("run", "rules", "--home", self.home)
+        self.assertEqual((code, output.strip()), (0, "{}"))
+
+        path.write_text("Keep changes scoped.\n[interactive] Ask first.\n", encoding="utf-8")
+        with patch.dict(os.environ), patch("sys.stdin", io.StringIO(payload)):
+            os.environ.pop("BKF_DELEGATED", None)
+            code, output = run("run", "rules", "--home", self.home)
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            json.loads(output),
+            {"injectSteps": [{"systemMessage": {"systemMessage": "Keep changes scoped.\nAsk first.\n"}}]},
+        )
+
+        with patch.dict(os.environ, {"BKF_DELEGATED": "1"}), patch("sys.stdin", io.StringIO(payload)):
+            code, output = run("run", "rules", "--home", self.home)
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            json.loads(output),
+            {"injectSteps": [{"systemMessage": {"systemMessage": "Keep changes scoped.\n"}}]},
+        )
+
+        path.write_text("a" * 3999 + "\n" + "b" * 100, encoding="utf-8")
+        with patch("sys.stdin", io.StringIO(payload)):
+            code, output = run("run", "rules", "--home", self.home)
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            json.loads(output),
+            {"injectSteps": [{"systemMessage": {"systemMessage": "a" * 3999 + "\n... rules.md truncated\n"}}]},
+        )
+
+    def test_antigravity_drift_probe_failure_and_retired_task_removal(self) -> None:
+        (self.home / ".gemini").mkdir()
+        hooks_path = self.home / ".gemini" / "config" / "hooks.json"
+        run("install", "--write", "--home", self.home)
+
+        config = json.loads(hooks_path.read_text(encoding="utf-8"))
+        config["bkf"]["SessionStart"][0]["command"] = "/old/bkf hooks run orient"
+        config["bkf"]["PreToolUse"][1]["matcher"] = "Read|Bash"
+        config["bkf"]["PreInvocation"].append({"type": "command", "command": f"{self.command} hooks run task"})
+        config["bkf"]["PreToolUse"].append({"matcher": "run_command", "hooks": [{"type": "command", "command": f"{self.command} hooks run task"}]})
+        hooks_path.write_text(json.dumps(config))
+
+        code, output = run("status", "--home", self.home)
+        self.assertEqual(code, 1)
+        self.assertIn("broken   agy     SessionStart", output)
+        self.assertIn("differs  agy     PreToolUse", output)
+        self.assertIn("remove   agy     PreInvocation", output)
+        self.assertIn("remove   agy     PreToolUse", output)
+
+        with patch.dict(os.environ, {"BKF_STUB_MODE": "nonzero"}):
+            code, output = run("status", "--only", "log", "--home", self.home)
+        self.assertEqual(code, 1)
+        self.assertIn("broken   agy     PreInvocation", output)
+        self.assertIn("exit code 7", output)
+
+        code, _ = run("install", "--write", "--home", self.home)
+        self.assertEqual(code, 0)
+        self.assertEqual(run("status", "--home", self.home)[0], 0)
+
+    def test_antigravity_modes_end_to_end_probe(self) -> None:
+        (self.home / ".gemini").mkdir()
+        code, output = run("install", "--write", "--only", "modes", "--home", self.home)
+        self.assertEqual(code, 0, output)
+        code, output = run("status", "--only", "modes", "--home", self.home)
+        self.assertEqual(code, 0, output)
+        self.assertIn("ok       agy     PreInvocation", output)
+        self.assertIn("ok       agy     PreToolUse", output)
+
+    def test_antigravity_context_install_prints_auto_compact_env_hint(self) -> None:
+        (self.home / ".gemini").mkdir()
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AGY_CLI_AUTO_COMPACT_OVERRIDE", None)
+            code, output = run("install", "--write", "--only", "context", "--context-compact", 36, "--context-warn", 31, "--home", self.home)
+        self.assertEqual(code, 0, output)
+        self.assertIn("export AGY_CLI_AUTO_COMPACT_OVERRIDE=36%", output)
+
 
 if __name__ == "__main__":
     unittest.main()

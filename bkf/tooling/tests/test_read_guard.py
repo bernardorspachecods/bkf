@@ -186,6 +186,46 @@ class ReadGuardTest(unittest.TestCase):
         result = self.read()
         self.assertLessEqual(len(self.reason(result)), read_guard.REASON_LIMIT)
 
+    def agy(self, tool: str, args: dict, *, conversation: str = "c1") -> dict | None:
+        data = {
+            "hookEventName": "PreToolUse",
+            "conversationId": conversation,
+            "cwd": str(self.root),
+            "toolCall": {"name": tool, "args": args},
+        }
+        return read_guard.guard(data, self.state)
+
+    def test_agy_read_file_denies_once_and_guides_with_start_end_line(self) -> None:
+        result = self.agy("read_file", {"Path": self.file.name})
+        self.assertIsNotNone(result)
+        self.assertEqual(result["decision"], "deny")
+        self.assertNotIn("hookSpecificOutput", result)
+        self.assertIn("read_file with `StartLine` and `EndLine`", result["reason"])
+        self.assertIn("Find purpose -> Purpose, lines", result["reason"])
+        self.assertIsNone(self.agy("read_file", {"Path": str(self.file)}))
+        self.assertIsNotNone(self.agy("read_file", {"Path": self.file.name}, conversation="c2"))
+
+    def test_agy_read_file_partial_reads_are_allowed(self) -> None:
+        self.assertIsNone(self.agy("read_file", {"Path": str(self.file), "StartLine": 1}))
+        self.assertIsNone(self.agy("read_file", {"Path": str(self.file), "EndLine": 10}))
+        self.assertIsNone(self.agy("read_file", {"Path": str(self.file), "ByteOffset": 0}))
+
+    def test_agy_view_file_and_run_command_cat_deny_once(self) -> None:
+        result = self.agy("view_file", {"AbsolutePath": str(self.file)}, conversation="v1")
+        self.assertEqual(result["decision"], "deny")
+        self.assertIsNone(self.agy("view_file", {"AbsolutePath": str(self.file)}, conversation="v1"))
+        self.assertIsNone(self.agy("view_file", {"AbsolutePath": str(self.file), "StartLine": 1}, conversation="v2"))
+        self.assertIsNone(self.agy("view_file", {"AbsolutePath": str(self.file), "EndLine": 5}, conversation="v2"))
+
+        cat_result = self.agy("run_command", {"CommandLine": f"cat {self.file.name}"}, conversation="r1")
+        self.assertEqual(cat_result["decision"], "deny")
+        self.assertIsNone(self.agy("run_command", {"CommandLine": f"cat {self.file.name}"}, conversation="r1"))
+
+    def test_agy_ignores_other_tools_and_malformed_payloads(self) -> None:
+        self.assertIsNone(self.agy("write_file", {"Path": str(self.file)}))
+        self.assertIsNone(read_guard.guard({"conversationId": "c1"}, self.state))
+        self.assertIsNone(read_guard.guard({"toolCall": {"name": "read_file", "args": "bad"}}, self.state))
+
 
 if __name__ == "__main__":
     unittest.main()

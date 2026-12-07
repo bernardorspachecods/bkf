@@ -61,7 +61,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [merge_guard.py](/bkf/tooling/merge_guard.py) — Keeps subagents out of the merge queue; open it when a call is wrongly denied or allowed.
 - [monitor_guard.py](/bkf/tooling/monitor_guard.py) — Keeps subagents from waiting with Monitor and points them to the background-run form; open it when a call is wrongly denied or allowed.
 - [agent_guard.py](/bkf/tooling/agent_guard.py) — Rewrites an Agent launch that is not `run_in_background: false` to run in the foreground (remote agents excepted); open it when a launch is wrongly rewritten or left alone.
-- [bkf_hooks.py](/bkf/tooling/bkf_hooks.py) — Previews, installs and reports the hook groups for Claude Code and Codex; open it to register a hook.
+- [bkf_hooks.py](/bkf/tooling/bkf_hooks.py) — Previews, installs and reports the hook groups for Claude Code, Codex and Antigravity (`agy`); open it to register a hook.
 - [context_hook.py](/bkf/tooling/context_hook.py) — Warns before context compaction, restores the session continuation note after compaction, and notes when a finished subagent was compacted.
 - [default_rules.txt](/bkf/tooling/default_rules.txt) — Holds the default standing rules that `bkf hooks install --write` copies to `~/.agent-hooks/rules.md` when that file is missing.
 - [agent_modes.py](/bkf/tooling/agent_modes.py) — Implements the `w:`, `t:` and `g:` prompt-prefix hook and the `git stash` block, copied to the user's home on install.

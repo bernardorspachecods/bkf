@@ -24,7 +24,7 @@ AUDIT_PREFIX = re.compile(r"^\s*bkf\s*:", re.IGNORECASE)
 REPORT_DIR = Path.home() / ".agent-hooks" / "reports"
 PASTE_TAG = re.compile(r"^[ \t]*</?pasted_content\b[^>\n]*>[ \t]*\n?|</?pasted_content\b[^>\n]*>", re.MULTILINE)
 PATCH_FILE = re.compile(r"^\*\*\* (?:Update|Add|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.MULTILINE)
-EVENTS = {"record", "snapshot", "last", "log", "stop", "guard", "audit", "warnings", "tabname", "context", "comments", "merge"}
+EVENTS = {"record", "snapshot", "last", "log", "stop", "guard", "audit", "warnings", "tabname", "context", "comments", "merge", "orient"}
 TITLE_TAIL_BYTES = 2_000_000
 TAB_NAME_LIMIT = 80
 STOP_HEADER = "BKF check failed for files changed in this session. Fix these before finishing:"
@@ -34,16 +34,38 @@ COMMENTS_LIMIT = REASON_LIMIT // 2
 CHECK_ERROR_LIMIT = 300
 
 
-def report_failure(event: str, exc: Exception, fields: dict | None = None) -> None:
+def _failure_message(event: str, exc: Exception) -> str:
     detail = " ".join(str(exc).split()) or "no details"
     message = f"bkf hook {event} failed: {type(exc).__name__}: {detail}"
     if len(message) > 300:
         message = message[:299] + "…"
+    return message
+
+
+def report_failure(event: str, exc: Exception, fields: dict | None = None) -> None:
+    message = _failure_message(event, exc)
     payload = {"systemMessage": message}
     payload.update(fields or {})
     payload["systemMessage"] = message
     print(json.dumps(payload, ensure_ascii=False))
     print(message, file=sys.stderr)
+
+
+def is_agy(data: dict) -> bool:
+    return "hookEventName" in data or "conversationId" in data or "toolCall" in data
+
+
+def _session_id(data: dict) -> str:
+    raw = data.get("conversationId") if is_agy(data) else data.get("session_id")
+    return raw if isinstance(raw, str) else ""
+
+
+def _prompt(data: dict) -> object:
+    return data.get("lastUserInput") if is_agy(data) else data.get("prompt")
+
+
+def _transcript_path(data: dict) -> object:
+    return data.get("transcriptPath") if is_agy(data) else data.get("transcript_path")
 
 
 def _prompt_kind(prompt: object) -> str | None:
@@ -71,6 +93,8 @@ def _probe(event: str) -> None:
         importlib.import_module("comments_hook")
     elif event == "merge":
         importlib.import_module("merge_hook")
+    elif event == "orient":
+        importlib.import_module("orient")
     elif event == "stop":
         for module in ("generate_inventory", "validate_bundle", "bkf_common", "navigation_map"):
             importlib.import_module(module)
@@ -145,7 +169,7 @@ def _in_repo(path: Path, repo: Path) -> bool:
 
 
 def snapshot(data: dict, state_dir: Path | None = None) -> None:
-    target = _state(data.get("session_id", ""), "base.json", state_dir)
+    target = _state(_session_id(data), "base.json", state_dir)
     if target.exists():
         return
     repo = _repo(data.get("cwd") or ".")
@@ -172,13 +196,18 @@ def _baseline_paths(baseline: dict, current: dict, repo: Path) -> set[Path]:
 
 
 def edited_paths(data: dict) -> list[str]:
+    paths: list[str] = []
     tool_input = data.get("tool_input")
-    if not isinstance(tool_input, dict):
-        return []
-    paths = [tool_input[key] for key in ("file_path", "notebook_path") if isinstance(tool_input.get(key), str)]
-    patch = tool_input.get("command")
-    if data.get("tool_name") == "apply_patch" and isinstance(patch, str):
-        paths += [first or second for first, second in PATCH_FILE.findall(patch)]
+    if isinstance(tool_input, dict):
+        paths.extend(tool_input[key] for key in ("file_path", "notebook_path") if isinstance(tool_input.get(key), str))
+        patch = tool_input.get("command")
+        if data.get("tool_name") == "apply_patch" and isinstance(patch, str):
+            paths += [first or second for first, second in PATCH_FILE.findall(patch)]
+    if is_agy(data):
+        tool_call = data.get("toolCall")
+        args = tool_call.get("args") if isinstance(tool_call, dict) else None
+        if isinstance(args, dict):
+            paths.extend(args[key] for key in ("Path", "TargetFile") if isinstance(args.get(key), str))
     return paths
 
 
@@ -189,7 +218,7 @@ def record(data: dict, state_dir: Path | None = None) -> None:
     resolved = [str((cwd / path).resolve()) for path in edited_paths(data)]
     if not resolved:
         return
-    target = _state(data.get("session_id", ""), "touched", state_dir)
+    target = _state(_session_id(data), "touched", state_dir)
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open("a", encoding="utf-8") as handle:
         handle.write("\n".join(resolved) + "\n")
@@ -205,12 +234,40 @@ def _prune(directory: Path) -> None:
 
 def last(data: dict, state_dir: Path | None = None) -> None:
     message = data.get("last_assistant_message")
+    if (not isinstance(message, str) or not message.strip()) and is_agy(data):
+        transcript = _transcript_path(data)
+        message = _transcript_message(transcript) if isinstance(transcript, str) and transcript else None
     if not isinstance(message, str) or not message.strip():
         return
-    target = _state(data.get("session_id", ""), "last", state_dir)
+    target = _state(_session_id(data), "last", state_dir)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(message, encoding="utf-8")
     _prune(target.parent)
+
+
+def _full_planner_response(full_path: Path, step_index: object) -> str | None:
+    try:
+        lines = full_path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return None
+    latest: str | None = None
+    for line in reversed(lines):
+        try:
+            record = json.loads(line)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(record, dict) or record.get("type") != "PLANNER_RESPONSE":
+            continue
+        content = record.get("content")
+        if not isinstance(content, str) or not content:
+            continue
+        if step_index is None:
+            return content
+        if record.get("step_index") == step_index:
+            return content
+        if latest is None:
+            latest = content
+    return latest
 
 
 def _transcript_message(path: str) -> str | None:
@@ -223,7 +280,19 @@ def _transcript_message(path: str) -> str | None:
             record = json.loads(line)
         except (TypeError, ValueError):
             continue
-        if not isinstance(record, dict) or record.get("type") != "assistant":
+        if not isinstance(record, dict):
+            continue
+        if record.get("type") == "PLANNER_RESPONSE":
+            content = record.get("content")
+            if isinstance(content, str) and content:
+                truncated = record.get("truncated_fields")
+                if isinstance(truncated, list) and "content" in truncated:
+                    full_content = _full_planner_response(Path(path).with_name("transcript_full.jsonl"), record.get("step_index"))
+                    if full_content is not None:
+                        return full_content
+                return content
+            continue
+        if record.get("type") != "assistant":
             continue
         message = record.get("message")
         content = message.get("content") if isinstance(message, dict) else None
@@ -236,19 +305,19 @@ def _transcript_message(path: str) -> str | None:
 
 
 def _log_context(data: dict, state_dir: Path | None) -> str | None:
-    saved = _state(data.get("session_id", ""), "last", state_dir)
+    saved = _state(_session_id(data), "last", state_dir)
     try:
         value = saved.read_text(encoding="utf-8")
     except (OSError, UnicodeError):
         value = ""
     if value.strip():
         return value
-    transcript = data.get("transcript_path")
+    transcript = _transcript_path(data)
     return _transcript_message(transcript) if isinstance(transcript, str) and transcript else None
 
 
 def log(data: dict, state_dir: Path | None = None) -> dict | None:
-    prompt = data.get("prompt")
+    prompt = _prompt(data)
     kind = _prompt_kind(prompt)
     if kind is None:
         return None
@@ -262,14 +331,39 @@ def log(data: dict, state_dir: Path | None = None) -> dict | None:
     context = None if match.group(2) else _log_context(data, state_dir)
     path = write_entry("idea" if kind == "i" else "feedback", text, cwd, context)
     rendered = display_path(path, cwd)
-    return {"continue": False, "stopReason": f"Logged {'idea' if kind == 'i' else 'feedback'} in {rendered}"}
+    label = "idea" if kind == "i" else "feedback"
+    if is_agy(data):
+        return {
+            "injectSteps": [{
+                "systemMessage": {
+                    "systemMessage": "",
+                    "metadata": {"user_markdown": f"Logged {label} in {rendered}"},
+                }
+            }],
+            "terminationBehavior": "terminate",
+        }
+    return {"continue": False, "stopReason": f"Logged {label} in {rendered}"}
 
 
-def audit(data: dict, report_dir: Path | None = None) -> dict | None:
-    prompt = data.get("prompt")
+def audit(data: dict, report_dir: Path | None = None, state_dir: Path | None = None) -> dict | None:
+    prompt = _prompt(data)
     match = AUDIT_PREFIX.match(prompt) if isinstance(prompt, str) else None
     if match is None:
         return None
+    agy = is_agy(data)
+    if agy:
+        turn = data.get("initialNumSteps")
+        if type(turn) is int:
+            turn_path = _state(_session_id(data), "audit-turn", state_dir)
+            try:
+                saved = turn_path.read_text(encoding="utf-8").strip()
+            except (OSError, UnicodeError):
+                saved = ""
+            if saved == str(turn):
+                return None
+            turn_path.parent.mkdir(parents=True, exist_ok=True)
+            turn_path.write_text(str(turn), encoding="utf-8")
+            _prune(turn_path.parent)
     import audit as audit_report
 
     result = audit_report.run(Path(data.get("cwd") or ".").expanduser())
@@ -283,11 +377,13 @@ def audit(data: dict, report_dir: Path | None = None) -> dict | None:
             "Do not fix anything unless the rest of the prompt asks.\n\n"
             + audit_report.summary(result, path)
         )
+    if agy:
+        return {"injectSteps": [{"systemMessage": {"systemMessage": context}}]}
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}
 
 
 def pending_warnings(data: dict, state_dir: Path | None = None) -> dict | None:
-    pending = _state(data.get("session_id", ""), "warnings", state_dir)
+    pending = _state(_session_id(data), "warnings", state_dir)
     if not pending.exists():
         return None
     notes = json.loads(pending.read_text(encoding="utf-8"))
@@ -299,10 +395,33 @@ def pending_warnings(data: dict, state_dir: Path | None = None) -> dict | None:
     context = "BKF warnings for files changed in this session. Fix them when the work allows:\n" + "\n".join(notes)
     if any(note.startswith(WARNING_CODES) for note in notes):
         context += "\n" + GUIDANCE
+    if is_agy(data):
+        return {
+            "injectSteps": [{
+                "systemMessage": {
+                    "systemMessage": context,
+                    "metadata": {"user_markdown": "BKF warnings given to the agent:\n" + "\n".join(notes)},
+                }
+            }]
+        }
     return {
         "systemMessage": "BKF warnings given to the agent:\n" + "\n".join(notes),
         "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context},
     }
+
+
+def orient_hook(data: dict) -> dict | None:
+    import orient
+
+    cwd = Path(data.get("cwd") or ".").expanduser().resolve()
+    code, text = _run(orient.main, ["--cwd", str(cwd), "--debug"])
+    if code != 0:
+        raise RuntimeError(f"bkf orient exited with code {code}: {text}")
+    if not text:
+        return None
+    if is_agy(data):
+        return {"injectSteps": [{"systemMessage": {"systemMessage": text}}]}
+    return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
 
 
 def _run(main, argv: list[str]) -> tuple[int, str]:
@@ -407,7 +526,13 @@ def _reason(bundle: list[str], comments: str | None) -> str:
 def stop(data: dict, state_dir: Path | None = None) -> dict | None:
     from bkf_common import find_bundle_root
 
-    session_id = data.get("session_id", "")
+    agy = is_agy(data)
+    if agy:
+        termination_reason = data.get("terminationReason")
+        if isinstance(termination_reason, str) and termination_reason and termination_reason != "NO_TOOL_CALL":
+            return None
+
+    session_id = _session_id(data)
     touched = _state(session_id, "touched", state_dir)
     blocks = _state(session_id, "blocks", state_dir)
     baseline_path = _state(session_id, "base.json", state_dir)
@@ -435,7 +560,8 @@ def stop(data: dict, state_dir: Path | None = None) -> dict | None:
     comments = _comments_problem(current_repo, paths)
 
     count = int(blocks.read_text()) if blocks.exists() else 0
-    if (not found and comments is None) or count >= MAX_BLOCKS:
+    exhausted = count >= MAX_BLOCKS or (agy and data.get("continuationActive") is True)
+    if (not found and comments is None) or exhausted:
         if current_repo is not None:
             fresh = current if current is not None and current.get("repo") == str(current_repo) else _snapshot(current_repo)
             if fresh is not None:
@@ -462,7 +588,7 @@ def stop(data: dict, state_dir: Path | None = None) -> dict | None:
         return None
 
     blocks.write_text(str(count + 1))
-    return {"decision": "block", "reason": _reason(found, comments)}
+    return {"decision": "continue" if agy else "block", "reason": _reason(found, comments)}
 
 
 def session_title(transcript: Path) -> str | None:
@@ -531,9 +657,11 @@ def main(argv: list[str]) -> int:
             merge_hook.run(os.environ, io.StringIO(raw))
         except Exception:
             pass
+        if is_agy(data):
+            print("{}")
         return 0
 
-    kind = _prompt_kind(data.get("prompt")) if event == "log" else None
+    kind = _prompt_kind(_prompt(data)) if event == "log" else None
     try:
         output = None
         if event == "record":
@@ -548,6 +676,8 @@ def main(argv: list[str]) -> int:
             output = audit(data)
         elif event == "warnings":
             output = pending_warnings(data)
+        elif event == "orient":
+            output = orient_hook(data)
         elif event == "tabname":
             import session_number
 
@@ -581,10 +711,24 @@ def main(argv: list[str]) -> int:
             exc = RuntimeError(f"validation did not run: {exc}")
         if event == "log" and kind is not None:
             reason = " ".join(str(exc).split()) or "no details"
-            report_failure(event, exc, {"continue": False, "stopReason": f"Not logged: {reason}"})
+            if is_agy(data):
+                print(
+                    json.dumps(
+                        {
+                            "injectSteps": [{"errorMessage": {"userMessage": f"Not logged: {reason}"}}],
+                            "terminationBehavior": "terminate",
+                        },
+                        ensure_ascii=False,
+                    )
+                )
+                print(_failure_message(event, exc), file=sys.stderr)
+            else:
+                report_failure(event, exc, {"continue": False, "stopReason": f"Not logged: {reason}"})
         else:
             report_failure(event, exc)
         return 0
     if output is not None:
         print(json.dumps(output, ensure_ascii=False))
+    elif is_agy(data) and event != "guard" and data.get("hookEventName") != "PreToolUse":
+        print("{}")
     return 0

@@ -991,5 +991,305 @@ class StopCommentsTest(unittest.TestCase):
         self.assertIn("not installed", reason)
 
 
+class AgyHookEventsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name).resolve()
+        self.state = self.base / "state"
+        self.home = self.base / "home"
+        self.home.mkdir()
+        patcher = patch.dict(os.environ, {"HOME": str(self.home)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.root = self.base / "bundle"
+        self.root.mkdir()
+        (self.root / "MAP.md").write_text(MAP)
+        (self.root / "guide.md").write_text(DOC)
+        (self.root / "ideas.md").write_text("---\nbkf: ideas\ndescription: User ideas.\n---\n\n# Ideas\n")
+        (self.root / "feedback.md").write_text("---\nbkf: feedback\ndescription: User feedback.\n---\n\n# Feedback\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(generate_inventory.main([str(self.root), "--write"]), 0)
+
+    def invoke(self, event: str, data: dict) -> tuple[int, str, str]:
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch.object(hook_events, "STATE_DIR", self.state), contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            stdin, sys.stdin = sys.stdin, io.StringIO(json.dumps(data))
+            try:
+                code = hook_events.main([event])
+            finally:
+                sys.stdin = stdin
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_is_agy_and_edited_paths(self) -> None:
+        self.assertFalse(hook_events.is_agy({"session_id": "s", "hook_event_name": "Stop"}))
+        self.assertTrue(hook_events.is_agy({"hookEventName": "PostToolUse"}))
+        self.assertTrue(hook_events.is_agy({"conversationId": "c1"}))
+        self.assertTrue(hook_events.is_agy({"toolCall": {"name": "edit_file", "args": {"Path": "a.py"}}}))
+
+        for tool_name, key, value in (
+            ("write_file", "Path", "a.py"),
+            ("edit_file", "Path", "b.py"),
+            ("write_to_file", "TargetFile", "c.py"),
+            ("replace_file_content", "TargetFile", "d.py"),
+            ("multi_replace_file_content", "TargetFile", "e.py"),
+        ):
+            payload = {"toolCall": {"name": tool_name, "args": {key: value}}}
+            self.assertEqual(hook_events.edited_paths(payload), [value])
+
+    def test_orient_agy_and_noop_and_claude(self) -> None:
+        code, out, err = self.invoke("orient", {"hookEventName": "SessionStart", "conversationId": "c1", "cwd": str(self.root)})
+        self.assertEqual((code, err), (0, ""))
+        result = json.loads(out)
+        self.assertIn("injectSteps", result)
+        msg = result["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("MAP.md", msg)
+
+        outside = self.base / "outside"
+        outside.mkdir()
+        code, out, err = self.invoke("orient", {"hookEventName": "SessionStart", "conversationId": "c1", "cwd": str(outside)})
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(json.loads(out), {})
+
+        code, out, err = self.invoke("orient", {"session_id": "s1", "cwd": str(self.root)})
+        self.assertEqual((code, err), (0, ""))
+        claude_result = json.loads(out)
+        self.assertEqual(claude_result["hookSpecificOutput"]["hookEventName"], "SessionStart")
+        self.assertIn("MAP.md", claude_result["hookSpecificOutput"]["additionalContext"])
+
+    def test_orient_debug_error_raises_and_reports(self) -> None:
+        import orient
+
+        with patch.object(orient, "main", side_effect=lambda argv: (print("bkf orient: boom", file=sys.stderr), 1)[1]):
+            code, out, err = self.invoke("orient", {"hookEventName": "SessionStart", "conversationId": "c1", "cwd": str(self.root)})
+        self.assertEqual(code, 0)
+        self.assertIn("bkf orient exited with code 1", json.loads(out)["systemMessage"])
+        self.assertIn("bkf orient exited with code 1", err)
+
+    def test_snapshot_record_stop_and_warnings_for_agy(self) -> None:
+        code, out, _ = self.invoke("snapshot", {"hookEventName": "SessionStart", "conversationId": "agy-1", "cwd": str(self.base)})
+        self.assertEqual((code, json.loads(out)), (0, {}))
+
+        extra = self.root / "extra.md"
+        extra.write_text(DOC)
+        code, out, _ = self.invoke(
+            "record",
+            {
+                "hookEventName": "PostToolUse",
+                "conversationId": "agy-1",
+                "cwd": str(self.base),
+                "toolCall": {"name": "write_to_file", "args": {"TargetFile": str(extra)}},
+            },
+        )
+        self.assertEqual((code, json.loads(out)), (0, {}))
+
+        code, out, _ = self.invoke(
+            "stop",
+            {"hookEventName": "Stop", "conversationId": "agy-1", "cwd": str(self.base), "terminationReason": "USER_CANCELED"},
+        )
+        self.assertEqual((code, json.loads(out)), (0, {}))
+        self.assertTrue((self.state / "agy-1.touched").exists())
+
+        code, out, _ = self.invoke(
+            "stop",
+            {"hookEventName": "Stop", "conversationId": "agy-1", "cwd": str(self.base), "terminationReason": "NO_TOOL_CALL"},
+        )
+        self.assertEqual(code, 0)
+        result = json.loads(out)
+        self.assertEqual(result["decision"], "continue")
+        self.assertIn("bkf inventory", result["reason"])
+
+        with patch.object(hook_events, "warnings", return_value=["MAP_WARN guide.md: check map"]):
+            code, out, _ = self.invoke(
+                "stop",
+                {
+                    "hookEventName": "Stop",
+                    "conversationId": "agy-2",
+                    "cwd": str(self.base),
+                    "continuationActive": True,
+                },
+            )
+            self.assertEqual((code, json.loads(out)), (0, {}))
+
+        (self.state / "agy-2.touched").write_text(str(extra) + "\n")
+        with patch.object(hook_events, "warnings", return_value=["MAP_WARN guide.md: check map"]):
+            code, out, _ = self.invoke(
+                "stop",
+                {
+                    "hookEventName": "Stop",
+                    "conversationId": "agy-2",
+                    "cwd": str(self.base),
+                    "continuationActive": True,
+                    "terminationReason": "NO_TOOL_CALL",
+                },
+            )
+        self.assertEqual((code, json.loads(out)), (0, {}))
+        self.assertFalse((self.state / "agy-2.touched").exists())
+        self.assertFalse((self.state / "agy-2.blocks").exists())
+
+        code, out, _ = self.invoke("warnings", {"hookEventName": "PreInvocation", "conversationId": "agy-2"})
+        self.assertEqual(code, 0)
+        warn_out = json.loads(out)
+        self.assertNotIn("hookSpecificOutput", warn_out)
+        sys_msg = warn_out["injectSteps"][0]["systemMessage"]
+        self.assertIn("MAP_WARN guide.md: check map", sys_msg["systemMessage"])
+        self.assertIn("BKF warnings given to the agent:", sys_msg["metadata"]["user_markdown"])
+
+        code, out, _ = self.invoke("warnings", {"hookEventName": "PreInvocation", "conversationId": "agy-2"})
+        self.assertEqual((code, json.loads(out)), (0, {}))
+
+    def test_last_and_transcript_message_with_full_fallback(self) -> None:
+        transcript = self.base / "transcript.jsonl"
+        full_transcript = self.base / "transcript_full.jsonl"
+        transcript.write_text(
+            json.dumps({"type": "PLANNER_RESPONSE", "step_index": 1, "content": "old"}) + "\n"
+            + json.dumps({"type": "PLANNER_RESPONSE", "step_index": 2, "content": "trunc...", "truncated_fields": ["content"]}) + "\n",
+            encoding="utf-8",
+        )
+        full_transcript.write_text(
+            json.dumps({"type": "PLANNER_RESPONSE", "step_index": 2, "content": "full answer for step 2"}) + "\n"
+            + json.dumps({"type": "PLANNER_RESPONSE", "step_index": 3, "content": "later step"}) + "\n",
+            encoding="utf-8",
+        )
+        code, out, _ = self.invoke(
+            "last",
+            {"hookEventName": "Stop", "conversationId": "agy-last", "transcriptPath": str(transcript)},
+        )
+        self.assertEqual((code, json.loads(out)), (0, {}))
+        self.assertEqual((self.state / "agy-last.last").read_text(), "full answer for step 2")
+
+        transcript.write_text(
+            json.dumps({"type": "PLANNER_RESPONSE", "content": "plain agy reply"}) + "\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(hook_events._transcript_message(str(transcript)), "plain agy reply")
+
+    def test_log_success_noop_and_error_for_agy(self) -> None:
+        transcript = self.base / "transcript.jsonl"
+        transcript.write_text(json.dumps({"type": "PLANNER_RESPONSE", "content": "Context from transcript"}) + "\n")
+        code, out, _ = self.invoke(
+            "log",
+            {
+                "hookEventName": "PreInvocation",
+                "conversationId": "agy-log",
+                "cwd": str(self.root),
+                "lastUserInput": "i: Great idea",
+                "transcriptPath": str(transcript),
+            },
+        )
+        self.assertEqual(code, 0)
+        result = json.loads(out)
+        self.assertEqual(result["terminationBehavior"], "terminate")
+        self.assertNotIn("continue", result)
+        meta = result["injectSteps"][0]["systemMessage"]["metadata"]
+        self.assertIn("Logged idea in", meta["user_markdown"])
+        self.assertIn("> Context from transcript", (self.root / "ideas.md").read_text())
+
+        code, out, _ = self.invoke(
+            "log",
+            {"hookEventName": "PreInvocation", "conversationId": "agy-log", "cwd": str(self.root), "lastUserInput": "hello"},
+        )
+        self.assertEqual((code, json.loads(out)), (0, {}))
+
+        with patch("log_entry.write_entry", side_effect=ValueError("no matching file")):
+            code, out, err = self.invoke(
+                "log",
+                {"hookEventName": "PreInvocation", "conversationId": "agy-log", "cwd": str(self.root), "lastUserInput": "i: idea"},
+            )
+        self.assertEqual(code, 0)
+        err_result = json.loads(out)
+        self.assertEqual(err_result["terminationBehavior"], "terminate")
+        self.assertEqual(err_result["injectSteps"][0]["errorMessage"]["userMessage"], "Not logged: no matching file")
+        self.assertNotIn("continue", err_result)
+        self.assertIn("no matching file", err)
+
+    def test_audit_deduplicates_by_initial_num_steps_for_agy(self) -> None:
+        subprocess.run(["git", "init", "-q"], cwd=self.base, check=True)
+        code, out, _ = self.invoke(
+            "audit",
+            {"hookEventName": "PreInvocation", "conversationId": "agy-audit", "cwd": str(self.root), "lastUserInput": "plain prompt", "initialNumSteps": 1},
+        )
+        self.assertEqual((code, json.loads(out)), (0, {}))
+        self.assertFalse((self.state / "agy-audit.audit-turn").exists())
+
+        with patch("hook_events.REPORT_DIR", self.base / "reports"):
+            code, out, _ = self.invoke(
+                "audit",
+                {"hookEventName": "PreInvocation", "conversationId": "agy-audit", "cwd": str(self.root), "lastUserInput": "bkf:", "initialNumSteps": 3},
+            )
+            self.assertEqual(code, 0)
+            res = json.loads(out)
+            self.assertIn("injectSteps", res)
+            self.assertNotIn("hookSpecificOutput", res)
+
+            code, out, _ = self.invoke(
+                "audit",
+                {"hookEventName": "PreInvocation", "conversationId": "agy-audit", "cwd": str(self.root), "lastUserInput": "bkf:", "initialNumSteps": 3},
+            )
+            self.assertEqual((code, json.loads(out)), (0, {}))
+
+            code, out, _ = self.invoke(
+                "audit",
+                {"hookEventName": "PreInvocation", "conversationId": "agy-audit", "cwd": str(self.root), "lastUserInput": "bkf:", "initialNumSteps": 4},
+            )
+            self.assertEqual(code, 0)
+            self.assertIn("injectSteps", json.loads(out))
+
+    def test_merge_emits_empty_json_for_agy(self) -> None:
+        with patch.object(merge_hook, "run") as run_mock:
+            code, out, err = self.invoke("merge", {"hookEventName": "PostToolUse", "conversationId": "agy-merge"})
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(json.loads(out), {})
+        run_mock.assert_called_once()
+
+    def test_comments_hook_for_agy(self) -> None:
+        repo = self.base / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+        bkf_comments.set_enforcement(True)
+        target = repo / "a.py"
+        target.write_text("x = 1  # comment\n", encoding="utf-8")
+
+        code, out, _ = self.invoke(
+            "comments",
+            {
+                "hookEventName": "PostToolUse",
+                "conversationId": "agy-comments",
+                "cwd": str(repo),
+                "toolCall": {"name": "edit_file", "args": {"Path": str(target)}},
+            },
+        )
+        self.assertEqual(code, 0)
+        result = json.loads(out)
+        self.assertIn("overwriteResult", result)
+        self.assertNotIn("decision", result)
+        self.assertTrue(result["overwriteResult"].startswith("Edit applied.\n\n"))
+        self.assertIn("a.py: 1 comment", result["overwriteResult"])
+
+        code, out, _ = self.invoke(
+            "comments",
+            {
+                "hookEventName": "PostToolUse",
+                "conversationId": "agy-comments",
+                "cwd": str(repo),
+                "error": "tool failed",
+                "toolCall": {"name": "edit_file", "args": {"Path": str(target)}},
+            },
+        )
+        self.assertEqual((code, json.loads(out)), (0, {}))
+
+    def test_guard_noop_emits_empty_stdout_for_agy(self) -> None:
+        code, out, err = self.invoke(
+            "guard",
+            {
+                "hookEventName": "PreToolUse",
+                "conversationId": "agy-guard",
+                "cwd": str(self.base),
+                "toolCall": {"name": "read_file", "args": {"Path": str(self.root / "guide.md")}},
+            },
+        )
+        self.assertEqual((code, out, err), (0, "", ""))
+
+
 if __name__ == "__main__":
     unittest.main()

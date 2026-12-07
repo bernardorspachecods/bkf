@@ -95,6 +95,8 @@ def _context_path(home: Path, session_id: str) -> Path:
 
 def handle(data: dict, home: Path | None = None) -> dict | None:
     home = (home or Path.home()).expanduser().resolve()
+    if "hookEventName" in data or "conversationId" in data:
+        return _handle_agy(data, home)
     event = data.get("hook_event_name")
     session_id = data.get("session_id", "")
     state_dir = home / ".agent-hooks" / "state"
@@ -104,25 +106,13 @@ def handle(data: dict, home: Path | None = None) -> dict | None:
     if event == "SessionStart":
         if data.get("source") != "compact":
             return None
-        continuation = _context_path(home, session_id)
-        try:
-            content = continuation.read_text(encoding="utf-8")
-        except (OSError, UnicodeError):
-            content = ""
+        restored = _restore_continuation(home, session_id)
         output = None
-        if content:
-            used = home / ".agent-hooks" / "continue" / "used"
-            used.mkdir(parents=True, exist_ok=True)
-            timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-            destination = used / f"{continuation.stem}.{timestamp}.md"
-            continuation.replace(destination)
+        if restored is not None:
             output = {
                 "hookSpecificOutput": {
                     "hookEventName": "SessionStart",
-                    "additionalContext": (
-                        "This session was just compacted. The following message, written by the agent before compaction, "
-                        "says how to continue:\n\n" + content
-                    ),
+                    "additionalContext": restored,
                 }
             }
         elif warned.exists():
@@ -140,6 +130,47 @@ def handle(data: dict, home: Path | None = None) -> dict | None:
     if not texts:
         return None
     return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": "\n\n".join(texts)}}
+
+
+def _restore_continuation(home: Path, session_id: str) -> str | None:
+    continuation = _context_path(home, session_id)
+    try:
+        content = continuation.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return None
+    if not content:
+        return None
+    used = home / ".agent-hooks" / "continue" / "used"
+    used.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    destination = used / f"{continuation.stem}.{timestamp}.md"
+    continuation.replace(destination)
+    return (
+        "This session was just compacted. The following message, written by the agent before compaction, "
+        "says how to continue:\n\n" + content
+    )
+
+
+def _first_warning_message(percent: float, compact_percent: int, skill_path: str, continuation: Path) -> str:
+    return (
+        f"BKF context hook: context is at {round(percent)}% of the window. This session will be compacted "
+        f"automatically at about {compact_percent}%. At the next safe point (not in the middle of an edit), "
+        f"read {skill_path} and follow its automatic mode: write to documents what "
+        f"the work needs to continue, then write the continuation message to {continuation} (absolute path). A "
+        "second warning comes just before compaction to bring it up to date. Then carry on with the task; do not "
+        "ask the user to compact."
+    )
+
+
+def _final_warning_message(percent: float, compact_percent: int, continuation: Path) -> str:
+    return (
+        f"BKF context hook: context is at {round(percent)}% of the window; compaction at about "
+        f"{compact_percent}% is a few turns away. At the next safe point, rewrite the continuation "
+        f"message at {continuation} so it matches the current state: what is done, what is in progress, and the "
+        "next step, pointing to the documents that hold the details. Then carry on with the task. "
+        "If you coordinate an agentic-work plan, first update it with bkf plan decide and bkf plan resume, and make the "
+        "message say to resume with bkf plan status <name>."
+    )
 
 
 def _compaction_notice(data: dict) -> str | None:
@@ -203,24 +234,15 @@ def _context_warning(data: dict, home: Path) -> str | None:
         return None
     continuation = _context_path(home, session_id)
     if not warned.exists():
-        message = (
-            f"BKF context hook: context is at {round(percent)}% of the window. This session will be compacted "
-            f"automatically at about {config['compact_percent']}%. At the next safe point (not in the middle of an edit), "
-            "read ~/.claude/skills/before-context-loss/SKILL.md and follow its automatic mode: write to documents what "
-            f"the work needs to continue, then write the continuation message to {continuation} (absolute path). A "
-            "second warning comes just before compaction to bring it up to date. Then carry on with the task; do not "
-            "ask the user to compact."
+        message = _first_warning_message(
+            percent,
+            config["compact_percent"],
+            "~/.claude/skills/before-context-loss/SKILL.md",
+            continuation,
         )
         marks = [warned, final] if percent >= final_percent else [warned]
     elif percent >= final_percent and not final.exists():
-        message = (
-            f"BKF context hook: context is at {round(percent)}% of the window; compaction at about "
-            f"{config['compact_percent']}% is a few turns away. At the next safe point, rewrite the continuation "
-            f"message at {continuation} so it matches the current state: what is done, what is in progress, and the "
-            "next step, pointing to the documents that hold the details. Then carry on with the task. "
-            "If you coordinate an agentic-work plan, first update it with bkf plan decide and bkf plan resume, and make the "
-            "message say to resume with bkf plan status <name>."
-        )
+        message = _final_warning_message(percent, config["compact_percent"], continuation)
         marks = [final]
     else:
         return None
@@ -229,3 +251,151 @@ def _context_warning(data: dict, home: Path) -> str | None:
         mark.write_text("warned\n", encoding="utf-8")
     hook_events._prune(state_dir)
     return message
+
+
+def _agy_transcript_state(transcript: Path) -> tuple[int | None, dict | None] | None:
+    lines = _tail_lines(transcript)
+    if lines is None:
+        return None
+    entries: list[dict] = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except (TypeError, ValueError):
+            return None
+        if isinstance(entry, dict):
+            entries.append(entry)
+    boundary = -1
+    checkpoint_marker: int | None = None
+    for index, entry in enumerate(entries):
+        entry_type = entry.get("type")
+        if isinstance(entry_type, str) and ("CHECKPOINT" in entry_type.upper() or "COMPACT" in entry_type.upper()):
+            boundary = index
+            step_index = entry.get("step_index")
+            checkpoint_marker = step_index if type(step_index) is int else index
+    usage: dict | None = None
+    for entry in reversed(entries[boundary + 1:]):
+        if entry.get("type") != "PLANNER_RESPONSE":
+            continue
+        if "input_tokens" not in entry:
+            break
+        input_tokens = entry["input_tokens"]
+        cache_read = entry.get("cache_read_tokens", 0)
+        if type(input_tokens) is not int or input_tokens < 0:
+            break
+        if type(cache_read) is not int or cache_read < 0:
+            break
+        usage = {"input_tokens": input_tokens + cache_read}
+        break
+    return checkpoint_marker, usage
+
+
+def _read_peak(warned: Path) -> int | None:
+    try:
+        data = json.loads(warned.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        return None
+    if isinstance(data, dict):
+        peak = data.get("peak")
+        if type(peak) is int:
+            return peak
+    return None
+
+
+def _write_peak(warned: Path, tokens: int) -> None:
+    warned.parent.mkdir(parents=True, exist_ok=True)
+    warned.write_text(json.dumps({"peak": tokens}), encoding="utf-8")
+
+
+def _agy_inject(system_message: str, user_markdown: str | None = None) -> dict:
+    payload: dict = {"systemMessage": system_message}
+    if user_markdown is not None:
+        payload["metadata"] = {"user_markdown": user_markdown}
+    return {"injectSteps": [{"systemMessage": payload}]}
+
+
+def _handle_agy(data: dict, home: Path) -> dict | None:
+    if data.get("hookEventName") != "PreInvocation":
+        return None
+    raw_session = data.get("conversationId")
+    session_id = raw_session if isinstance(raw_session, str) else ""
+    state_dir = home / ".agent-hooks" / "state"
+    warned = hook_events._state(session_id, "context-warned", state_dir)
+    final = hook_events._state(session_id, "context-final", state_dir)
+    compacted = hook_events._state(session_id, "context-compacted", state_dir)
+
+    transcript = data.get("transcriptPath")
+    checkpoint_marker: int | None = None
+    usage: dict | None = None
+    if isinstance(transcript, str) and transcript:
+        parsed = _agy_transcript_state(Path(transcript))
+        if parsed is not None:
+            checkpoint_marker, usage = parsed
+
+    config = load_config(home)
+    saved_marker: str | None = None
+    if compacted.exists():
+        try:
+            saved_marker = compacted.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeError):
+            saved_marker = None
+
+    checkpoint_compacted = checkpoint_marker is not None and str(checkpoint_marker) != saved_marker
+    drop_compacted = False
+    if usage is not None and warned.exists():
+        peak = _read_peak(warned)
+        if peak is not None:
+            warn_tokens = config["window_tokens"] * config["warn_percent"] / 100
+            drop_compacted = usage["input_tokens"] < min(warn_tokens, peak // 2)
+
+    if checkpoint_compacted or drop_compacted:
+        if checkpoint_compacted:
+            compacted.parent.mkdir(parents=True, exist_ok=True)
+            compacted.write_text(f"{checkpoint_marker}\n", encoding="utf-8")
+        restored = _restore_continuation(home, session_id)
+        output = None
+        if restored is not None:
+            output = _agy_inject(restored)
+        elif warned.exists():
+            output = _agy_inject("", "bkf context: compacted without a continuation message")
+        warned.unlink(missing_ok=True)
+        final.unlink(missing_ok=True)
+        hook_events._prune(state_dir)
+        return output
+
+    if usage is None:
+        return None
+
+    current_tokens = usage["input_tokens"]
+    percent = current_tokens / config["window_tokens"] * 100
+    final_percent = config["compact_percent"] - FINAL_MARGIN_PERCENT
+    if percent < config["warn_percent"]:
+        return None
+
+    continuation = _context_path(home, session_id)
+    if not warned.exists():
+        message = _first_warning_message(
+            percent,
+            config["compact_percent"],
+            "~/.agents/skills/before-context-loss/SKILL.md",
+            continuation,
+        )
+        _write_peak(warned, current_tokens)
+        if percent >= final_percent:
+            final.parent.mkdir(parents=True, exist_ok=True)
+            final.write_text("warned\n", encoding="utf-8")
+        hook_events._prune(state_dir)
+        return _agy_inject(message)
+
+    peak = _read_peak(warned)
+    if peak is None or current_tokens > peak:
+        _write_peak(warned, current_tokens)
+
+    if percent >= final_percent and not final.exists():
+        message = _final_warning_message(percent, config["compact_percent"], continuation)
+        final.parent.mkdir(parents=True, exist_ok=True)
+        final.write_text("warned\n", encoding="utf-8")
+        hook_events._prune(state_dir)
+        return _agy_inject(message)
+
+    return None
