@@ -1159,8 +1159,10 @@ output and exit codes as `plan-unit.sh`, from the same code: `begin`, `gate`, `c
 `worktree`, `integrate`, `discard`, `verdict` and `launch`. Each subcommand does what its one
 line of `bkf unit --help` says. Exit codes: `0` pass, `1` back, `2` escalate, `3` error.
 `--dir` defaults to `<plan>/units` for a brief in `<plan>/briefs/`. `verdict` records the
-coordinator's decision on the latest round. `bkf unit launch <agy|codex> <brief> [--dir DIR] [--unit NAME] [--model MODEL] [--effort EFFORT]`
-launches a delegated `agy` or `codex` implementer after `begin` or `worktree`, records runs
+coordinator's decision on the latest round. `bkf unit launch <agy|codex> <brief>... [--dir DIR] [--unit NAME] [--model MODEL] [--effort EFFORT]`
+launches a delegated `agy` or `codex` implementer after `begin` or `worktree`; given several
+briefs, it runs their agents in parallel, each in its own worktree, ends when all have, prints
+`<unit>: exit <code>, launch <folder>` per unit and exits 1 when any agent failed (3 on an error). It records runs
 under `<unit>/launches/<N>/`, appends prior `problems.md` on `back` retries, and sets up
 `.plan-porteiro/ponte` for gates and the `bkf.json` bridge. Give brief paths as absolute paths, because
 implementers run `gate` from their worktree. The flow itself is in the skill's

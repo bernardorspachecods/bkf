@@ -557,23 +557,25 @@ def check(args):
 
 
 def launch(args):
-    unit_dir = _unit_dir(args).resolve()
-    _require_begun(unit_dir)
-    checkout = _unit_checkout(unit_dir)
+    if args.unit and len(args.brief) > 1:
+        raise RunError("--unit names one unit: give it with one brief")
+    units = []
+    for brief in args.brief:
+        unit_dir = (Path(args.dir or _default_dir(brief)) / (args.unit or Path(brief).stem)).resolve()
+        _require_begun(unit_dir)
+        units.append((brief, unit_dir, _unit_checkout(unit_dir), _Notes(unit_dir / "status.log")))
+    checkouts = [Path(checkout).resolve() for _, _, checkout, _ in units]
+    if len(set(checkouts)) < len(checkouts):
+        raise RunError("units launched together need their own worktrees: run bkf unit worktree for each")
     tooling_dir = str(Path(__file__).resolve().parents[4] / "bkf" / "tooling")
     if tooling_dir not in sys.path:
         sys.path.insert(0, tooling_dir)
     import unit_launch
 
-    return unit_launch.run_launch(
-        args.agent,
-        args.brief,
-        unit_dir,
-        checkout,
-        _Notes(unit_dir / "status.log"),
-        model=args.model,
-        effort=args.effort,
-    )
+    if len(units) == 1:
+        brief, unit_dir, checkout, notes = units[0]
+        return unit_launch.run_launch(args.agent, brief, unit_dir, checkout, notes, model=args.model, effort=args.effort)
+    return unit_launch.run_wave(args.agent, units, model=args.model, effort=args.effort)
 
 
 def _parser(prog):
@@ -599,7 +601,10 @@ def _parser(prog):
                           "or 3 on error. Run from the checkout that created the unit.")
         if name == "launch":
             sub.add_argument("agent", choices=("agy", "codex"), help="implementation agent to launch")
-        sub.add_argument("brief")
+            sub.add_argument("brief", nargs="+", help="one brief, or every brief of a wave: they run in parallel "
+                                                      "and the command ends when all of them have")
+        else:
+            sub.add_argument("brief")
         sub.add_argument("--dir", help="folder that holds the unit's files (default: the units folder beside the "
                                        "briefs folder that holds the brief)")
         sub.add_argument("--unit", help="unit name (default: the brief's file name without extension)")
@@ -626,7 +631,7 @@ def main(argv=None, prog="plan-unit.sh"):
     handlers = {"begin": begin, "gate": gate, "check": check, "verdict": verdict,
                 "worktree": worktree, "integrate": integrate, "discard": discard, "launch": launch}
     try:
-        if args.dir is None:
+        if args.dir is None and args.command != "launch":
             args.dir = _default_dir(args.brief)
         return handlers[args.command](args)
     except (OSError, RunError) as error:

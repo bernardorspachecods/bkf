@@ -42,6 +42,17 @@ if os.environ.get("FAKE_CALL_PONTE_GATE"):
         "stdout": res.stdout,
         "stderr": res.stderr,
     }), encoding="utf-8")
+if os.environ.get("FAKE_BARRIER"):
+    import time
+    barrier = pathlib.Path(os.environ["FAKE_BARRIER"])
+    barrier.mkdir(exist_ok=True)
+    (barrier / pathlib.Path.cwd().parent.name).write_text("", encoding="utf-8")
+    for _ in range(100):
+        if len(list(barrier.iterdir())) >= int(os.environ["FAKE_BARRIER_COUNT"]):
+            break
+        time.sleep(0.1)
+    else:
+        sys.exit(9)
 print(json.dumps({"event": "step", "data": "working"}))
 print(json.dumps({"event": "result", "result": {"status": "ERROR", "response": "ignored"}}))
 print(json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "agy done\\n"}}))
@@ -190,6 +201,47 @@ class BkfUnitTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         env_wt = json.loads((self.state / "agy-env-2.json").read_text(encoding="utf-8"))
         self.assertEqual(Path(env_wt["CWD"]).resolve(), (self.out / "unit" / "worktree").resolve())
+
+    def run_wave(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(CLI), "unit", *arguments, "--dir", str(self.out)],
+            cwd=self.repo, capture_output=True, text=True, env=self.env, check=False,
+        )
+
+    def test_launch_runs_a_wave_in_parallel_and_ends_when_all_have(self) -> None:
+        self.install_fake("agy", _FAKE_AGY)
+        second = self.brief.with_name("other.md")
+        for brief in (self.brief, second):
+            brief.write_text("## Result\nDo work.\n", encoding="utf-8")
+            self.assertEqual(self.run_wave("worktree", str(brief)).returncode, 0)
+        self.env["FAKE_BARRIER"] = str(self.state / "barrier")
+        self.env["FAKE_BARRIER_COUNT"] = "2"
+
+        result = self.run_wave("launch", "agy", str(self.brief), str(second))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for unit in ("unit", "other"):
+            launch_dir = (self.out / unit / "launches" / "1").resolve()
+            self.assertIn(f"{unit}: exit 0, launch {launch_dir}", result.stdout)
+            self.assertEqual((launch_dir / "exit").read_text(encoding="utf-8"), "0\n")
+
+        del self.env["FAKE_BARRIER"]
+        self.env["FAKE_EXIT_CODE"] = "7"
+        result = self.run_wave("launch", "agy", str(self.brief), str(second))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("unit: exit 7", result.stdout)
+        self.assertIn("other: exit 7", result.stdout)
+
+    def test_wave_launch_refuses_unit_name_and_a_shared_checkout(self) -> None:
+        second = self.brief.with_name("other.md")
+        for brief in (self.brief, second):
+            brief.write_text("## Result\nDo work.\n", encoding="utf-8")
+            self.assertEqual(self.run_wave("begin", str(brief)).returncode, 0)
+        result = self.run_wave("launch", "agy", str(self.brief), str(second), "--unit", "x")
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("--unit names one unit", result.stderr)
+        result = self.run_wave("launch", "agy", str(self.brief), str(second))
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("need their own worktrees", result.stderr)
 
     def test_launch_codex_defaults_and_nonzero_exit(self) -> None:
         self.install_fake("codex", _FAKE_CODEX)
