@@ -20,10 +20,6 @@ Link: [bkf comments](/bkf/tooling/commands.md#bkf-comments). Noticed by me, as t
 
 Link: [tooling map](/bkf/tooling/MAP.md). Noticed by me. `uv run --project bkf/tooling` added 1775 lines to `uv.lock`: it lacks the packages of the embeddings extra, and now those of `bkf comments`. I restored the file. The documented install does not read it.
 
-## 2026-12-01 — the saving of the Monitor guard is an estimate
-
-Link: [monitor_guard.py](/bkf/tooling/monitor_guard.py). Noticed by me. About 4.1% of the desmor-hub weight, from a simulation, with Codex not measured. Baseline before it, in every project over 14 days: `session-review rank` gives waits 6.6% and repeated waits 3.6%. Compare after a few days of sessions, and look for subagents that moved from Monitor to polling with `pgrep` or `cat`.
-
 ## 2026-12-01 — the first fix for the Monitor loops was overengineered
 
 Link: [agentic-work implementation guide](/agent-skills/skills/agentic-work/roles/agentic-work-implementation.md). Noticed by the user: "nao estamos a tonar ito num overengeenering insano pois nao?". A detached `plan-unit.sh gate` with a lock, state files and 12 tests was built and dropped, and a `bkf wait` command was planned; a guard of 50 lines and one sentence were enough. Cause (a guess): the fix was put where the waiting happens, which created a new risk (editing while the gate runs) and its protections, instead of where the bad call is made.
