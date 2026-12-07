@@ -693,7 +693,7 @@ manage eleven hook groups. Registration targets Claude Code
   commands are allowed. Refusals are stored per session in
   `~/.agent-hooks/state/` and pruned after 14 days.
   The same hook also denies a `Bash` call that starts a long-run launcher in the
-  foreground: `delegate-run.sh` or `codex exec`, whether
+  foreground: `bkf unit launch`, `plan-unit.sh launch`, `delegate-run.sh` or `codex exec`, whether
   called by path, behind `cd`, an environment assignment, `bash`, `env` or `nohup`. It is
   allowed only when the tool input has `run_in_background: true`; a launcher backgrounded by
   hand is denied even then, because the session cannot show its state: `nohup`, a
@@ -1148,10 +1148,13 @@ standard error starting `bkf plan: `; `2` for a usage error.
 
 `bkf unit` is the agentic-work unit driver. It runs the same subcommands, arguments,
 output and exit codes as `plan-unit.sh`, from the same code: `begin`, `gate`, `check`,
-`worktree`, `integrate`, `discard` and `verdict`. Each subcommand does what its one
+`worktree`, `integrate`, `discard`, `verdict` and `launch`. Each subcommand does what its one
 line of `bkf unit --help` says. Exit codes: `0` pass, `1` back, `2` escalate, `3` error.
 `--dir` defaults to `<plan>/units` for a brief in `<plan>/briefs/`. `verdict` records the
-coordinator's decision on the latest round. Give brief paths as absolute paths, because
+coordinator's decision on the latest round. `bkf unit launch <agy|codex> <brief> [--dir DIR] [--unit NAME] [--model MODEL] [--effort EFFORT]`
+launches a delegated `agy` or `codex` implementer after `begin` or `worktree`, records runs
+under `<unit>/launches/<N>/`, appends prior `problems.md` on `back` retries, and sets up
+`.plan-porteiro/ponte` for gates and the `bkf.json` bridge. Give brief paths as absolute paths, because
 implementers run `gate` from their worktree. The flow itself is in the skill's
 `conversation-run.md`.
 
@@ -1315,19 +1318,19 @@ says to delete the file once the sessions in it are finished.
 
 ## bkf launch
 
-`bkf launch` opens an interactive Claude or Codex session in tmux: in `--dir`, or in
+`bkf launch` opens an interactive Claude, Codex, or agy session in tmux: in `--dir`, or in
 a new git worktree of it, with a first message. The skills start their sessions through
 it; it can also be run by hand.
 
 ```sh
-bkf launch <claude|codex> --dir D [--prompt-file F|-] [--mode free|implement|talk] [--role implementer|reviewer] [--other TEXT] [--title T] [--model M] [--effort E] [--name N] [--permission-mode P] [--remote-control] [--window W] [--worktree none|new] [--delegated] [--size COLSxROWS] [--no-attach] [--json]
+bkf launch <claude|codex|agy> --dir D [--prompt-file F|-] [--mode free|implement|talk] [--role implementer|reviewer] [--other TEXT] [--title T] [--model M] [--effort E] [--name N] [--permission-mode P] [--remote-control] [--window W] [--worktree none|new] [--delegated] [--size COLSxROWS] [--no-attach] [--json]
 bkf launch --session-name --dir D
 ```
 
-**Request.** Checked before anything is written. The agent must be `claude` or
-`codex` and on `PATH`. `--name`, `--permission-mode`, and `--remote-control` are
-claude only. `--remote-control` takes no value and adds that flag to Claude's
-command. `--dir` is a folder, and `--prompt-file` exists when it is a path.
+**Request.** Checked before anything is written. The agent must be `claude`,
+`codex`, or `agy` and on `PATH`. `--name` and `--permission-mode` are claude
+only. `--remote-control` is supported for `claude` and `agy`, takes no value,
+and adds that flag to the agent's command. `--dir` is a folder, and `--prompt-file` exists when it is a path.
 `--role` needs `--other`. `--mode`, `--role` and `--other` are rejected with
 `--session-name`, which takes only `--dir`. Usage errors exit 2.
 
@@ -1374,8 +1377,9 @@ the notice text is never evaluated. Text typed into the window while the
 preparation runs reaches the agent only when it opens, or is lost.
 
 **Command.** Claude: `claude [--name N] [--permission-mode P] [--remote-control] [--model M] [--effort E] "$(cat '<prompt>')"`.
-Codex: `codex [-m M] [-c 'model_reasoning_effort="E"'] "$(cat '<prompt>')"`. Each
-value is shell-quoted. The prompt is expanded by the window's shell, because a
+Codex: `codex [-m M] [-c 'model_reasoning_effort="E"'] "$(cat '<prompt>')"`.
+agy: `agy [--remote-control] [--model M] [--effort E] -i="$(cat '<prompt>')"`.
+Each value is shell-quoted. The prompt is expanded by the window's shell, because a
 typed line of tens of KB overflows the terminal.
 
 **Window.** `session_tmux.open_window`, named by `--window` (else `--title`, else the

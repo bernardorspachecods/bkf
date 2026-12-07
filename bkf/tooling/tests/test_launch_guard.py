@@ -33,6 +33,10 @@ class LaunchGuardTests(unittest.TestCase):
             "cd /repo && /abs/delegate-run.sh n b HEAD",
             "FOO=1 bash scripts/delegate-run.sh a b",
             "DELEGATE_IN_PLACE=1 delegate-run.sh n b",
+            "bkf unit launch agy brief.md",
+            "bkf unit launch codex brief.md --dir units",
+            "/path/to/plan-unit.sh launch agy brief.md",
+            "plan-unit.sh launch codex brief.md",
         ):
             with self.subTest(command=command):
                 self.assertBlocked(command)
@@ -42,6 +46,8 @@ class LaunchGuardTests(unittest.TestCase):
             "cd /repo && ~/.claude/skills/agentic-work/scripts/delegate-run.sh n b",
             "delegate-run.sh n b integration gpt-6-luna high",
             "codex exec -m m -",
+            "bkf unit launch agy brief.md --dir units",
+            "plan-unit.sh launch codex brief.md --dir units",
         ):
             with self.subTest(command=command):
                 self.assertAllowed(command, background=True)
@@ -51,6 +57,8 @@ class LaunchGuardTests(unittest.TestCase):
         self.assertBlocked("delegate-run.sh n b &", background=True)
         self.assertBlocked("sleep 1; delegate-run.sh n b &", background=True)
         self.assertBlocked("nohup codex exec - < p.md > out &")
+        self.assertBlocked("bkf unit launch agy brief.md &", background=True)
+        self.assertBlocked("nohup plan-unit.sh launch codex brief.md &", background=True)
 
     def test_the_loop_that_hid_three_delegations_is_blocked(self):
         for command in (
@@ -61,6 +69,10 @@ class LaunchGuardTests(unittest.TestCase):
             "bash -c 'delegate-run.sh a b' &",
             "bash -c 'nohup delegate-run.sh a b &'",
             "xargs -P3 delegate-run.sh < names",
+            "xargs -P3 bkf unit launch agy < briefs",
+            "xargs -P3 plan-unit.sh launch codex < briefs",
+            "for b in a.md b.md; do bkf unit launch agy $b; done",
+            "for b in a.md b.md; do plan-unit.sh launch codex $b; done",
             "delegate-run.sh a b; delegate-run.sh c d",
             "delegate-run.sh a b && delegate-run.sh c d",
         ):
@@ -87,6 +99,15 @@ class LaunchGuardTests(unittest.TestCase):
             "codex login status",
             "bash scripts/test-delegate-run.sh",
             "git log --oneline -3",
+            "bkf unit begin brief.md --dir units",
+            "bkf unit check brief.md --dir units --gate-only",
+            "bkf unit gate brief.md --dir units",
+            "bkf unit worktree brief.md --dir units",
+            "bkf unit integrate brief.md --dir units",
+            "bkf unit discard brief.md --dir units",
+            "bkf unit verdict brief.md --dir units pass",
+            "xargs bkf validate < files",
+            "xargs bkf unit gate < briefs",
         ):
             with self.subTest(command=command):
                 self.assertAllowed(command)

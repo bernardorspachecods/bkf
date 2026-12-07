@@ -16,7 +16,7 @@ FANOUT = {"xargs", "parallel"}
 SHELLS = {"bash", "sh", "zsh"}
 REASON = (
     "Launch it with run_in_background: true so the state is visible in the session. "
-    "A call that starts a run script, or `codex exec`, must not run in the foreground, "
+    "A call that starts a run script, `bkf unit launch`, or `codex exec`, must not run in the foreground, "
     "must not be backgrounded by hand (nohup, a trailing &, a subshell), must not sit in a loop, "
     "xargs or parallel, and must start only one run: use one Bash call per run, "
     "several in the same response for runs in parallel."
@@ -99,6 +99,18 @@ def _expand_shell_strings(segments: list[tuple[list[str], str]]) -> list[tuple[l
     return expanded
 
 
+def _fanout_launch(args: list[str]) -> bool:
+    for index, arg in enumerate(args):
+        base = os.path.basename(arg)
+        if base in LAUNCHERS or arg == "codex":
+            return True
+        if base == "bkf" and args[index + 1 : index + 3] == ["unit", "launch"]:
+            return True
+        if base == "plan-unit.sh" and args[index + 1 : index + 2] == ["launch"]:
+            return True
+    return False
+
+
 def _launch(words: list[str]) -> bool:
     found = _program(words)
     if found is None:
@@ -106,8 +118,12 @@ def _launch(words: list[str]) -> bool:
     name, args = found
     if name == "codex":
         return bool(args) and args[0] == "exec"
+    if name == "bkf":
+        return args[:2] == ["unit", "launch"]
+    if name == "plan-unit.sh":
+        return args[:1] == ["launch"]
     if name in FANOUT:
-        return any(os.path.basename(arg) in LAUNCHERS or arg == "codex" for arg in args)
+        return _fanout_launch(args)
     if name not in LAUNCHERS:
         return False
     allowed = LAUNCHERS[name]

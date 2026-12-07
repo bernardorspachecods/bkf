@@ -76,6 +76,7 @@ py-modules = [
     "generate_skill_catalog",
     "validate_skill_catalog",
     "skills",
+    "unit_launch",
     "validate_bundle",
     "bkf_visual",
     "visual_diff",

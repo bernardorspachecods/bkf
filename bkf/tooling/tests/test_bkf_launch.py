@@ -112,7 +112,7 @@ class LaunchTests(unittest.TestCase):
         self.plain.mkdir()
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        for name in ("claude", "codex"):
+        for name in ("claude", "codex", "agy"):
             script = self.bin / name
             script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             script.chmod(0o755)
@@ -197,6 +197,23 @@ class LaunchTests(unittest.TestCase):
         effort = shlex.quote('model_reasoning_effort="high"')
         self.assertEqual(self.command(), f'codex -m gpt-x -c {effort} "$(cat {shlex.quote(prompt)})"')
 
+    def test_agy_command_with_every_option(self) -> None:
+        prompt = self.write("p.md", "Hello\n")
+        status, _, error = self.launch(
+            "agy", "--dir", str(self.plain), "--prompt-file", prompt,
+            "--remote-control", "--model", "gemini", "--effort", "high",
+        )
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(
+            self.command(),
+            f'agy --remote-control --model gemini --effort high -i="$(cat {shlex.quote(prompt)})"',
+        )
+
+    def test_agy_command_without_a_prompt(self) -> None:
+        status, _, error = self.launch("agy", "--dir", str(self.plain))
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(self.command(), "agy")
+
     def test_values_are_shell_quoted(self) -> None:
         self.launch("claude", "--dir", str(self.plain), "--model", "a b;rm", "--name", "x'y")
         self.assertEqual(self.command(), "claude --name 'x'\"'\"'y' --model 'a b;rm'")
@@ -215,7 +232,15 @@ class LaunchTests(unittest.TestCase):
                 status, _, error = self.launch("codex", "--dir", str(self.plain), *arguments)
                 self.assertEqual(status, 2)
                 if arguments == ("--remote-control",):
-                    self.assertIn("--remote-control works only with claude", error)
+                    self.assertIn("--remote-control works only with claude or agy", error)
+        self.assertEqual(self.windows.calls, [])
+
+    def test_claude_only_options_are_usage_errors_for_agy(self) -> None:
+        for arguments in (("--name", "n"), ("--permission-mode", "plan")):
+            with self.subTest(arguments=arguments):
+                status, _, error = self.launch("agy", "--dir", str(self.plain), *arguments)
+                self.assertEqual(status, 2)
+                self.assertIn(f"{arguments[0]} works only with claude", error)
         self.assertEqual(self.windows.calls, [])
 
     def test_title_fallbacks(self) -> None:
@@ -285,9 +310,10 @@ class LaunchTests(unittest.TestCase):
     def test_refusals_before_the_window(self) -> None:
         empty = self.root / "empty"
         empty.mkdir()
-        with patch.dict(os.environ, {"PATH": f"{empty}:/usr/bin:/bin"}):
-            status, _, error = self.launch("claude", "--dir", str(self.plain), "--title", "t")
-        self.assertRefused(status, error, "claude is not installed or not on PATH")
+        for agent in ("claude", "agy"):
+            with patch.dict(os.environ, {"PATH": f"{empty}:/usr/bin:/bin"}):
+                status, _, error = self.launch(agent, "--dir", str(self.plain), "--title", "t")
+            self.assertRefused(status, error, f"{agent} is not installed or not on PATH")
 
         status, _, error = self.launch("claude", "--dir", str(self.root / "missing"), "--title", "t")
         self.assertRefused(status, error, "--dir is not a folder")
@@ -594,6 +620,16 @@ class LaunchTests(unittest.TestCase):
             'if [ -f /s/prepare-notice.md ]; then claude "$(cat /s/prepare-notice.md)"; '
             "else claude; fi",
         )
+        self.assertEqual(
+            command("agy", "--dir", "/d", prompt="/s/p.md"),
+            'if [ -f /s/prepare-notice.md ]; then agy -i="$(cat /s/p.md)\n\n$(cat /s/prepare-notice.md)"; '
+            'else agy -i="$(cat /s/p.md)"; fi',
+        )
+        self.assertEqual(
+            command("agy", "--dir", "/d"),
+            'if [ -f /s/prepare-notice.md ]; then agy -i="$(cat /s/prepare-notice.md)"; '
+            "else agy; fi",
+        )
 
 
 @unittest.skipUnless(shutil.which("tmux"), "tmux is not on PATH")
@@ -609,7 +645,7 @@ class RealTmuxLaunchTests(unittest.TestCase):
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.record = self.root / "record.json"
-        for name in ("claude", "codex"):
+        for name in ("claude", "codex", "agy"):
             script = self.bin / name
             script.write_text(
                 "#!" + sys.executable + "\n"
@@ -691,7 +727,7 @@ class RealTmuxLaunchTests(unittest.TestCase):
 
     def test_the_agent_opens_after_every_outcome_with_its_first_message(self) -> None:
         prompt = "line one\n'quoted' $HOME `tick` \"double\"\nlast line\n"
-        for agent in ("claude", "codex"):
+        for agent in ("claude", "codex", "agy"):
             for text in (prompt, None):
                 for outcome in ("success", "failure", "timeout", "interrupt"):
                     with self.subTest(agent=agent, prompt=text is not None, outcome=outcome):
@@ -732,7 +768,8 @@ class RealTmuxLaunchTests(unittest.TestCase):
             text = notice.read_text(encoding="utf-8")
             self.assertIn(reason, text)
             parts.append(text.rstrip("\n"))
-        self.assertEqual(argv, ["\n\n".join(parts)] if parts else [], f"{agent} {outcome}")
+        expected = [("-i=" if agent == "agy" else "") + "\n\n".join(parts)] if parts else []
+        self.assertEqual(argv, expected, f"{agent} {outcome}")
 
     def test_a_slow_preparation_keeps_the_agent_unstarted(self) -> None:
         started = self.root / "slow-started"

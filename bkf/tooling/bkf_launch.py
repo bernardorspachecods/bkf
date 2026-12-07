@@ -1,4 +1,4 @@
-"""Open an interactive Claude or Codex session in tmux: the one way skills start one."""
+"""Open an interactive Claude, Codex or agy session in tmux: the one way skills start one."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ import session_tmux
 import session_worktree
 
 
-AGENTS = ("claude", "codex")
+AGENTS = ("claude", "codex", "agy")
 WORKTREE_MODES = ("none", "new")
 MODE_PREFIXES = {"free": "", "implement": "w: ", "talk": "t: "}
 ROLES = ("implementer", "reviewer")
@@ -52,7 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--effort", metavar="E")
     parser.add_argument("--name", metavar="N", help="claude only: the session name")
     parser.add_argument("--permission-mode", dest="permission_mode", metavar="P", help="claude only")
-    parser.add_argument("--remote-control", dest="remote_control", action="store_true", help="claude only")
+    parser.add_argument("--remote-control", dest="remote_control", action="store_true", help="claude and agy")
     parser.add_argument("--window", metavar="W", help="the tmux window name (default: the title)")
     parser.add_argument("--mode", choices=tuple(MODE_PREFIXES),
                         help="composes the prompt: free (default, no prefix), implement (w: ) or talk (t: )")
@@ -90,12 +90,13 @@ def _check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     if args.role is not None and args.other is None:
         parser.error("--role needs --other")
     if args.agent is None:
-        parser.error("an agent is required: claude or codex")
+        parser.error("an agent is required: claude, codex or agy")
     if args.agent != "claude":
-        for flag, name in (("--name", "name"), ("--permission-mode", "permission_mode"),
-                           ("--remote-control", "remote_control")):
+        for flag, name in (("--name", "name"), ("--permission-mode", "permission_mode")):
             if _given(getattr(args, name)):
                 parser.error(f"{flag} works only with claude")
+    if args.agent not in ("claude", "agy") and _given(args.remote_control):
+        parser.error("--remote-control works only with claude or agy")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -275,22 +276,31 @@ def _command(args: argparse.Namespace, prompt_path: str | None, notice: str | No
             parts += ["--model", quote(args.model)]
         if args.effort is not None:
             parts += ["--effort", quote(args.effort)]
+    elif args.agent == "agy":
+        parts = ["agy"]
+        if args.remote_control:
+            parts += ["--remote-control"]
+        if args.model is not None:
+            parts += ["--model", quote(args.model)]
+        if args.effort is not None:
+            parts += ["--effort", quote(args.effort)]
     else:
         parts = ["codex"]
         if args.model is not None:
             parts += ["-m", quote(args.model)]
         if args.effort is not None:
             parts += ["-c", quote(f'model_reasoning_effort="{args.effort}"')]
+    flag = "-i=" if args.agent == "agy" else ""
     if notice is None:
         if prompt_path is not None:
-            parts.append(f'"$(cat {quote(prompt_path)})"')
+            parts.append(f'{flag}"$(cat {quote(prompt_path)})"')
         return " ".join(parts)
     agent = " ".join(parts)
-    plain = agent if prompt_path is None else f'{agent} "$(cat {quote(prompt_path)})"'
+    plain = agent if prompt_path is None else f'{agent} {flag}"$(cat {quote(prompt_path)})"'
     if prompt_path is None:
-        message = f'"$(cat {quote(notice)})"'
+        message = f'{flag}"$(cat {quote(notice)})"'
     else:
-        message = f'"$(cat {quote(prompt_path)})\n\n$(cat {quote(notice)})"'
+        message = f'{flag}"$(cat {quote(prompt_path)})\n\n$(cat {quote(notice)})"'
     return f"if [ -f {quote(notice)} ]; then {agent} {message}; else {plain}; fi"
 
 

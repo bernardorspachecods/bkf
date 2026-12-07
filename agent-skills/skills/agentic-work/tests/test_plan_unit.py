@@ -706,6 +706,22 @@ class PlanUnitTests(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertTrue(failed.getvalue().startswith("x: give --dir"), failed.getvalue())
 
+    def test_launch_subcommand_runs_codex_without_bkf_tooling_on_pythonpath(self):
+        helped = self.plan_unit("--help")
+        self.assertEqual(helped.returncode, 0, helped.stderr)
+        self.assertIn("launch", helped.stdout)
+
+        self.write_brief()
+        self.begin()
+        result = self.plan_unit("launch", "codex", str(self.brief), "--dir", str(self.out))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        launch_dir = self.out / "unit" / "launches" / "1"
+        self.assertTrue((launch_dir / "brief.md").is_file())
+        self.assertEqual((launch_dir / "exit").read_text(encoding="utf-8"), "0\n")
+        self.assertTrue((launch_dir / "events.jsonl").is_file())
+        self.assertTrue((launch_dir / "last-message.md").is_file())
+        self.assertTrue((launch_dir / "diffstat.txt").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

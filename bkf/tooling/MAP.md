@@ -72,13 +72,14 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [search_eval.py](/bkf/tooling/search_eval.py) — Evaluates document search rankings against TSV questions and graded JSON relevance judgments.
 - [search_agent_bench.py](/bkf/tooling/search_agent_bench.py) — Runs, pools and reports the agent search benchmark with and without `bkf search`; open it to change how agents run or are scored.
 - [search_attached.py](/bkf/tooling/search_attached.py) — Loads attached-text search configuration and cuts sidecars into located passages.
-- [bkf_launch.py](/bkf/tooling/bkf_launch.py) — Opens an interactive Claude or Codex session in tmux with its worktree and prompt copy.
+- [bkf_launch.py](/bkf/tooling/bkf_launch.py) — Opens an interactive Claude, Codex or Antigravity (`agy`) session in tmux with its worktree and prompt copy.
 - [bkf_store.py](/bkf/tooling/bkf_store.py) — The store folder, lock, atomic writes and repository identity; open it when a store write or lock misbehaves.
 - [merge_store.py](/bkf/tooling/merge_store.py) — Holds the merge queue of a repository: its schema 2 file, the turn rules, and the recovery of a stale turn or a dormant waiter; changes no git state.
 - [merge_git.py](/bkf/tooling/merge_git.py) — Reads the git state the merge queue checks (heads, cleanliness, ancestry, the target branch) and fast-forwards the target on land.
 - [bkf_merge.py](/bkf/tooling/bkf_merge.py) — Implements `bkf merge`: the queue commands, their exit statuses, and the status JSON the app reads.
 - [bkf_plan.py](/bkf/tooling/bkf_plan.py) — Implements `bkf plan`: creates, approves, lists, reports and writes plan folders; open it when a plan lands in the wrong folder.
 - [bkf_unit.py](/bkf/tooling/bkf_unit.py) — Implements `bkf unit`: runs the agentic-work unit driver `plan_unit.py` with its subcommands and exit codes; open it when `bkf unit` does not match `plan-unit.sh`.
+- [unit_launch.py](/bkf/tooling/unit_launch.py) — Implements `bkf unit launch`: builds the launch prompt, runs `agy` or `codex` with bridge support, and records launch artifacts.
 - [session_tmux.py](/bkf/tooling/session_tmux.py) — Opens a window in tmux, iTerm2 or Terminal.app, grouped by repository, and names each repository's session; open it when a window lands in the wrong place.
 - [session_worktree.py](/bkf/tooling/session_worktree.py) — Creates or reuses the git worktree of a task under the main checkout's `.claude/worktrees` and records it on the task.
 - [session_prepare.py](/bkf/tooling/session_prepare.py) — Implements `bkf prepare`; open it when a folder is not prepared, is prepared again, or leaves a notice.

@@ -4,7 +4,7 @@ Read this when the work is more than one unit. Everything in [SKILL.md](SKILL.md
 
 ## How the run is set
 
-**Ask one question, and no other about the way:** implement with a Haiku subagent, or with a Codex agent you launch? Both run in this conversation. Offer only those two; the user names anything else (you, another model, another reviewer) if they want it. You never choose or switch it yourself.
+**Ask one question, and no other about the way:** implement with a Haiku subagent, or with an `agy` (Hydrogen) or Codex agent you launch? All run in this conversation. Offer only those; the user names anything else (you, another model, another reviewer) if they want it. You never choose or switch it yourself.
 
 The run's checkpoints are the start (the goal and the split), the end and an escalation.
 

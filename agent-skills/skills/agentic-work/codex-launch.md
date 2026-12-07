@@ -1,15 +1,16 @@
-# Launching a Codex implementer
+# Launching an agy or codex implementer
 
-Read this page only when a Codex agent implements.
+Read this page only when an `agy` or `codex` agent implements.
 
-[scripts/delegate-run.sh](scripts/delegate-run.sh) `<name> <brief-file> [base-ref] [model] [effort]`, one Bash call with `run_in_background: true` per agent (parallel launches are separate calls in one response). It appends the implementation guide; do not add it yourself.
+`bkf unit launch <agy|codex> <brief> [--dir DIR] [--unit NAME] [--model MODEL] [--effort EFFORT]`, one Bash call with `run_in_background: true` per unit (parallel launches are separate calls in one response). It appends the implementation guide; do not add it yourself.
 
 - **Do not wait with a Monitor or by polling.** The background Bash call notifies you when the agent exits, and `bkf unit check` reports each unit's end; a Monitor on a gate or an agent adds nothing and expires unseen.
-- Default: Codex `gpt-6-luna`, `high`; never a Sol model (`gpt-6.2-sol`) unless the user says.
-- **Where it works.** In a sequential run, launch with `DELEGATE_IN_PLACE=1` after `bkf unit begin`, so `bkf unit check` reads the agent's diff from the checkout. Without it the agent works in its own worktree, `<run>/worktree` on a new branch `delegate/<name>` made from the base, which first runs the committed [`bkf.json`](../../../bkf/tooling/bkf-json.md) setup; then run `bkf unit begin` and `bkf unit check` inside that worktree. For a wave, run the launcher from inside the unit's worktree (`cd` to the path `worktree` printed) with `DELEGATE_IN_PLACE=1` and `DELEGATE_UNIT_DIR=<run>/units/<unit>`, so it works in that worktree and leaves the receipt in the unit folder.
-- **Back rounds.** Relaunch under the same name with `DELEGATE_RERUN=1` to reuse the run folder and its worktree. Keep that name for every round.
-- **The receipt.** Set `DELEGATE_UNIT_DIR=<run>/units/<unit>` (the unit folder) so the agent's receipt lands there. For a brief with a gate, the launcher tells the agent to run `.plan-porteiro/ponte gate`, which runs the gate outside its sandbox and writes the receipt there.
+- **Defaults:** `agy` uses `gemini-4-hydrogen-medium` with effort `medium`; `codex` uses `gpt-6-luna` with effort `high` (never a Sol model, `gpt-6.2-sol`, unless the user says).
+- **Where it works.** Run `bkf unit launch` after `bkf unit begin` (sequential) or `bkf unit worktree` (wave) without `cd` or `DELEGATE_*` environment variables. `--dir` defaults to `<plan>/units` when `<brief>` is in `<plan>/briefs/`, and `--unit` defaults to the brief's file name without extension.
+- **Back rounds.** Relaunch with the same `bkf unit launch` command. When the latest round's verdict is `back` and `problems.md` exists, `launch` appends prior `problems.md` to the prompt automatically.
+- **The receipt and bridge.** When the brief has a `## Gate` or the base [`bkf.json`](../../../bkf/tooling/bkf-json.md) declares `bridge`, `launch` starts `.plan-porteiro/ponte` automatically and adds the instructions to run `.plan-porteiro/ponte gate` (writing the receipt in the unit folder) and `.plan-porteiro/ponte pnpm <script> [args...]` (for `bridge.pnpmScripts` outside the sandbox). `launch` reads `bkf.json` from the unit's `base`, so update that list before `begin` or `worktree` and note any additions in the report.
 - The agent gets only the brief and its guide: forbid git commands that change state in the brief.
-- **The bridge.** `.plan-porteiro/ponte <command...>` runs outside the agent's sandbox the unit's gate commands and the `pnpm` scripts listed in `bridge.pnpmScripts` of [`bkf.json`](../../../bkf/tooling/bkf-json.md). The launcher reads that file from the base, so change the list before launching, and say in the report when it grew.
 
-The run folder is `~/.delegate-runs/<repo>/<name>/` (or `$DELEGATE_RUNS_DIR`): `base`, `worktree` (not made with `DELEGATE_IN_PLACE=1`), `last-message.md`, `diffstat.txt`, `exit` (the agent's exit status, written when it ends), logs `worktree.log`, `prepare.log` and `porteiro.log`. The state is the run folder: no `exit` yet means the agent is still working, and `exit` with `0` means it finished and `diffstat.txt` lists its changes. A silent agent is still working.
+Each run is recorded in an auto-numbered folder `<unit>/launches/<N>/`: `brief.md`, `events.jsonl`, `stderr.log`, `last-message.md`, `diffstat.txt`, `exit` (the agent's exit status, written when it ends), and `porteiro.log` when the bridge runs. No `exit` yet means the agent is still working; a silent agent is still working.
+
+For standalone runs outside `bkf unit`, [scripts/delegate-run.sh](scripts/delegate-run.sh) remains as a legacy script.

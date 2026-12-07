@@ -556,6 +556,26 @@ def check(args):
     return _finish(unit_dir.name, number, patch, gate_text, result.verdict, round_dir / "problems.md")
 
 
+def launch(args):
+    unit_dir = _unit_dir(args).resolve()
+    _require_begun(unit_dir)
+    checkout = _unit_checkout(unit_dir)
+    tooling_dir = str(Path(__file__).resolve().parents[4] / "bkf" / "tooling")
+    if tooling_dir not in sys.path:
+        sys.path.insert(0, tooling_dir)
+    import unit_launch
+
+    return unit_launch.run_launch(
+        args.agent,
+        args.brief,
+        unit_dir,
+        checkout,
+        _Notes(unit_dir / "status.log"),
+        model=args.model,
+        effort=args.effort,
+    )
+
+
 def _parser(prog):
     parser = argparse.ArgumentParser(prog=prog, description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -567,6 +587,7 @@ def _parser(prog):
         "integrate": "three-way merge a unit's worktree into the main checkout's working files",
         "discard": "remove a unit's worktree and keep its evidence",
         "verdict": "record the coordinator's verdict on the unit's latest round",
+        "launch": "launch an agy or codex implementation agent for the unit",
     }
     for name, description in descriptions.items():
         sub = commands.add_parser(name, help=description, description=description)
@@ -576,6 +597,8 @@ def _parser(prog):
                           "Lists joined insertions in joined.txt. "
                           "Exits 0 for a clean merge, 1 with paths in conflicts.txt for conflicts, "
                           "or 3 on error. Run from the checkout that created the unit.")
+        if name == "launch":
+            sub.add_argument("agent", choices=("agy", "codex"), help="implementation agent to launch")
         sub.add_argument("brief")
         sub.add_argument("--dir", help="folder that holds the unit's files (default: the units folder beside the "
                                        "briefs folder that holds the brief)")
@@ -592,13 +615,16 @@ def _parser(prog):
             sub.add_argument("-r", "--review-effort", default="high")
             sub.add_argument("--gate-only", action="store_true",
                              help="run the gate and write the diff only; you review the diff yourself")
+        elif name == "launch":
+            sub.add_argument("--model", help="model for the implementation agent")
+            sub.add_argument("--effort", help="reasoning effort for the implementation agent")
     return parser
 
 
 def main(argv=None, prog="plan-unit.sh"):
     args = _parser(prog).parse_args(argv)
     handlers = {"begin": begin, "gate": gate, "check": check, "verdict": verdict,
-                "worktree": worktree, "integrate": integrate, "discard": discard}
+                "worktree": worktree, "integrate": integrate, "discard": discard, "launch": launch}
     try:
         if args.dir is None:
             args.dir = _default_dir(args.brief)

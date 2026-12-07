@@ -18,4 +18,4 @@ description: Write a handoff for the task in progress and open a fresh agent ses
 
 ## Launch
 
-Run `bkf launch claude --dir <working-dir> --prompt-file <absolute-handoff-path> --title "<one-line name of the task>" [--model M] [--effort E]`, with `codex` in place of `claude` only when the user asked for Codex. The working directory may be any directory, not only the caller's. The new session's first message is the whole handoff file, so the user sees it in full, and the current chat is untouched. Give a model or effort only when the user chose one; without them the session takes the user's defaults.
+Run `bkf launch claude --dir <working-dir> --prompt-file <absolute-handoff-path> --title "<one-line name of the task>" [--model M] [--effort E]`, with `codex` or `agy` in place of `claude` only when the user asked for Codex or Antigravity (`agy`). The working directory may be any directory, not only the caller's. The new session's first message is the whole handoff file, so the user sees it in full, and the current chat is untouched. Give a model or effort only when the user chose one; without them the session takes the user's defaults.
