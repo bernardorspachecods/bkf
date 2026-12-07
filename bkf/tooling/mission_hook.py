@@ -9,6 +9,7 @@ import hook_events
 
 COMMAND = re.compile(r"\s*/mission(?:\s|$)")
 WORK_MARKER = "**Stops for good:**"
+NOTHING_NEEDED = re.compile(r"\*\*Needed now:\*\*[ \t]*[*_\"'`]*(nothing|nada|none|nenhum|n/a|-|—)?[*_\"'`.]*[ \t]*$", re.IGNORECASE | re.MULTILINE)
 END_MARKERS = ("**Goal met:**", "**Decision:**")
 CLAUDE_SKILLS = "~/.claude/skills"
 AGY_SKILLS = "~/.agents/skills"
@@ -62,7 +63,7 @@ def stop(data: dict, home: Path) -> dict | None:
     narration = texts[:-1] if texts and texts[-1].strip() == final.strip() else texts
     if final.lstrip().startswith(END_MARKERS):
         outcome = "report" if final.lstrip().startswith(END_MARKERS[0]) else "decision"
-    elif WORK_MARKER in final:
+    elif WORK_MARKER in final and not NOTHING_NEEDED.search(final):
         outcome = "start"
     elif data.get("stop_hook_active") is True or data.get("continuationActive") is True:
         outcome = "forced"

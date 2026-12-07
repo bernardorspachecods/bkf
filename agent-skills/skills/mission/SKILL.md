@@ -16,4 +16,4 @@ The user is here at two moments: at the start, to agree the intent, and at the e
 4. **Report.** Its first line starts with `**Goal met:**`. It is the one `agentic-work` asks for, plus the decisions you took alone, ending with which weak points to correct or whether to close with `git-worktree-cleanup`.
 
 The markers stay in English in any language. After the two start lines, a bkf hook refuses to end a turn that starts with neither `**Goal met:**` nor `**Decision:**`.
-5. **After.** Corrections the user picks run as the same mission, and their report says only what changed. A request to close goes to `git-worktree-cleanup`.
+5. **After.** Corrections the user picks run as the same mission. A request to close goes to `git-worktree-cleanup`. Each of these turns ends with a report of only what changed, starting with `**Goal met:**`.

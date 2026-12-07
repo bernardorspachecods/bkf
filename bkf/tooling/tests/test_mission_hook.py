@@ -89,6 +89,13 @@ class MissionHookTest(unittest.TestCase):
         self.append(claude_text("Working on it."))
         self.assertIsNotNone(self.stop("Working on it."))
 
+    def test_start_lines_that_need_nothing_do_not_end_the_turn(self) -> None:
+        self.prompt("/mission")
+        for needed in ("nothing", "**nada**.", "", "None"):
+            start = f"**Stops for good:** none.\n**Needed now:** {needed}\n\ndone"
+            self.append(claude_text(start))
+            self.assertIsNotNone(self.stop(start), needed)
+
     def test_agy_reads_planner_responses_and_continues(self) -> None:
         context_hook.handle(
             {"hookEventName": "PreInvocation", "conversationId": "agy/1", "lastUserInput": "/mission",

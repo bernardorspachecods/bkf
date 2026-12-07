@@ -18,7 +18,8 @@ import bkf_hooks
 
 def run(*args: object) -> tuple[int, str]:
     output = io.StringIO()
-    with contextlib.redirect_stdout(output):
+    stdin = io.StringIO("") if sys.stdin is sys.__stdin__ else sys.stdin
+    with contextlib.redirect_stdout(output), patch("sys.stdin", stdin):
         code = bkf_hooks.main([str(arg) for arg in args])
     return code, output.getvalue()
 
