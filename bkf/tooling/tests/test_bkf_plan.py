@@ -5,8 +5,10 @@ import io
 import json
 import subprocess
 import tempfile
+import os
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import bkf_plan
 
@@ -344,3 +346,147 @@ class StatusTests(PlanTests):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+TEMPLATE_HEAD = "# Plan: alpha\n\n## Goal\n\n_What the plan achieves._\n\n"
+
+
+class DecideResumeTests(PlanTests):
+    def write_plan(self, name: str, text: str) -> Path:
+        plan = self.pending_plan(name)
+        plan.mkdir(parents=True, exist_ok=True)
+        (plan / "plan.md").write_text(text, encoding="utf-8")
+        return plan / "plan.md"
+
+    def decide(self, text: str, *extra: str) -> tuple[int, str, str]:
+        with mock.patch.object(bkf_plan, "today", return_value="2026-05-01"):
+            return self.run_plan("decide", text, *extra)
+
+    def test_decide_appends_after_existing_entries(self) -> None:
+        path = self.write_plan("alpha", TEMPLATE_HEAD + "## Decisions\n\n- 2026-04-30: first\n- 2026-04-30: second\n\n## Waves\n\nLater.\n")
+        status, output, error = self.decide("third")
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(output, f"{path.resolve()}\n")
+        self.assertEqual(
+            path.read_text(encoding="utf-8"),
+            TEMPLATE_HEAD + "## Decisions\n\n- 2026-04-30: first\n- 2026-04-30: second\n- 2026-05-01: third\n\n## Waves\n\nLater.\n",
+        )
+
+    def test_decide_replaces_placeholder_on_fresh_plan(self) -> None:
+        self.assertEqual(self.run_plan("new", "alpha")[0], 0)
+        path = self.pending_plan("alpha") / "plan.md"
+        self.assertEqual(self.decide("use plain files")[0], 0)
+        text = path.read_text(encoding="utf-8")
+        self.assertIn("## Decisions\n\n- 2026-05-01: use plain files\n\n## Waves\n", text)
+        self.assertNotIn("_Choices made with the user, and why._", text)
+
+    def test_decide_creates_section_before_resume(self) -> None:
+        path = self.write_plan("alpha", "# Plan: alpha\n\n## Resume\n\nNext step.\n")
+        self.assertEqual(self.decide("pick A")[0], 0)
+        self.assertEqual(
+            path.read_text(encoding="utf-8"),
+            "# Plan: alpha\n\n## Decisions\n\n- 2026-05-01: pick A\n\n## Resume\n\nNext step.\n",
+        )
+
+    def test_decide_creates_section_at_end_when_no_resume(self) -> None:
+        path = self.write_plan("alpha", "# Plan: alpha\n\n## Goal\n\nSomething.")
+        self.assertEqual(self.decide("pick A")[0], 0)
+        self.assertEqual(
+            path.read_text(encoding="utf-8"),
+            "# Plan: alpha\n\n## Goal\n\nSomething.\n\n## Decisions\n\n- 2026-05-01: pick A\n",
+        )
+
+    def test_decide_refuses_empty_and_multi_line(self) -> None:
+        path = self.write_plan("alpha", "# Plan: alpha\n")
+        for text in ("", "   ", "a\nb"):
+            with self.subTest(text=text):
+                status, output, error = self.decide(text)
+                self.assertEqual((status, output), (1, ""))
+                self.assertTrue(error.startswith("bkf plan: "))
+        self.assertEqual(path.read_text(encoding="utf-8"), "# Plan: alpha\n")
+
+    def test_decide_accepts_and_strips_trailing_newline(self) -> None:
+        path = self.write_plan("alpha", "# Plan: alpha\n")
+        self.assertEqual(self.decide("a\n")[0], 0)
+        self.assertIn("- 2026-05-01: a\n", path.read_text(encoding="utf-8"))
+        self.assertNotIn("- 2026-05-01: a\n\n-", path.read_text(encoding="utf-8"))
+
+    def test_resume_replaces_multi_line_body_and_stops_at_next_heading(self) -> None:
+        path = self.write_plan(
+            "alpha",
+            "# Plan: alpha\n\n## Resume\n\nOld one.\nOld two.\n\n## Waves\n\nKeep.\n",
+        )
+        status, output, error = self.run_plan("resume", "New one.\nNew two.\n\nNew three.", "--plan", "alpha")
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(output, f"{path.resolve()}\n")
+        self.assertEqual(
+            path.read_text(encoding="utf-8"),
+            "# Plan: alpha\n\n## Resume\n\nNew one.\nNew two.\n\nNew three.\n\n## Waves\n\nKeep.\n",
+        )
+
+    def test_resume_creates_section_at_end(self) -> None:
+        path = self.write_plan("alpha", "# Plan: alpha\n\n## Goal\n\nSomething.\n")
+        self.assertEqual(self.run_plan("resume", "Next: unit b.")[0], 0)
+        self.assertEqual(
+            path.read_text(encoding="utf-8"),
+            "# Plan: alpha\n\n## Goal\n\nSomething.\n\n## Resume\n\nNext: unit b.\n",
+        )
+
+    def test_resume_refuses_empty_and_drops_placeholder_lines(self) -> None:
+        path = self.write_plan("alpha", "# Plan: alpha\n\n## Resume\n\nOld.\n")
+        self.assertEqual(self.run_plan("resume", " \n ")[0], 1)
+        self.assertEqual(path.read_text(encoding="utf-8"), "# Plan: alpha\n\n## Resume\n\nOld.\n")
+        self.assertEqual(self.run_plan("resume", "_placeholder_\nReal.")[0], 0)
+        self.assertEqual(path.read_text(encoding="utf-8"), "# Plan: alpha\n\n## Resume\n\nReal.\n")
+
+    def test_last_section_without_trailing_newline_keeps_outside_bytes(self) -> None:
+        head = "# Plan: alpha\r\n\r\n## Goal\r\n\r\nKept  spacing.\r\n\r\n"
+        path = self.write_plan("alpha", head + "## Resume\n\nold")
+        self.assertEqual(self.run_plan("resume", "new")[0], 0)
+        self.assertEqual(path.read_bytes(), (head + "## Resume\n\nnew\n").encode("utf-8"))
+
+    def test_middle_section_without_trailing_newline_keeps_outside_bytes(self) -> None:
+        path = self.write_plan("alpha", "# Plan: alpha\n\n## Decisions\n\n- old\n## Resume\n\nend")
+        self.assertEqual(self.decide("new")[0], 0)
+        self.assertEqual(
+            path.read_bytes(),
+            b"# Plan: alpha\n\n## Decisions\n\n- old\n- 2026-05-01: new\n\n## Resume\n\nend",
+        )
+
+    def test_file_mode_is_kept(self) -> None:
+        path = self.write_plan("alpha", "# Plan: alpha\n")
+        os.chmod(path, 0o640)
+        self.assertEqual(self.decide("x")[0], 0)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(self.run_plan("resume", "y")[0], 0)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+
+    def test_plan_flag_chooses_one_of_several(self) -> None:
+        self.write_plan("alpha", "# Plan: alpha\n")
+        beta = self.write_plan("beta", "# Plan: beta\n")
+        self.run_plan("approve", "beta")
+        beta = self.running_plan("beta") / "plan.md"
+        status, output, error = self.decide("for beta", "--plan", "beta")
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(output, f"{beta.resolve()}\n")
+        self.assertIn("- 2026-05-01: for beta", beta.read_text(encoding="utf-8"))
+        self.assertNotIn("for beta", self.pending_plan("alpha").joinpath("plan.md").read_text(encoding="utf-8"))
+
+    def test_several_plans_without_flag_refuse(self) -> None:
+        self.write_plan("alpha", "# Plan: alpha\n")
+        self.write_plan("beta", "# Plan: beta\n")
+        status, output, error = self.decide("x")
+        self.assertEqual((status, output), (1, ""))
+        self.assertEqual(error, f"bkf plan: several plans for {REPO}: alpha, beta\n")
+        status, _, error = self.run_plan("resume", "x")
+        self.assertEqual(status, 1)
+        self.assertEqual(error, f"bkf plan: several plans for {REPO}: alpha, beta\n")
+
+    def test_plan_without_plan_md_refuses(self) -> None:
+        self.pending_plan("alpha").mkdir(parents=True)
+        status, output, error = self.decide("x", "--plan", "alpha")
+        self.assertEqual((status, output), (1, ""))
+        self.assertEqual(error, "bkf plan: plan alpha has no plan.md\n")
+        status, _, error = self.run_plan("resume", "x", "--plan", "alpha")
+        self.assertEqual(status, 1)
+        self.assertEqual(error, "bkf plan: plan alpha has no plan.md\n")

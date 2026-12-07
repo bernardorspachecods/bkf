@@ -32,6 +32,6 @@ Codex agents run in the background, so the coordinator acts once, when the whole
    - Exit 3 means the command failed and the checkout was left as it was. The command refuses to integrate a unit again or to write a file that still contains conflict markers.
 
    Run `bkf unit check <wave brief> --gate-only` after all integrations. The wave gate runs once on the integrated checkout, and `patch:` is the whole wave's diff.
-5. **Finish:** Run `bkf unit discard <brief> [--unit NAME]` for each unit to remove its worktree while keeping its unit folder. Update the plan's `Resume` instructions.
+5. **Finish:** Run `bkf unit discard <brief> [--unit NAME]` for each unit to remove its worktree while keeping its unit folder. Update the plan's Resume with `bkf plan resume`.
 
 A Claude implementer is always a subagent: in your session's checkout for a sequential unit, and in its worktree for a wave. A Codex implementer is launched as [codex-launch.md](codex-launch.md) says.

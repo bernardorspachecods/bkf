@@ -117,7 +117,7 @@ COMMANDS = {
     ),
     "plan": (
         "bkf_plan",
-        "Create, approve, list and report agentic-work plans",
+        "Create, approve, list and report agentic-work plans, and write their decisions and Resume",
         "by the agentic-work coordinator, and to see where a plan stands",
         "called by skills and sessions",
     ),

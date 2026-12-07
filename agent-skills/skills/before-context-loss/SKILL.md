@@ -23,3 +23,5 @@ Choose the mode from the trigger:
 a long check/test, or the user going away for some time, and compacting avoid 
 rereading chached content when he comes back - eitherway the documments have 
 to sufice guiding the agent.
+
+When you coordinate an agentic-work plan, the plan is the document to update: write its decisions with `bkf plan decide "<text>"` and its next step with `bkf plan resume "<text>"`. The continuation message then names the plan and says to resume with `bkf plan status <name>`, instead of stating the task and the next step itself.

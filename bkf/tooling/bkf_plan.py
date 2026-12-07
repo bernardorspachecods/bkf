@@ -2,7 +2,7 @@
 
 A pending plan waits under the pending root and a running one under the runs root, each below its repository's
 folder name. The coordinator uses this command so it never builds these paths by hand. `status` reads the folders
-only: it never runs git or a gate.
+only: it never runs git or a gate. `decide` and `resume` write the decision log and the Resume section of plan.md.
 """
 
 from __future__ import annotations
@@ -12,9 +12,11 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -79,6 +81,12 @@ def build_parser() -> argparse.ArgumentParser:
     status = commands.add_parser("status", help="report one plan")
     status.add_argument("name", nargs="?")
     status.add_argument("--json", action="store_true", help="print the report as JSON")
+    decide = commands.add_parser("decide", help="append a dated decision to plan.md")
+    decide.add_argument("text")
+    decide.add_argument("--plan", metavar="NAME")
+    resume_parser = commands.add_parser("resume", help="replace the Resume section of plan.md")
+    resume_parser.add_argument("text")
+    resume_parser.add_argument("--plan", metavar="NAME")
     return parser
 
 
@@ -238,21 +246,123 @@ def unit_line(unit: dict[str, Any]) -> str:
     return f"  {unit['name']}: " + ", ".join(parts)
 
 
-def cmd_status(scope: Scope, name: str | None, as_json: bool) -> str:
+def find_plan(scope: Scope, name: str | None) -> tuple[str, str, Path]:
     if name is None:
         found = plans(scope)
         if not found:
             raise PlanError(f"no plan for {scope.repo}")
         if len(found) > 1:
             raise PlanError(f"several plans for {scope.repo}: " + ", ".join(item[0] for item in found))
-        name, state, path = found[0]
+        return found[0]
+    check_name(name)
+    match = [(state, scope.folder(state, name)) for state in ("running", "pending")
+             if scope.folder(state, name).is_dir()]
+    if not match:
+        raise PlanError(f"no plan {name} for {scope.repo}")
+    state, path = match[0]
+    return name, state, path
+
+
+def today() -> str:
+    return date.today().isoformat()
+
+
+def _is_placeholder(line: str) -> bool:
+    stripped = line.strip()
+    return stripped.startswith("_") and stripped.endswith("_")
+
+
+def _section_span(lines: list[str], heading: str) -> tuple[int, int] | None:
+    for start, line in enumerate(lines):
+        if line.rstrip() == heading:
+            end = start + 1
+            while end < len(lines) and not lines[end].startswith("## "):
+                end += 1
+            return start, end
+    return None
+
+
+def _clean(lines: list[str]) -> list[str]:
+    body = [line.rstrip("\r\n") for line in lines if not _is_placeholder(line)]
+    while body and not body[-1].strip():
+        body.pop()
+    while body and not body[0].strip():
+        body.pop(0)
+    return body
+
+
+def _section_text(heading: str, body: list[str], last: bool) -> str:
+    lines = [heading]
+    if body:
+        lines.extend(["", *body])
+    if not last:
+        lines.append("")
+    return "\n".join(lines) + "\n"
+
+
+def _read(path: Path) -> str:
+    return path.read_bytes().decode("utf-8")
+
+
+def _store(path: Path, text: str) -> None:
+    mode = stat.S_IMODE(path.stat().st_mode)
+    bkf_store.write_atomic(path, text)
+    os.chmod(path, mode)
+
+
+def _put_section(path: Path, heading: str, body_of: Callable[[list[str]], list[str]], before: str | None) -> None:
+    text = _read(path)
+    lines = text.splitlines(keepends=True)
+    span = _section_span(lines, heading)
+    if span is not None:
+        start, end = span
+        body = body_of(_clean(lines[start + 1:end]))
+        new = "".join(lines[:start]) + _section_text(heading, body, last=end == len(lines)) + "".join(lines[end:])
     else:
-        check_name(name)
-        match = [(state, scope.folder(state, name)) for state in ("running", "pending")
-                 if scope.folder(state, name).is_dir()]
-        if not match:
-            raise PlanError(f"no plan {name} for {scope.repo}")
-        state, path = match[0]
+        marker = _section_span(lines, before) if before is not None else None
+        if marker is not None:
+            index = marker[0]
+            section = _section_text(heading, body_of([]), last=False)
+            new = "".join(lines[:index]) + section + "".join(lines[index:])
+        else:
+            prefix = text if not text or text.endswith("\n") else text + "\n"
+            if prefix and not prefix.endswith("\n\n"):
+                prefix += "\n"
+            new = prefix + _section_text(heading, body_of([]), last=True)
+    _store(path, new)
+
+
+def _plan_md(scope: Scope, name: str | None) -> Path:
+    found_name, _, folder = find_plan(scope, name)
+    path = folder / "plan.md"
+    if not path.is_file():
+        raise PlanError(f"plan {found_name} has no plan.md")
+    return path
+
+
+def cmd_decide(scope: Scope, text: str, name: str | None) -> str:
+    line = text.strip()
+    if not line:
+        raise PlanError("decision is empty")
+    if "\n" in line:
+        raise PlanError("decision must be one line")
+    path = _plan_md(scope, name)
+    entry = f"- {today()}: {line}"
+    _put_section(path, "## Decisions", lambda old: [*old, entry], before="## Resume")
+    return f"{path.resolve()}\n"
+
+
+def cmd_resume(scope: Scope, text: str, name: str | None) -> str:
+    if not text.strip():
+        raise PlanError("resume is empty")
+    body = _clean(text.strip().split("\n"))
+    path = _plan_md(scope, name)
+    _put_section(path, "## Resume", lambda old: body, before=None)
+    return f"{path.resolve()}\n"
+
+
+def cmd_status(scope: Scope, name: str | None, as_json: bool) -> str:
+    name, state, path = find_plan(scope, name)
     plan_text_path = path / "plan.md"
     plan_text = plan_text_path.read_text(encoding="utf-8") if plan_text_path.is_file() else None
     units = [unit_report(unit) for unit in unit_folders(path)]
@@ -282,6 +392,10 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
             output = cmd_approve(scope, args.name)
         elif args.command == "list":
             output = cmd_list(scope)
+        elif args.command == "decide":
+            output = cmd_decide(scope, args.text, args.plan)
+        elif args.command == "resume":
+            output = cmd_resume(scope, args.text, args.plan)
         else:
             output = cmd_status(scope, args.name, args.json)
     except (PlanError, OSError) as error:

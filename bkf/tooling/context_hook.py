@@ -217,7 +217,9 @@ def _context_warning(data: dict, home: Path) -> str | None:
             f"BKF context hook: context is at {round(percent)}% of the window; compaction at about "
             f"{config['compact_percent']}% is a few turns away. At the next safe point, rewrite the continuation "
             f"message at {continuation} so it matches the current state: what is done, what is in progress, and the "
-            "next step, pointing to the documents that hold the details. Then carry on with the task."
+            "next step, pointing to the documents that hold the details. Then carry on with the task. "
+            "If you coordinate an agentic-work plan, first update it with bkf plan decide and bkf plan resume, and make the "
+            "message say to resume with bkf plan status <name>."
         )
         marks = [final]
     else:

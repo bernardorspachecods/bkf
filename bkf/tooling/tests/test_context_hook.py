@@ -58,6 +58,7 @@ class ContextHookTest(unittest.TestCase):
         self.assertIn("45%", message)
         self.assertIn("55%", message)
         self.assertIn(str(self.home / ".agent-hooks" / "continue" / "session_one.md"), message)
+        self.assertNotIn("bkf plan", message)
         self.assertIsNone(self.warning())
 
     def test_usage_adds_cache_tokens_and_subagent_is_ignored(self) -> None:
@@ -91,6 +92,9 @@ class ContextHookTest(unittest.TestCase):
         message = self.warning()["hookSpecificOutput"]["additionalContext"]
         self.assertIn("rewrite the continuation message", message)
         self.assertIn(str(self.home / ".agent-hooks" / "continue" / "session_one.md"), message)
+        self.assertIn("If you coordinate an agentic-work plan, first update it with bkf plan decide and bkf plan resume", message)
+        self.assertIn("bkf plan resume", message)
+        self.assertIn("bkf plan status", message)
         self.write_transcript(self.assistant(530_000))
         self.assertIsNone(self.warning())
 

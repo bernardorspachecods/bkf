@@ -28,7 +28,7 @@ tags: [bkf, tooling, installation, validation, map-inventory]
 | Evaluate search rankings against questions and relevance judgments | [bkf search-eval](#bkf-search-eval) |
 | Prepare a folder with what its repository declares | [bkf prepare](#bkf-prepare) |
 | Open an agent session in tmux with a composed prompt | [bkf launch](#bkf-launch) |
-| Create, approve, list or report agentic-work plans | [bkf plan](#bkf-plan) |
+| Create, approve, list or report agentic-work plans, and write their decisions and Resume | [bkf plan](#bkf-plan) |
 | Queue a session's branch to land on the target, one at a time | [bkf merge](#bkf-merge) |
 | Begin, gate, check and record the units of an agentic-work run | [bkf unit](#bkf-unit) |
 
@@ -754,7 +754,8 @@ manage eleven hook groups. Registration targets Claude Code
   `SessionStart` hooks. At the configured warning percentage it tells the
   agent to write a continuation note in `~/.agent-hooks/continue/`. Three
   points before the compaction percentage it warns once more, telling the
-  agent to rewrite the note so it matches the current state; when one call
+  agent to rewrite the note so it matches the current state (and, for a plan
+  coordinator, to update its plan first); when one call
   crosses both percentages, only the first warning is sent. After
   compaction, the next session start resumes from that note and moves it to
   the `continue/used/` archive. If the note is missing after a warning, it
@@ -1047,7 +1048,8 @@ to run again, since every run runs them in the folder.
 ## bkf plan
 
 `bkf plan` creates, approves, lists and reports the plan folders of agentic-work
-runs, so the coordinator never builds those paths by hand. A plan is one folder per
+runs, and writes their decisions and Resume, so the coordinator never builds those
+paths or edits those sections by hand. A plan is one folder per
 repository and name. A pending plan lives in `~/.plan-runs-pending/<repo>/<name>/`
 and a running one in `~/.plan-runs/<repo>/<name>/`. The environment variables
 `BKF_PLAN_PENDING_DIR` and `BKF_PLAN_RUNS_DIR` replace those two roots; the
@@ -1063,6 +1065,8 @@ bkf plan new <name>
 bkf plan approve <name>
 bkf plan list
 bkf plan status [<name>] [--json]
+bkf plan decide <text> [--plan <name>]
+bkf plan resume <text> [--plan <name>]
 ```
 
 **new.** `<name>` matches `[a-z0-9][a-z0-9-]*`. It refuses when the name already
@@ -1107,6 +1111,25 @@ Plain output starts with `plan <name> (<state>) <path>`, then one line per unit,
 prints `no plan.md` in its place. `--json` prints one object with `name`, `state`,
 `path`, `units` (each with the fields above) and `resume`, which is `null` when there
 is no Resume section.
+
+**decide.** Appends one line, `- <YYYY-MM-DD>: <text>` with today's local date, as the
+last non-blank line of the `## Decisions` section. The text is stripped; it refuses
+when the stripped text is empty or still holds a newline. The section ends at the next
+`## ` heading or at the end of the file. When there is no `## Decisions` section, one
+is created before `## Resume`, or at the end of the file when there is no `## Resume`.
+
+**resume.** Replaces the whole body of the `## Resume` section with the text, which may
+span several lines; it is stripped first and refuses when empty. The body ends at the
+next `## ` heading or at the end of the file. When there is no `## Resume` section, one
+is appended at the end of the file.
+
+Both write the section in the same layout: its heading, one blank line, its body, and
+one blank line before the next heading; a last section ends with one newline. Lines
+that are only the template's italic placeholder (stripped, they start and end with
+`_`) are dropped from the written section. Every byte of `plan.md` outside that
+section is kept, and the file keeps its permission bits. `--plan <name>` picks the
+plan as `status <name>` does, and without it the only plan of this repository is used.
+Both print the absolute path of `plan.md`. A plan without `plan.md` refuses.
 
 **Exit statuses.** `0` on success; `1` when a subcommand refuses, with one line on
 standard error starting `bkf plan: `; `2` for a usage error.
