@@ -7,7 +7,7 @@ from pathlib import Path
 TOOLING = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLING))
 
-from launch_guard import REASON, check  # noqa: E402
+from launch_guard import AGY_REASON, REASON, check  # noqa: E402
 
 
 def call(command, background=False, tool="Bash"):
@@ -157,6 +157,52 @@ class LaunchGuardTests(unittest.TestCase):
         status, output = self.run_event(data)
         self.assertEqual(status, 0)
         self.assertEqual(output.strip(), "")
+
+    def agy_call(self, command, tool="run_command", **extra):
+        args = {"CommandLine": command, **extra}
+        return check({"hookEventName": "PreToolUse", "conversationId": "c1", "toolCall": {"name": tool, "args": args}})
+
+    def test_agy_allows_async_single_launcher_without_daemon(self):
+        for command in (
+            "bkf unit launch agy brief.md --dir units",
+            "plan-unit.sh launch codex brief.md --dir units",
+            "delegate-run.sh n b",
+            "codex exec -m m -",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(self.agy_call(command, WaitMsBeforeAsync=500))
+                self.assertIsNone(self.agy_call(command, WaitMsBeforeAsync=1000, IsDaemon=False))
+
+    def test_agy_denies_missing_high_bool_wait_or_daemon_or_by_hand(self):
+        for extra in (
+            {},
+            {"WaitMsBeforeAsync": 1001},
+            {"WaitMsBeforeAsync": True},
+            {"WaitMsBeforeAsync": "500"},
+            {"WaitMsBeforeAsync": 500, "IsDaemon": True},
+        ):
+            with self.subTest(extra=extra):
+                result = self.agy_call("bkf unit launch agy brief.md", **extra)
+                self.assertEqual(result, {"decision": "deny", "reason": AGY_REASON})
+                self.assertNotIn("hookSpecificOutput", result)
+                self.assertIn("WaitMsBeforeAsync: 500", result["reason"])
+        for command in (
+            "nohup bkf unit launch agy brief.md &",
+            "bkf unit launch agy brief.md &",
+            "for b in a.md b.md; do bkf unit launch agy $b; done",
+            "xargs -P3 bkf unit launch agy < briefs",
+            "bkf unit launch agy a.md; bkf unit launch agy b.md",
+        ):
+            with self.subTest(command=command):
+                result = self.agy_call(command, WaitMsBeforeAsync=500)
+                self.assertEqual(result, {"decision": "deny", "reason": AGY_REASON})
+
+    def test_agy_ignores_safe_commands_other_tools_and_malformed_payloads(self):
+        self.assertIsNone(self.agy_call("git status"))
+        self.assertIsNone(self.agy_call("bkf unit launch agy brief.md", tool="read_file"))
+        self.assertIsNone(check({"conversationId": "c1"}))
+        self.assertIsNone(check({"toolCall": "bad"}))
+        self.assertIsNone(check({"toolCall": {"name": "run_command", "args": "bad"}}))
 
 
 if __name__ == "__main__":

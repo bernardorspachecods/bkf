@@ -62,7 +62,10 @@ GH_READ = {
     "release": {"view", "list"},
 }
 BKF_READ = {"validate", "search", "search-eval", "orient"}
-MUTATING_TOOLS = {"Edit", "Write", "NotebookEdit", "apply_patch", "MultiEdit"}
+MUTATING_TOOLS = {
+    "Edit", "Write", "NotebookEdit", "apply_patch", "MultiEdit",
+    "write_file", "edit_file", "write_to_file", "replace_file_content", "multi_replace_file_content",
+}
 
 HARMLESS_REDIRECT = re.compile(r"\d*>>?\s*/dev/null|&>\s*/dev/null|\d*>&\d+|\d*<\s*\S+")
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n.*?\n\s*\2\s*(?:\n|$)", re.S)
@@ -378,62 +381,123 @@ def git_stash_writes(command):
     return False
 
 
+def is_antigravity(data):
+    return isinstance(data, dict) and (
+        "hookEventName" in data or "conversationId" in data or "toolCall" in data
+    )
+
+
+def _read_state(path):
+    try:
+        saved = json.loads(path.read_text())
+        return saved if isinstance(saved, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def on_prompt(data):
-    path = state_file(data.get("session_id"))
-    match = PREFIX.match(data.get("prompt", ""))
+    agy = is_antigravity(data)
+    session_id = data.get("conversationId") if agy else data.get("session_id")
+    path = state_file(session_id)
+    if agy:
+        raw_prompt = data.get("lastUserInput")
+        prompt = raw_prompt if isinstance(raw_prompt, str) else ""
+        raw_turn = data.get("initialNumSteps")
+        turn = raw_turn if type(raw_turn) is int else None
+        saved_turn = _read_state(path).get("turn")
+        if turn is not None and type(saved_turn) is int and saved_turn == turn:
+            print("{}")
+            return
+    else:
+        prompt = data.get("prompt", "")
+        turn = None
+
+    match = PREFIX.match(prompt)
     if not match:
-        path.unlink(missing_ok=True)
+        if agy and turn is not None:
+            STATE_DIR.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"mode": None, "turn": turn}))
+        else:
+            path.unlink(missing_ok=True)
+        if agy:
+            print("{}")
         return
+
     mode = match.group(1).lower()
     STATE_DIR.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"mode": mode}))
-    print(INSTRUCTIONS[mode])
+    state = {"mode": mode, "turn": turn} if agy else {"mode": mode}
+    path.write_text(json.dumps(state))
+    if agy:
+        print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": INSTRUCTIONS[mode]}}]}))
+    else:
+        print(INSTRUCTIONS[mode])
+
+
+def _deny_tool(agy, reason):
+    if agy:
+        print(json.dumps({"decision": "deny", "reason": reason}))
+    else:
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }}))
 
 
 def on_tool(data):
-    command = data.get("tool_input", {}).get("command", "")
-    if data.get("tool_name") == "Bash" and git_stash_writes(command):
-        print(json.dumps({"hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
-            "permissionDecisionReason": (
-                "git stash is blocked: the checkout is shared, and stashing moves other agents' "
-                "uncommitted changes. Ask the user; they can run it themselves with '! git stash'."
-            ),
-        }}))
+    agy = is_antigravity(data)
+    if agy:
+        session_id = data.get("conversationId")
+        tool_call = data.get("toolCall")
+        if not isinstance(tool_call, dict):
+            tool_call = {}
+        raw_tool = tool_call.get("name")
+        tool = raw_tool if isinstance(raw_tool, str) else ""
+        args = tool_call.get("args")
+        if not isinstance(args, dict):
+            args = {}
+        raw_cmd = args.get("CommandLine")
+        command = raw_cmd if isinstance(raw_cmd, str) else ""
+        is_shell = tool == "run_command"
+    else:
+        session_id = data.get("session_id")
+        tool = data.get("tool_name", "")
+        command = data.get("tool_input", {}).get("command", "")
+        is_shell = tool == "Bash"
+
+    if is_shell and git_stash_writes(command):
+        _deny_tool(agy, (
+            "git stash is blocked: the checkout is shared, and stashing moves other agents' "
+            "uncommitted changes. Ask the user; they can run it themselves with '! git stash'."
+        ))
         return
-    try:
-        mode = json.loads(state_file(data.get("session_id")).read_text()).get("mode")
-    except (OSError, ValueError):
-        return
+
+    mode = _read_state(state_file(session_id)).get("mode")
     if mode != "t":
         return
-    tool = data.get("tool_name", "")
-    blocked = tool in MUTATING_TOOLS or (
-        tool == "Bash" and not bash_is_readonly(data.get("tool_input", {}).get("command", ""))
-    )
+
+    blocked = tool in MUTATING_TOOLS or (is_shell and not bash_is_readonly(command))
     if blocked:
-        print(json.dumps({"hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
-            "permissionDecisionReason": (
-                "Talk mode (t:) is active: this call was not shown to be read-only, so it is blocked. "
-                "Read-only Bash still runs (ls, cat, rg, git log, psql with a single SELECT); "
-                "split a mixed command or rewrite it as reads. The allowed commands are listed in "
-                "bkf/tooling/agent_modes.py (READONLY_CMDS). Otherwise discuss, or ask the user to "
-                "resend with 'w:' to implement."
-            ),
-        }}))
+        _deny_tool(agy, (
+            "Talk mode (t:) is active: this call was not shown to be read-only, so it is blocked. "
+            "Read-only Bash still runs (ls, cat, rg, git log, psql with a single SELECT); "
+            "split a mixed command or rewrite it as reads. The allowed commands are listed in "
+            "bkf/tooling/agent_modes.py (READONLY_CMDS). Otherwise discuss, or ask the user to "
+            "resend with 'w:' to implement."
+        ))
 
 
 def main():
     try:
         data = json.load(sys.stdin)
-        event = data.get("hook_event_name")
-        if event == "UserPromptSubmit":
+        agy = is_antigravity(data)
+        event = data.get("hookEventName") if agy else data.get("hook_event_name")
+        if event in ("UserPromptSubmit", "PreInvocation"):
             on_prompt(data)
         elif event == "PreToolUse":
             on_tool(data)
+        elif agy:
+            print("{}")
     except Exception as exc:
         detail = " ".join(str(exc).split()) or "no details"
         message = f"bkf hook modes failed: {type(exc).__name__}: {detail}"

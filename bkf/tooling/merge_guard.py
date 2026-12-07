@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import os
 import re
 
-from launch_guard import _without_heredoc_bodies
+from launch_guard import _without_heredoc_bodies, agy_tool_call, is_agy
 
 CHANGING = ("enter", "wait", "verify", "land", "fail", "leave")
 CHANGING_CALL = re.compile(
@@ -14,16 +15,33 @@ REASON = (
 )
 
 
+def _is_agy_subagent(data: dict) -> bool:
+    root = data.get("rootConversationId")
+    conv = data.get("conversationId")
+    return isinstance(root, str) and bool(root) and isinstance(conv, str) and root != conv
+
+
 def check(data: dict) -> dict | None:
-    if data.get("tool_name") != "Bash" or data.get("agent_id") is None:
-        return None
-    tool_input = data.get("tool_input")
-    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    agy = is_agy(data)
+    if agy:
+        if data.get("agent_id") is None and not os.environ.get("BKF_DELEGATED") and not _is_agy_subagent(data):
+            return None
+        call = agy_tool_call(data)
+        if call is None or call[0] != "run_command":
+            return None
+        command = call[1].get("CommandLine")
+    else:
+        if data.get("tool_name") != "Bash" or data.get("agent_id") is None:
+            return None
+        tool_input = data.get("tool_input")
+        command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str) or not command.strip():
         return None
     text = _without_heredoc_bodies(command).replace("\\\n", " ")
     if not CHANGING_CALL.search(text):
         return None
+    if agy:
+        return {"decision": "deny", "reason": REASON}
     return {"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "deny",

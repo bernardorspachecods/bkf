@@ -123,7 +123,7 @@ class LaunchTests(unittest.TestCase):
         })
         environment.start()
         self.addCleanup(environment.stop)
-        for name in ("BKF_DELEGATED", "TMUX", "TMUX_PANE", "BKF_TMUX_SOCKET"):
+        for name in ("BKF_DELEGATED", "TMUX", "TMUX_PANE", "BKF_TMUX_SOCKET", "AGY_CLI_AUTO_COMPACT_OVERRIDE"):
             os.environ.pop(name, None)
         self.windows = FakeWindows()
         opener = patch("session_tmux.open_window", self.windows)
@@ -213,6 +213,25 @@ class LaunchTests(unittest.TestCase):
         status, _, error = self.launch("agy", "--dir", str(self.plain))
         self.assertEqual((status, error), (0, ""))
         self.assertEqual(self.command(), "agy")
+
+    def test_agy_sets_auto_compact_override_from_context_config_or_caller_env(self) -> None:
+        fake_home = self.root / "home"
+        context_path = fake_home / ".agent-hooks" / "context.json"
+        context_path.parent.mkdir(parents=True)
+        context_path.write_text(json.dumps({"warn_percent": 31, "compact_percent": 36}), encoding="utf-8")
+        with patch.object(Path, "home", return_value=fake_home):
+            status, _, error = self.launch("agy", "--dir", str(self.plain))
+            self.assertEqual((status, error), (0, ""))
+            self.assertEqual(self.windows.calls[-1]["environment"]["AGY_CLI_AUTO_COMPACT_OVERRIDE"], "36%")
+
+            with patch.dict(os.environ, {"AGY_CLI_AUTO_COMPACT_OVERRIDE": "700K"}):
+                status, _, error = self.launch("agy", "--dir", str(self.plain))
+                self.assertEqual((status, error), (0, ""))
+                self.assertEqual(self.windows.calls[-1]["environment"]["AGY_CLI_AUTO_COMPACT_OVERRIDE"], "700K")
+
+            status, _, error = self.launch("claude", "--dir", str(self.plain))
+            self.assertEqual((status, error), (0, ""))
+            self.assertNotIn("AGY_CLI_AUTO_COMPACT_OVERRIDE", self.windows.calls[-1]["environment"])
 
     def test_values_are_shell_quoted(self) -> None:
         self.launch("claude", "--dir", str(self.plain), "--model", "a b;rm", "--name", "x'y")

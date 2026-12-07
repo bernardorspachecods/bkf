@@ -200,5 +200,116 @@ class PromptModes(unittest.TestCase):
                 self.assertFalse(path.exists())
 
 
+class AntigravityModes(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.state = Path(self.tmp.name)
+        patcher = patch.object(agent_modes, "STATE_DIR", self.state)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_hook(self, data):
+        stdout = io.StringIO()
+        with patch.object(agent_modes.sys, "stdin", io.StringIO(json.dumps(data))):
+            with contextlib.redirect_stdout(stdout):
+                agent_modes.main()
+        raw = stdout.getvalue()
+        return json.loads(raw) if raw.strip() else None
+
+    def pre_invocation(self, prompt, turn=10, conversation_id="agy-conv"):
+        payload = {
+            "hookEventName": "PreInvocation",
+            "conversationId": conversation_id,
+            "lastUserInput": prompt,
+        }
+        if turn is not None:
+            payload["initialNumSteps"] = turn
+        return self.run_hook(payload)
+
+    def pre_tool_use(self, name, args=None, conversation_id="agy-conv"):
+        return self.run_hook({
+            "hookEventName": "PreToolUse",
+            "conversationId": conversation_id,
+            "toolCall": {"name": name, "args": args or {}},
+        })
+
+    def test_prefixes_inject_steps_and_save_mode_with_turn(self):
+        for prefix, mode in [("w: build it", "w"), ("t: discuss this", "t"), ("g: fix typo", "g")]:
+            with self.subTest(mode=mode):
+                out = self.pre_invocation(prefix, turn=10, conversation_id=f"c-{mode}")
+                self.assertEqual(out, {
+                    "injectSteps": [{"systemMessage": {"systemMessage": agent_modes.INSTRUCTIONS[mode]}}]
+                })
+                saved = json.loads(agent_modes.state_file(f"c-{mode}").read_text())
+                self.assertEqual(saved, {"mode": mode, "turn": 10})
+
+    def test_per_turn_dedupe_and_new_turn_clearing(self):
+        first = self.pre_invocation("t: discuss this", turn=10)
+        self.assertIn("injectSteps", first)
+
+        second = self.pre_invocation("t: discuss this", turn=10)
+        self.assertEqual(second, {})
+        self.assertEqual(json.loads(agent_modes.state_file("agy-conv").read_text()), {"mode": "t", "turn": 10})
+
+        third = self.pre_invocation("unprefixed follow-up", turn=10)
+        self.assertEqual(third, {})
+        self.assertEqual(json.loads(agent_modes.state_file("agy-conv").read_text()), {"mode": "t", "turn": 10})
+
+        fourth = self.pre_invocation("now implement it", turn=11)
+        self.assertEqual(fourth, {})
+        self.assertEqual(json.loads(agent_modes.state_file("agy-conv").read_text()), {"mode": None, "turn": 11})
+
+    def test_unprefixed_without_turn_unlinks_state_and_handles_non_string_prompt(self):
+        self.pre_invocation("t: talk", turn=5)
+        self.assertTrue(agent_modes.state_file("agy-conv").exists())
+
+        out = self.pre_invocation(None, turn=None)
+        self.assertEqual(out, {})
+        self.assertFalse(agent_modes.state_file("agy-conv").exists())
+
+    def test_bool_initial_num_steps_is_not_treated_as_int(self):
+        self.pre_invocation("t: talk", turn=1)
+        out = self.pre_invocation("w: override", turn=True)
+        self.assertIn("injectSteps", out)
+        saved = json.loads(agent_modes.state_file("agy-conv").read_text())
+        self.assertEqual(saved, {"mode": "w", "turn": None})
+
+    def test_git_stash_denied_in_every_mode(self):
+        out = self.pre_tool_use("run_command", {"CommandLine": "git stash"})
+        self.assertEqual(out.get("decision"), "deny")
+        self.assertIn("git stash", out.get("reason", ""))
+        self.assertNotIn("hookSpecificOutput", out)
+
+    def test_talk_mode_blocks_mutating_tools_and_commands(self):
+        self.pre_invocation("t: brainstorm", turn=1)
+        for tool_name in (
+            "write_file",
+            "edit_file",
+            "write_to_file",
+            "replace_file_content",
+            "multi_replace_file_content",
+        ):
+            with self.subTest(tool=tool_name):
+                out = self.pre_tool_use(tool_name, {"TargetFile": "x.py"})
+                self.assertEqual(out.get("decision"), "deny")
+                self.assertIn("Talk mode", out.get("reason", ""))
+                self.assertNotIn("hookSpecificOutput", out)
+
+        cmd_out = self.pre_tool_use("run_command", {"CommandLine": "rm -rf x"})
+        self.assertEqual(cmd_out.get("decision"), "deny")
+        self.assertNotIn("hookSpecificOutput", cmd_out)
+
+    def test_talk_mode_allows_readonly_tools_and_commands_with_empty_stdout(self):
+        self.pre_invocation("t: brainstorm", turn=1)
+        self.assertIsNone(self.pre_tool_use("read_file", {"Path": "a.py"}))
+        self.assertIsNone(self.pre_tool_use("run_command", {"CommandLine": "git status"}))
+
+    def test_implement_mode_allows_mutating_tools_with_empty_stdout(self):
+        self.pre_invocation("w: build it", turn=1)
+        self.assertIsNone(self.pre_tool_use("write_file", {"Path": "a.py"}))
+        self.assertIsNone(self.pre_tool_use("run_command", {"CommandLine": "rm -f tmp.txt"}))
+
+
 if __name__ == "__main__":
     unittest.main()

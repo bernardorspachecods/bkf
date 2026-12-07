@@ -254,6 +254,204 @@ class ContextHookTest(unittest.TestCase):
             hook_events._probe("context")
             importer.assert_called_once_with("context_hook")
 
+    def agy_planner(self, tokens: int, cache_read: int | None = 0, **extra) -> dict:
+        entry: dict = {"type": "PLANNER_RESPONSE", "input_tokens": tokens}
+        if cache_read is not None:
+            entry["cache_read_tokens"] = cache_read
+        entry.update(extra)
+        return entry
+
+    def agy_pre_invocation(self, **extra) -> dict | None:
+        data = {
+            "hookEventName": "PreInvocation",
+            "conversationId": "agy/session-1",
+            "transcriptPath": str(self.transcript),
+        }
+        data.update(extra)
+        return context_hook.handle(data, self.home)
+
+    def test_agy_ignores_non_pre_invocation_events(self) -> None:
+        self.write_transcript(self.agy_planner(500_000))
+        self.assertIsNone(context_hook.handle({"hookEventName": "PostInvocation", "conversationId": "agy/session-1", "transcriptPath": str(self.transcript)}, self.home))
+        self.assertIsNone(context_hook.handle({"conversationId": "agy/session-1", "transcriptPath": str(self.transcript)}, self.home))
+
+    def test_agy_sums_input_and_cache_read_and_ignores_pre_checkpoint(self) -> None:
+        self.write_transcript(
+            self.agy_planner(800_000),
+            {"type": "CONTEXT_CHECKPOINT", "step_index": 3},
+            {"type": "USER_MESSAGE", "content": "hi"},
+            self.agy_planner(200_000, cache_read=250_000),
+        )
+        self.assertIsNone(self.agy_pre_invocation())
+        output = self.agy_pre_invocation()
+        self.assertIsNotNone(output)
+        self.assertNotIn("hookSpecificOutput", output)
+        self.assertNotIn("systemMessage", output)
+        message = output["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("45%", message)
+        self.assertIn("~/.agents/skills/before-context-loss/SKILL.md", message)
+
+    def test_agy_optional_cache_read_and_malformed_usage_ignored(self) -> None:
+        self.write_transcript(self.agy_planner(450_000, cache_read=None))
+        output = self.agy_pre_invocation()
+        self.assertIn("45%", output["injectSteps"][0]["systemMessage"]["systemMessage"])
+
+        for bad in (
+            {"type": "PLANNER_RESPONSE"},
+            {"type": "PLANNER_RESPONSE", "input_tokens": True},
+            {"type": "PLANNER_RESPONSE", "input_tokens": -1},
+            {"type": "PLANNER_RESPONSE", "input_tokens": 500_000, "cache_read_tokens": False},
+            {"type": "PLANNER_RESPONSE", "input_tokens": 500_000, "cache_read_tokens": -5},
+        ):
+            with self.subTest(bad=bad):
+                self.write_transcript(bad)
+                self.assertIsNone(self.agy_pre_invocation())
+
+    def test_agy_first_and_final_warnings_and_peak_tracking(self) -> None:
+        self.write_transcript(self.agy_planner(449_999))
+        self.assertIsNone(self.agy_pre_invocation())
+
+        self.write_transcript(self.agy_planner(450_000))
+        output = self.agy_pre_invocation()
+        msg1 = output["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("45%", msg1)
+        self.assertIn("~/.agents/skills/before-context-loss/SKILL.md", msg1)
+        self.assertIn(str(self.home / ".agent-hooks" / "continue" / "agy_session-1.md"), msg1)
+        self.assertNotIn("bkf plan", msg1)
+
+        warned = hook_events._state("agy/session-1", "context-warned", self.home / ".agent-hooks" / "state")
+        self.assertEqual(json.loads(warned.read_text(encoding="utf-8")), {"peak": 450_000})
+
+        self.write_transcript(self.agy_planner(490_000))
+        self.assertIsNone(self.agy_pre_invocation())
+        self.assertEqual(json.loads(warned.read_text(encoding="utf-8")), {"peak": 490_000})
+
+        self.write_transcript(self.agy_planner(520_000))
+        output2 = self.agy_pre_invocation()
+        msg2 = output2["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("rewrite the continuation message", msg2)
+        self.assertIn("bkf plan decide", msg2)
+        self.assertIn("bkf plan resume", msg2)
+        self.assertIn("bkf plan status", msg2)
+        self.assertEqual(json.loads(warned.read_text(encoding="utf-8")), {"peak": 520_000})
+
+        self.write_transcript(self.agy_planner(540_000))
+        self.assertIsNone(self.agy_pre_invocation())
+        self.assertEqual(json.loads(warned.read_text(encoding="utf-8")), {"peak": 540_000})
+
+    def test_agy_jump_past_both_thresholds_sends_only_first_warning(self) -> None:
+        self.write_transcript(self.agy_planner(530_000))
+        output = self.agy_pre_invocation()
+        msg = output["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("~/.agents/skills/before-context-loss/SKILL.md", msg)
+        self.write_transcript(self.agy_planner(540_000))
+        self.assertIsNone(self.agy_pre_invocation())
+
+    def test_agy_checkpoint_restores_archives_and_does_not_refire(self) -> None:
+        continue_dir = self.home / ".agent-hooks" / "continue"
+        continue_dir.mkdir(parents=True)
+        continuation = continue_dir / "agy_session-1.md"
+        continuation.write_text("Resume from step 4.", encoding="utf-8")
+
+        state = self.home / ".agent-hooks" / "state"
+        warned = hook_events._state("agy/session-1", "context-warned", state)
+        final = hook_events._state("agy/session-1", "context-final", state)
+        warned.parent.mkdir(parents=True)
+        warned.write_text(json.dumps({"peak": 530_000}))
+        final.write_text("warned\n")
+
+        self.write_transcript(
+            self.agy_planner(530_000),
+            {"type": "CHECKPOINT", "step_index": 7},
+            self.agy_planner(50_000),
+        )
+        output = self.agy_pre_invocation()
+        restored = output["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("just compacted", restored)
+        self.assertIn("Resume from step 4.", restored)
+        self.assertFalse(continuation.exists())
+        self.assertEqual(len(list((continue_dir / "used").glob("agy_session-1.*.md"))), 1)
+        self.assertFalse(warned.exists())
+        self.assertFalse(final.exists())
+
+        compacted = hook_events._state("agy/session-1", "context-compacted", state)
+        self.assertEqual(compacted.read_text(encoding="utf-8").strip(), "7")
+
+        self.assertIsNone(self.agy_pre_invocation())
+
+    def test_agy_checkpoint_fallback_index_and_compact_type(self) -> None:
+        continue_dir = self.home / ".agent-hooks" / "continue"
+        continue_dir.mkdir(parents=True)
+        (continue_dir / "agy_session-1.md").write_text("Continue after compact.", encoding="utf-8")
+
+        self.write_transcript(
+            self.agy_planner(500_000),
+            {"type": "auto_compact_boundary"},
+            self.agy_planner(40_000),
+        )
+        output = self.agy_pre_invocation()
+        self.assertIn("Continue after compact.", output["injectSteps"][0]["systemMessage"]["systemMessage"])
+        self.assertIsNone(self.agy_pre_invocation())
+
+    def test_agy_token_drop_detects_compaction_and_missing_note_uses_user_markdown(self) -> None:
+        self.write_transcript(self.agy_planner(500_000))
+        self.assertIsNotNone(self.agy_pre_invocation())
+
+        self.write_transcript(self.agy_planner(249_999))
+        output = self.agy_pre_invocation()
+        self.assertEqual(
+            output,
+            {
+                "injectSteps": [
+                    {
+                        "systemMessage": {
+                            "systemMessage": "",
+                            "metadata": {"user_markdown": "bkf context: compacted without a continuation message"},
+                        }
+                    }
+                ]
+            },
+        )
+        warned = hook_events._state("agy/session-1", "context-warned", self.home / ".agent-hooks" / "state")
+        self.assertFalse(warned.exists())
+
+    def test_agy_rearms_warnings_after_compaction(self) -> None:
+        self.write_transcript(self.agy_planner(450_000))
+        self.assertIsNotNone(self.agy_pre_invocation())
+        self.write_transcript(self.agy_planner(520_000))
+        self.assertIsNotNone(self.agy_pre_invocation())
+
+        continue_dir = self.home / ".agent-hooks" / "continue"
+        continue_dir.mkdir(parents=True)
+        (continue_dir / "agy_session-1.md").write_text("Next phase.", encoding="utf-8")
+        self.write_transcript(
+            self.agy_planner(520_000),
+            {"type": "CHECKPOINT", "step_index": 10},
+            self.agy_planner(450_000),
+        )
+        restored = self.agy_pre_invocation()
+        self.assertIn("Next phase.", restored["injectSteps"][0]["systemMessage"]["systemMessage"])
+
+        warn_again = self.agy_pre_invocation()
+        self.assertIn("45%", warn_again["injectSteps"][0]["systemMessage"]["systemMessage"])
+        self.write_transcript(
+            self.agy_planner(520_000),
+            {"type": "CHECKPOINT", "step_index": 10},
+            self.agy_planner(520_000),
+        )
+        final_again = self.agy_pre_invocation()
+        self.assertIn("rewrite the continuation message", final_again["injectSteps"][0]["systemMessage"]["systemMessage"])
+
+    def test_agy_tolerant_of_legacy_plain_text_warned_file(self) -> None:
+        state = self.home / ".agent-hooks" / "state"
+        warned = hook_events._state("agy/session-1", "context-warned", state)
+        warned.parent.mkdir(parents=True)
+        warned.write_text("warned\n", encoding="utf-8")
+
+        self.write_transcript(self.agy_planner(480_000))
+        self.assertIsNone(self.agy_pre_invocation())
+        self.assertEqual(json.loads(warned.read_text(encoding="utf-8")), {"peak": 480_000})
+
 
 if __name__ == "__main__":
     unittest.main()

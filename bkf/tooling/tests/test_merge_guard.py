@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import unittest
 from unittest.mock import patch
 
@@ -81,6 +82,45 @@ class MergeGuardTest(unittest.TestCase):
                 patch("sys.stdin", io.StringIO(json.dumps(data))):
             code = hook_events.main([event])
         return code, stdout.getvalue(), stderr.getvalue()
+
+    def agy_payload(
+        self, command: str, *, tool: str = "run_command", agent_id: str | None = None, root_id: str | None = None
+    ) -> dict:
+        data = {
+            "hookEventName": "PreToolUse",
+            "conversationId": "c1",
+            "toolCall": {"name": tool, "args": {"CommandLine": command}},
+        }
+        if agent_id is not None:
+            data["agent_id"] = agent_id
+        if root_id is not None:
+            data["rootConversationId"] = root_id
+        return data
+
+    def test_agy_denies_changing_calls_when_delegated_or_agent_id_set(self) -> None:
+        with patch.dict(os.environ, {"BKF_DELEGATED": "1"}, clear=False):
+            for name in merge_guard.CHANGING:
+                with self.subTest(name=name):
+                    result = merge_guard.check(self.agy_payload(f"bkf merge {name} --task t1"))
+                    self.assertEqual(result, {"decision": "deny", "reason": merge_guard.REASON})
+                    self.assertNotIn("hookSpecificOutput", result)
+            self.assertIsNone(merge_guard.check(self.agy_payload("bkf merge status --json")))
+            self.assertIsNone(merge_guard.check(self.agy_payload("bkf merge land", tool="read_file")))
+            self.assertIsNone(merge_guard.check({"conversationId": "c1"}))
+
+        with patch.dict(os.environ, {}, clear=True):
+            result = merge_guard.check(self.agy_payload("bkf merge land", agent_id="a1"))
+            self.assertEqual(result, {"decision": "deny", "reason": merge_guard.REASON})
+            subagent_result = merge_guard.check(self.agy_payload("bkf merge land", root_id="root-conv"))
+            self.assertEqual(subagent_result, {"decision": "deny", "reason": merge_guard.REASON})
+
+    def test_agy_allows_changing_calls_when_not_delegated_and_no_agent_id(self) -> None:
+        with patch.dict(os.environ, {}, clear=True):
+            for name in merge_guard.CHANGING:
+                with self.subTest(name=name):
+                    self.assertIsNone(merge_guard.check(self.agy_payload(f"bkf merge {name}")))
+                    self.assertIsNone(merge_guard.check(self.agy_payload(f"bkf merge {name}", root_id="c1")))
+
 
 if __name__ == "__main__":
     unittest.main()

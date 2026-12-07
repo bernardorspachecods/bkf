@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from launch_guard import _expand_shell_strings, _program, _segments, _without_heredoc_bodies
+from launch_guard import _expand_shell_strings, _program, _segments, _without_heredoc_bodies, agy_tool_call, is_agy
 
 WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
 REASON = (
@@ -49,10 +49,17 @@ def _discards(words: list[str]) -> bool:
 
 
 def check(data: dict) -> dict | None:
-    if data.get("tool_name") != "Bash":
-        return None
-    tool_input = data.get("tool_input")
-    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    agy = is_agy(data)
+    if agy:
+        call = agy_tool_call(data)
+        if call is None or call[0] != "run_command":
+            return None
+        command = call[1].get("CommandLine")
+    else:
+        if data.get("tool_name") != "Bash":
+            return None
+        tool_input = data.get("tool_input")
+        command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str) or not command.strip():
         return None
     segments: list[tuple[list[str], str]] = []
@@ -60,6 +67,8 @@ def check(data: dict) -> dict | None:
         segments.extend(_segments(line))
     if not any(_discards(words) for words, _ in _expand_shell_strings(segments)):
         return None
+    if agy:
+        return {"decision": "force_ask", "reason": REASON}
     return {"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "ask",

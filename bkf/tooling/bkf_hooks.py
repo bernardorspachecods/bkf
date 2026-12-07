@@ -1,4 +1,4 @@
-"""Preview, install, and report the deterministic agent hooks for Claude Code and Codex."""
+"""Preview, install, and report the deterministic agent hooks for Claude Code, Codex, and Antigravity."""
 
 from __future__ import annotations
 
@@ -20,6 +20,10 @@ import context_hook
 SCRIPT_NAME = "mode.py"
 HOOK_NAMES = ("modes", "orient", "check", "log", "rules", "guard", "audit", "tabname", "context", "comments", "merge")
 EDIT_TOOLS = "Edit|Write|NotebookEdit|MultiEdit|apply_patch"
+AGY_HOOK_NAME = "bkf"
+AGY_GROUPED_EVENTS = frozenset({"PreToolUse", "PostToolUse"})
+AGY_EDIT_TOOLS = "edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content"
+AGY_GUARD_TOOLS = "read_file|view_file|run_command"
 RETIRED_TASK = re.compile(r"(^|/)bkf hooks run task$")
 TIMEOUT = 10
 RULES_LIMIT = 4000
@@ -40,6 +44,7 @@ class Target:
 TARGETS = (
     Target("claude", ".claude", "settings.json"),
     Target("codex", ".codex", "hooks.json"),
+    Target("agy", ".gemini", "config/hooks.json"),
 )
 
 
@@ -52,6 +57,14 @@ class Registration:
     owns: re.Pattern[str]
     timeout: int = TIMEOUT
     claude_only: bool = False
+    targets: tuple[str, ...] | None = None
+
+    def for_target(self, target_name: str) -> bool:
+        if self.targets is not None:
+            return target_name in self.targets
+        if self.claude_only:
+            return target_name == "claude"
+        return target_name in ("claude", "codex")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -108,6 +121,27 @@ def registrations(home: Path, only: str | None) -> list[Registration]:
     context_owner = re.compile(r"(^|/)bkf hooks run context$")
     for event in ("PostToolUse", "UserPromptSubmit", "SessionStart"):
         wanted.append(Registration("context", event, None, context, context_owner, claude_only=True))
+
+    bkf = bkf_command(home)
+    wanted += [
+        Registration("modes", "PreInvocation", None, modes_command, modes_owner, targets=("agy",)),
+        Registration("modes", "PreToolUse", "*", modes_command, modes_owner, targets=("agy",)),
+        Registration("guard", "PreToolUse", AGY_GUARD_TOOLS, f"{bkf} hooks run guard", re.compile(r"(^|/)bkf hooks run guard$"), targets=("agy",)),
+        Registration("orient", "SessionStart", None, f"{bkf} hooks run orient", re.compile(r"(^|/)bkf hooks run orient$"), targets=("agy",)),
+        Registration("rules", "SessionStart", None, f"{bkf} hooks run rules", re.compile(r"(^|/)bkf hooks run rules$"), targets=("agy",)),
+        Registration("check", "SessionStart", None, f"{bkf} hooks run snapshot", re.compile(r"(^|/)bkf hooks run snapshot$"), targets=("agy",)),
+        Registration("check", "PostToolUse", AGY_EDIT_TOOLS, f"{bkf} hooks run record", re.compile(r"(^|/)bkf hooks run record$"), targets=("agy",)),
+        Registration("check", "Stop", None, f"{bkf} hooks run stop", re.compile(r"(^|/)bkf hooks run stop$"), 60, targets=("agy",)),
+        Registration("check", "PreInvocation", None, f"{bkf} hooks run warnings", re.compile(r"(^|/)bkf hooks run warnings$"), targets=("agy",)),
+        Registration("comments", "PostToolUse", AGY_EDIT_TOOLS, f"{bkf} hooks run comments", re.compile(r"(^|/)bkf hooks run comments$"), targets=("agy",)),
+        Registration("log", "PreInvocation", None, f"{bkf} hooks run log", re.compile(r"(^|/)bkf hooks run log$"), targets=("agy",)),
+        Registration("log", "Stop", None, f"{bkf} hooks run last", re.compile(r"(^|/)bkf hooks run last$"), targets=("agy",)),
+        Registration("audit", "PreInvocation", None, f"{bkf} hooks run audit", re.compile(r"(^|/)bkf hooks run audit$"), 60, targets=("agy",)),
+        Registration("merge", "PreInvocation", None, merge, merge_owner, targets=("agy",)),
+        Registration("merge", "Stop", None, merge, merge_owner, targets=("agy",)),
+        Registration("merge", "PostToolUse", "*", merge, merge_owner, targets=("agy",)),
+        Registration("context", "PreInvocation", None, context, context_owner, targets=("agy",)),
+    ]
     return [item for item in wanted if only in (None, item.hook)]
 
 
@@ -120,34 +154,57 @@ def load_config(path: Path) -> dict:
     return config
 
 
-def find_group(config: dict, registration: Registration) -> tuple[dict, dict] | None:
-    for group in config.get("hooks", {}).get(registration.event, []):
+def _target_root_key(target_name: str) -> str:
+    return AGY_HOOK_NAME if target_name == "agy" else "hooks"
+
+
+def _is_grouped_event(target_name: str, event: str) -> bool:
+    return target_name != "agy" or event in AGY_GROUPED_EVENTS
+
+
+def find_group(config: dict, registration: Registration, target_name: str = "claude") -> tuple[dict | None, dict] | None:
+    root = config.get(_target_root_key(target_name), {})
+    if not isinstance(root, dict):
+        return None
+    items = root.get(registration.event, [])
+    if not isinstance(items, list):
+        return None
+    if not _is_grouped_event(target_name, registration.event):
+        for entry in items:
+            if isinstance(entry, dict) and entry.get("type") == "command" and registration.owns.search(entry.get("command", "")):
+                return None, entry
+        return None
+    for group in items:
+        if not isinstance(group, dict):
+            continue
         for entry in group.get("hooks", []):
-            if entry.get("type") == "command" and registration.owns.search(entry.get("command", "")):
+            if isinstance(entry, dict) and entry.get("type") == "command" and registration.owns.search(entry.get("command", "")):
                 return group, entry
     return None
 
 
-def find_hook(config: dict, registration: Registration) -> dict | None:
-    found = find_group(config, registration)
+def find_hook(config: dict, registration: Registration, target_name: str = "claude") -> dict | None:
+    found = find_group(config, registration, target_name)
     return found[1] if found else None
 
 
-def state_of(config: dict, registration: Registration) -> str:
-    found = find_group(config, registration)
+def state_of(config: dict, registration: Registration, target_name: str = "claude") -> str:
+    found = find_group(config, registration, target_name)
     if found is None:
         return "missing"
     group, entry = found
-    same = entry["command"] == registration.command and group.get("matcher") == registration.matcher
+    if group is None:
+        return "ok" if entry.get("command") == registration.command else "differs"
+    same = entry.get("command") == registration.command and group.get("matcher") == registration.matcher
     return "ok" if same else "differs"
 
 
-def apply_registration(config: dict, registration: Registration) -> None:
-    found = find_group(config, registration)
+def apply_registration(config: dict, registration: Registration, target_name: str = "claude") -> None:
+    found = find_group(config, registration, target_name)
     if found is not None:
         group, entry = found
         entry["command"] = registration.command
-        if group.get("matcher") == registration.matcher:
+        if group is None or group.get("matcher") == registration.matcher:
             return
         if len(group["hooks"]) == 1:
             if registration.matcher is None:
@@ -156,50 +213,65 @@ def apply_registration(config: dict, registration: Registration) -> None:
                 group["matcher"] = registration.matcher
             return
         group["hooks"].remove(entry)
-        _append_group(config, registration, entry)
+        _append_group(config, registration, entry, target_name)
         return
     entry = {"type": "command", "command": registration.command, "timeout": registration.timeout}
-    _append_group(config, registration, entry)
+    _append_group(config, registration, entry, target_name)
 
 
 def _remove_stale_task_entries(config: dict, target: Target, lines: list[str]) -> bool:
-    hooks = config.get("hooks")
+    hooks = config.get(_target_root_key(target.name))
     if not isinstance(hooks, dict):
         return False
     removed = False
     for event in list(hooks):
-        groups = hooks[event]
-        if not isinstance(groups, list):
+        items = hooks[event]
+        if not isinstance(items, list):
             continue
         event_removed = False
-        for group in list(groups):
-            entries = group.get("hooks") if isinstance(group, dict) else None
-            if not isinstance(entries, list):
-                continue
-            group_removed = False
-            for entry in list(entries):
+        if not _is_grouped_event(target.name, event):
+            for entry in list(items):
                 if not isinstance(entry, dict) or entry.get("type") != "command":
                     continue
                 command = entry.get("command", "")
                 if not isinstance(command, str) or not RETIRED_TASK.search(command):
                     continue
-                entries.remove(entry)
+                items.remove(entry)
                 lines.append(f"{'remove':<8} {target.name:<7} {event:<17} {command}")
-                group_removed = True
-            if group_removed and not entries:
-                groups.remove(group)
-            event_removed |= group_removed
-        if event_removed and not groups:
+                event_removed = True
+        else:
+            for group in list(items):
+                entries = group.get("hooks") if isinstance(group, dict) else None
+                if not isinstance(entries, list):
+                    continue
+                group_removed = False
+                for entry in list(entries):
+                    if not isinstance(entry, dict) or entry.get("type") != "command":
+                        continue
+                    command = entry.get("command", "")
+                    if not isinstance(command, str) or not RETIRED_TASK.search(command):
+                        continue
+                    entries.remove(entry)
+                    lines.append(f"{'remove':<8} {target.name:<7} {event:<17} {command}")
+                    group_removed = True
+                if group_removed and not entries:
+                    items.remove(group)
+                event_removed |= group_removed
+        if event_removed and not items:
             del hooks[event]
         removed |= event_removed
     return removed
 
 
-def _append_group(config: dict, registration: Registration, entry: dict) -> None:
+def _append_group(config: dict, registration: Registration, entry: dict, target_name: str = "claude") -> None:
+    root_key = _target_root_key(target_name)
+    if not _is_grouped_event(target_name, registration.event):
+        config.setdefault(root_key, {}).setdefault(registration.event, []).append(entry)
+        return
     group: dict = {"hooks": [entry]}
     if registration.matcher is not None:
         group = {"matcher": registration.matcher, **group}
-    config.setdefault("hooks", {}).setdefault(registration.event, []).append(group)
+    config.setdefault(root_key, {}).setdefault(registration.event, []).append(group)
 
 
 def script_state(home: Path) -> str:
@@ -229,23 +301,44 @@ def select_rules(content: str, delegated: bool) -> str:
     return "".join(lines)
 
 
+def _is_antigravity_stdin() -> bool:
+    if sys.stdin.isatty():
+        return False
+    raw = sys.stdin.read().strip()
+    if not raw:
+        return False
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        return False
+    return isinstance(payload, dict) and ("hookEventName" in payload or "conversationId" in payload)
+
+
 def run_rules(home: Path) -> int:
+    agy = _is_antigravity_stdin()
     try:
         content = rules_file(home).read_text(encoding="utf-8")
     except FileNotFoundError:
+        if agy:
+            print("{}")
         return 0
     content = select_rules(content, bool(os.environ.get(DELEGATED_VARIABLE)))
     if not content:
+        if agy:
+            print("{}")
         return 0
     if len(content) <= RULES_LIMIT:
-        sys.stdout.write(content)
-        return 0
-    boundary = content.rfind("\n", 0, RULES_LIMIT)
-    prefix = content[:boundary + 1] if boundary >= 0 else ""
-    sys.stdout.write(prefix)
-    if prefix and not prefix.endswith(("\n", "\r")):
-        sys.stdout.write("\n")
-    sys.stdout.write("... rules.md truncated\n")
+        text = content
+    else:
+        boundary = content.rfind("\n", 0, RULES_LIMIT)
+        prefix = content[:boundary + 1] if boundary >= 0 else ""
+        if prefix and not prefix.endswith(("\n", "\r")):
+            prefix += "\n"
+        text = prefix + "... rules.md truncated\n"
+    if agy:
+        print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": text}}]}, ensure_ascii=False))
+    else:
+        sys.stdout.write(text)
     return 0
 
 
@@ -268,9 +361,18 @@ def write_json(path: Path, config: dict) -> None:
 
 
 def _probe_command(command: str, registration: Registration, home: Path) -> str | None:
+    is_agy = registration.targets == ("agy",)
     if registration.hook == "modes":
-        probe_input = json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "bkf-probe", "prompt": "probe"})
-    elif registration.hook in ("orient", "rules", "merge"):
+        if is_agy:
+            probe_input = json.dumps({
+                "hookEventName": "PreInvocation",
+                "conversationId": "bkf-probe",
+                "lastUserInput": "probe",
+                "initialNumSteps": 0,
+            })
+        else:
+            probe_input = json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "bkf-probe", "prompt": "probe"})
+    elif registration.hook in ("rules", "merge") or (registration.hook == "orient" and not is_agy):
         probe_input = ""
     else:
         probe_input = json.dumps({"hook_event_name": "BKFProbe", "probe": True})
@@ -307,8 +409,16 @@ def _probe_command(command: str, registration: Registration, home: Path) -> str 
             message = None
         return str(message or "systemMessage")
 
-    if registration.hook in {"check", "log", "guard", "audit", "tabname", "context", "comments"}:
+    expect_probe_ok = registration.hook in {"check", "log", "guard", "audit", "tabname", "context", "comments"} or (
+        registration.hook == "orient" and is_agy
+    )
+    if expect_probe_ok:
         if result.stdout.strip() != '{"probe":"ok"}':
+            return "no probe answer (stale install?)" if not result.stdout.strip() else "unexpected probe answer"
+        if result.stderr:
+            return result.stderr.strip().splitlines()[-1]
+    elif is_agy and registration.hook == "modes":
+        if result.stdout.strip() != "{}":
             return "no probe answer (stale install?)" if not result.stdout.strip() else "unexpected probe answer"
         if result.stderr:
             return result.stderr.strip().splitlines()[-1]
@@ -335,7 +445,7 @@ def report(
 
     wanted = registrations(home, only)
     for target in TARGETS:
-        registrations_for_target = [item for item in wanted if not item.claude_only or target.name == "claude"]
+        registrations_for_target = [item for item in wanted if item.for_target(target.name)]
         if not registrations_for_target:
             continue
         path = target.config_path(home)
@@ -345,8 +455,8 @@ def report(
         config = load_config(path)
         changed = False
         for registration in registrations_for_target:
-            state = state_of(config, registration)
-            entry = find_hook(config, registration)
+            state = state_of(config, registration, target.name)
+            entry = find_hook(config, registration, target.name)
             reason = _probe_command(entry["command"], registration, home) if probe and entry is not None else None
             if reason is not None:
                 state = "broken"
@@ -355,7 +465,7 @@ def report(
             suffix = f" ({reason})" if reason is not None else ""
             lines.append(f"{state:<8} {target.name:<7} {registration.event:<17} {line_command}{suffix}")
             if state != "ok":
-                apply_registration(config, registration)
+                apply_registration(config, registration, target.name)
                 changed = True
         if only is None:
             stale = _remove_stale_task_entries(config, target, lines)
@@ -524,6 +634,13 @@ def main(argv: list[str] | None = None) -> int:
         print("\n".join(broken))
     if any(target.name == "codex" for target, _, _ in pending):
         print("Codex: run /hooks once to review and trust the new hooks")
+    if context_installed and any(target.name == "agy" for target, _, _ in pending):
+        expected_override = f"{context_values['compact_percent']}%"
+        if os.environ.get("AGY_CLI_AUTO_COMPACT_OVERRIDE") != expected_override:
+            print(
+                f"Antigravity: set `export AGY_CLI_AUTO_COMPACT_OVERRIDE={expected_override}` "
+                "in your shell profile for manual agy sessions (`bkf launch agy` sets it automatically)"
+            )
     return 1 if broken else 0
 
 

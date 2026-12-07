@@ -6,6 +6,7 @@ import shlex
 from pathlib import Path
 
 from bkf_common import BKFInputError, needs_navigation_map, parse_markdown
+from launch_guard import agy_tool_call, is_agy
 from navigation_map import LINK, MAP_HEADING, fenced_lines, navigation_rows, section_range
 from navigation_map import headings as document_headings
 from hook_events import REASON_LIMIT, _prune, _state
@@ -55,22 +56,41 @@ def _plain_cat(command: object, cwd: Path) -> Path | None:
     return path.resolve()
 
 
+def _resolve_path(raw: object, cwd: Path) -> Path | None:
+    if not isinstance(raw, str) or not raw:
+        return None
+    target = Path(raw).expanduser()
+    if not target.is_absolute():
+        target = cwd / target
+    return target.resolve()
+
+
 def target_path(data: dict) -> Path | None:
+    cwd = Path(data.get("cwd") or ".").expanduser().resolve()
+    if is_agy(data):
+        call = agy_tool_call(data)
+        if call is None:
+            return None
+        tool, tool_input = call
+        if tool == "read_file":
+            if any(tool_input.get(key) is not None for key in ("StartLine", "EndLine", "ByteOffset")):
+                return None
+            return _resolve_path(tool_input.get("Path"), cwd)
+        if tool == "view_file":
+            if tool_input.get("StartLine") is not None or tool_input.get("EndLine") is not None:
+                return None
+            return _resolve_path(tool_input.get("AbsolutePath"), cwd)
+        if tool == "run_command":
+            return _plain_cat(tool_input.get("CommandLine"), cwd)
+        return None
     tool_input = data.get("tool_input")
     if not isinstance(tool_input, dict):
         return None
-    cwd = Path(data.get("cwd") or ".").expanduser().resolve()
     tool = data.get("tool_name")
     if tool == "Read":
         if tool_input.get("offset") is not None or tool_input.get("limit") is not None:
             return None
-        file_path = tool_input.get("file_path")
-        if not isinstance(file_path, str) or not file_path:
-            return None
-        target = Path(file_path).expanduser()
-        if not target.is_absolute():
-            target = cwd / target
-        return target.resolve()
+        return _resolve_path(tool_input.get("file_path"), cwd)
     if tool == "Bash":
         return _plain_cat(tool_input.get("command"), cwd)
     return None
@@ -110,9 +130,12 @@ def navigation_entries(lines: list[str], file_path: Path) -> list[str]:
     return entries
 
 
-def _reason(entries: list[str]) -> str:
+def _reason(entries: list[str], agy: bool = False) -> str:
     beginning = "This file was not read because it is large and has a navigation map.\n"
-    ending = "\nUse Read with `offset` and `limit` (or `sed -n 'A,Bp'`) to read the section you need. Reading the whole file again will be allowed."
+    if agy:
+        ending = "\nUse read_file with `StartLine` and `EndLine` (or `sed -n 'A,Bp'`) to read the section you need. Reading the whole file again will be allowed."
+    else:
+        ending = "\nUse Read with `offset` and `limit` (or `sed -n 'A,Bp'`) to read the section you need. Reading the whole file again will be allowed."
     available = REASON_LIMIT - len(beginning) - len(ending)
     selected: list[str] = []
     for entry in entries:
@@ -142,7 +165,8 @@ def guard(data: dict, state_dir: Path | None = None) -> dict | None:
     if not any(line == MAP_HEADING for _, line in fenced_lines(lines)):
         return None
 
-    session_id = data.get("session_id", "")
+    agy = is_agy(data)
+    session_id = data.get("conversationId" if agy else "session_id", "")
     state_path = _state(session_id if isinstance(session_id, str) else "", "guard", state_dir)
     try:
         refused = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else []
@@ -158,7 +182,9 @@ def guard(data: dict, state_dir: Path | None = None) -> dict | None:
     state_path.write_text(json.dumps(refused, ensure_ascii=False) + "\n", encoding="utf-8")
     _prune(state_path.parent)
 
-    reason = _reason(navigation_entries(lines, target))
+    reason = _reason(navigation_entries(lines, target), agy=agy)
+    if agy:
+        return {"decision": "deny", "reason": reason}
     return {"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "deny",
