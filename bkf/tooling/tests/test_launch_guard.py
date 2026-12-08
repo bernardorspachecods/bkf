@@ -1,5 +1,6 @@
 import json
 import sys
+import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -7,7 +8,7 @@ from pathlib import Path
 TOOLING = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLING))
 
-from launch_guard import AGY_REASON, REASON, check  # noqa: E402
+from launch_guard import AGY_REASON, REASON, SPLIT_REASON, check  # noqa: E402
 
 
 def call(command, background=False, tool="Bash"):
@@ -139,8 +140,13 @@ class LaunchGuardTests(unittest.TestCase):
         import hook_events
 
         stdout = io.StringIO()
-        with unittest.mock.patch("sys.stdin", io.StringIO(json.dumps(data))), contextlib.redirect_stdout(stdout):
-            status = hook_events.main(["guard"])
+        with tempfile.TemporaryDirectory() as tmp:
+            with (
+                unittest.mock.patch.object(hook_events, "STATE_DIR", Path(tmp)),
+                unittest.mock.patch("sys.stdin", io.StringIO(json.dumps(data))),
+                contextlib.redirect_stdout(stdout),
+            ):
+                status = hook_events.main(["guard"])
         return status, stdout.getvalue()
 
     def test_the_hook_entry_point_prints_the_deny_payload(self):
@@ -161,9 +167,12 @@ class LaunchGuardTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(output.strip(), "")
 
-    def agy_call(self, command, tool="run_command", **extra):
+    def agy_call(self, command, tool="run_command", conversation_id=None, **extra):
         args = {"CommandLine": command, **extra}
-        return check({"hookEventName": "PreToolUse", "conversationId": "c1", "toolCall": {"name": tool, "args": args}})
+        data = {"hookEventName": "PreToolUse", "toolCall": {"name": tool, "args": args}}
+        if conversation_id is not None:
+            data["conversationId"] = conversation_id
+        return check(data)
 
     def test_agy_allows_async_single_launcher_without_daemon(self):
         for command in (
@@ -204,6 +213,102 @@ class LaunchGuardTests(unittest.TestCase):
         self.assertIsNone(check({"conversationId": "c1"}))
         self.assertIsNone(check({"toolCall": "bad"}))
         self.assertIsNone(check({"toolCall": {"name": "run_command", "args": "bad"}}))
+
+    def _session_call(self, command, state_dir, session_id="s1", background=True):
+        data = {
+            "tool_name": "Bash",
+            "tool_input": {"command": command, "run_in_background": background},
+            "session_id": session_id,
+        }
+        return check(data, state_dir=state_dir)
+
+    def assertSplitBlocked(self, result):
+        self.assertIsNotNone(result)
+        output = result["hookSpecificOutput"]
+        self.assertEqual(output["permissionDecision"], "deny")
+        self.assertEqual(output["permissionDecisionReason"], SPLIT_REASON)
+
+    def test_window_allows_first_denies_second_and_third_allows_after_window(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            with unittest.mock.patch("launch_guard.time.time", return_value=100.0) as clock:
+                self.assertIsNone(self._session_call("bkf unit launch agy a.md", state_dir))
+                clock.return_value = 100.6
+                self.assertSplitBlocked(self._session_call("bkf unit launch agy b.md", state_dir))
+                clock.return_value = 101.2
+                self.assertSplitBlocked(self._session_call("bkf unit launch agy c.md", state_dir))
+                clock.return_value = 105.2
+                self.assertIsNone(self._session_call("bkf unit launch agy d.md", state_dir))
+
+    def test_window_is_isolated_per_session(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            with unittest.mock.patch("launch_guard.time.time", return_value=100.0) as clock:
+                self.assertIsNone(self._session_call("bkf unit launch agy a.md", state_dir, session_id="s1"))
+                clock.return_value = 100.6
+                self.assertIsNone(self._session_call("bkf unit launch agy b.md", state_dir, session_id="s2"))
+
+    def test_codex_exec_within_window_is_allowed_and_does_not_open_window(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            with unittest.mock.patch("launch_guard.time.time", return_value=100.0) as clock:
+                self.assertIsNone(self._session_call("codex exec -m m -", state_dir))
+                self.assertEqual(list(state_dir.iterdir()), [])
+                clock.return_value = 100.5
+                self.assertIsNone(self._session_call("bkf unit launch agy a.md", state_dir))
+                clock.return_value = 100.6
+                self.assertIsNone(self._session_call("codex exec -m m -", state_dir))
+
+    def test_foreground_launch_is_denied_with_reason_and_does_not_open_window(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            with unittest.mock.patch("launch_guard.time.time", return_value=100.0):
+                result = self._session_call("bkf unit launch agy a.md", state_dir, background=False)
+                self.assertEqual(result["hookSpecificOutput"]["permissionDecisionReason"], REASON)
+                self.assertEqual(list(state_dir.iterdir()), [])
+                self.assertIsNone(self._session_call("bkf unit launch agy b.md", state_dir, background=True))
+
+    def test_agy_split_refusal_shape(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            data = {
+                "hookEventName": "PreToolUse",
+                "conversationId": "c1",
+                "toolCall": {"name": "run_command", "args": {"CommandLine": "bkf unit launch agy a.md", "WaitMsBeforeAsync": 500}},
+            }
+            with unittest.mock.patch("launch_guard.time.time", return_value=100.0) as clock:
+                self.assertIsNone(check(data, state_dir=state_dir))
+                clock.return_value = 100.6
+                result = check(data, state_dir=state_dir)
+                self.assertEqual(result, {"decision": "deny", "reason": SPLIT_REASON})
+
+    def test_missing_or_empty_session_id_is_allowed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            with unittest.mock.patch("launch_guard.time.time", return_value=100.0) as clock:
+                self.assertIsNone(self._session_call("bkf unit launch agy a.md", state_dir, session_id=""))
+                clock.return_value = 100.2
+                self.assertIsNone(self._session_call("bkf unit launch agy b.md", state_dir, session_id=""))
+                self.assertEqual(list(state_dir.iterdir()), [])
+
+    def test_unwritable_state_dir_and_unparsable_state_file_are_allowed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file_path = Path(tmp) / "not-a-dir"
+            file_path.write_text("x", encoding="utf-8")
+            with unittest.mock.patch("launch_guard.time.time", return_value=100.0):
+                self.assertIsNone(self._session_call("bkf unit launch agy a.md", file_path))
+
+            state_dir = Path(tmp) / "state"
+            state_dir.mkdir()
+            (state_dir / "s1.launch").write_text("not-a-float\n", encoding="utf-8")
+            with unittest.mock.patch("launch_guard.time.time", return_value=100.0):
+                self.assertIsNone(self._session_call("bkf unit launch agy a.md", state_dir))
+
+    def test_non_launch_call_never_touches_state_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            self.assertIsNone(self._session_call("ls", state_dir))
+            self.assertEqual(list(state_dir.iterdir()), [])
 
 
 if __name__ == "__main__":

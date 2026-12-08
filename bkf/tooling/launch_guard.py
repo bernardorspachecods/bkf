@@ -3,6 +3,10 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import time
+from pathlib import Path
+
+from hook_events import _prune, _state
 
 WRAPPERS = {"bash", "sh", "zsh", "env", "nohup", "time", "exec", "command", "setsid"}
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
@@ -25,6 +29,12 @@ AGY_REASON = (
     "must not use IsDaemon: true, must not be backgrounded by hand (nohup, a trailing &, a subshell), "
     "must not sit in a loop, xargs or parallel, and must start one launcher only: put every brief of a wave "
     "in that one `bkf unit launch` call, which runs them in parallel, never one call per brief."
+)
+LAUNCH_WINDOW = 3.0
+SPLIT_REASON = (
+    "Another `bkf unit launch` of this session started seconds ago and is already running. "
+    "A wave is one call with every brief (`bkf unit launch agy <brief> <brief> ...`), "
+    "so put the briefs not in that call together in one new call."
 )
 
 
@@ -129,23 +139,56 @@ def _fanout_launch(args: list[str]) -> bool:
     return False
 
 
-def _launch(words: list[str]) -> bool:
+def _launch(words: list[str]) -> str | None:
     found = _program(words)
     if found is None:
-        return False
+        return None
     name, args = found
     if HELP & set(args):
-        return False
+        return None
     if name == "codex":
-        return bool(args) and args[0] == "exec"
+        return "codex" if args and args[0] == "exec" else None
     if name == "bkf":
-        return args[:2] == ["unit", "launch"]
+        return "bkf" if args[:2] == ["unit", "launch"] else None
     if name in FANOUT:
-        return _fanout_launch(args)
-    return False
+        return "fanout" if _fanout_launch(args) else None
+    return None
 
 
-def check(data: dict) -> dict | None:
+def _deny(reason: str, agy: bool) -> dict:
+    if agy:
+        return {"decision": "deny", "reason": reason}
+    return {"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": reason,
+    }}
+
+
+def _check_window(data: dict, agy: bool, state_dir: Path | None) -> dict | None:
+    session_id = data.get("conversationId" if agy else "session_id", "")
+    if not isinstance(session_id, str) or not session_id.strip():
+        return None
+    state_path = _state(session_id, "launch", state_dir)
+    now = time.time()
+    previous: float | None = None
+    try:
+        if state_path.exists():
+            previous = float(state_path.read_text(encoding="utf-8").strip())
+    except (OSError, UnicodeError, ValueError):
+        previous = None
+    try:
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(f"{now}\n", encoding="utf-8")
+        _prune(state_path.parent)
+    except OSError:
+        return None
+    if previous is not None and now - previous < LAUNCH_WINDOW:
+        return _deny(SPLIT_REASON, agy)
+    return None
+
+
+def check(data: dict, state_dir: Path | None = None) -> dict | None:
     agy = is_agy(data)
     if agy:
         call = agy_tool_call(data)
@@ -166,11 +209,11 @@ def check(data: dict) -> dict | None:
     for line in _without_heredoc_bodies(command).replace("\\\n", " ").split("\n"):
         segments.extend(_segments(line))
     segments = _expand_shell_strings(segments)
-    launches = [index for index, (words, _) in enumerate(segments) if _launch(words)]
+    launches = [(index, kind) for index, (words, _) in enumerate(segments) if (kind := _launch(words)) is not None]
     if not launches:
         return None
     by_hand = len(launches) > 1
-    for index in launches:
+    for index, _ in launches:
         words, separator = segments[index]
         if "nohup" in [os.path.basename(word) for word in words[:3]] or separator == "&":
             by_hand = True
@@ -181,13 +224,12 @@ def check(data: dict) -> dict | None:
         by_hand = True
     if agy:
         wait_ms = tool_input.get("WaitMsBeforeAsync")
-        if tool_input.get("IsDaemon") is not True and type(wait_ms) is int and wait_ms <= 1000 and not by_hand:
-            return None
-        return {"decision": "deny", "reason": AGY_REASON}
-    if tool_input.get("run_in_background") is True and not by_hand:
+        allowed = tool_input.get("IsDaemon") is not True and type(wait_ms) is int and wait_ms <= 1000 and not by_hand
+        if not allowed:
+            return _deny(AGY_REASON, True)
+    else:
+        if not (tool_input.get("run_in_background") is True and not by_hand):
+            return _deny(REASON, False)
+    if launches[0][1] != "bkf":
         return None
-    return {"hookSpecificOutput": {
-        "hookEventName": "PreToolUse",
-        "permissionDecision": "deny",
-        "permissionDecisionReason": REASON,
-    }}
+    return _check_window(data, agy, state_dir)
