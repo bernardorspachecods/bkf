@@ -20,7 +20,7 @@ You are the coordinator; a unit's author is its implementer. You may hold any ot
    | You are | Implementer | Reviewer |
    | --- | --- | --- |
    | Claude | a Haiku subagent, effort `medium` | you |
-   | `agy` | Hydrogen, effort `medium`, through `bkf unit launch agy` ([launch](codex-launch.md)) | you |
+   | `agy` | Hydrogen, effort `medium`, through `bkf unit launch agy` ([launch](launch.md)) | you |
 
    A unit that only reads and reports takes the model that [reviews the briefs](plan.md) as its implementer: a Sonnet subagent, effort `high` (Hydrogen, effort `high`, when you are `agy`).
 
