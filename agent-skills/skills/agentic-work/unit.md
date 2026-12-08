@@ -22,6 +22,8 @@ You are the coordinator; a unit's author is its implementer. You may hold any ot
    | Claude | a Haiku subagent, effort `medium` | you |
    | `agy` | Hydrogen, effort `medium`, through `bkf unit launch agy` ([launch](codex-launch.md)) | you |
 
+   In a repository whose [`bkf.json`](../../../bkf/tooling/bkf-json.md) declares `cell`, a Claude implementer is `bkf unit launch claude` (Haiku, effort `medium`, in a cell), never a subagent: a subagent runs on the Mac with the session's permissions. A reading unit's model and effort go to the same launch. The reviewer is unchanged. Launch it as [codex-launch.md](codex-launch.md) says.
+
    A unit that only reads and reports takes the model that [reviews the briefs](plan.md) as its implementer: a Sonnet subagent, effort `high` (Hydrogen, effort `high`, when you are `agy`).
 
    As the reviewer, run `bkf unit check <brief> --gate-only`, judge the diff as the [review guide](roles/agentic-work-review.md) says, and record it with `bkf unit verdict`.

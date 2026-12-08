@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path, PurePosixPath
 
 from bkf_common import DECLARATION_NAME
+from unit_agent import BACKENDS
 from unit_errors import RunError
 from unit_gate import _stop_group
 
@@ -23,7 +24,7 @@ _SNAPSHOT_IDENTITY = {
     "GIT_COMMITTER_EMAIL": "plan-run@localhost",
 }
 
-_ALLOWED_AGENTS = ("codex", "claude")
+AGENT_KITS = tuple(backend.kit for backend in BACKENDS.values() if backend.kit)
 _GONE_MARKERS = ("not found", "no such", "does not exist", "already gone")
 
 
@@ -59,13 +60,13 @@ def declaration_at(checkout: str, tree: str) -> dict | None:
 
 
 def _validate_agents(raw: dict) -> list[str]:
-    agents = raw.get("agents", ["codex", "claude"])
+    agents = raw.get("agents", list(AGENT_KITS))
     if not isinstance(agents, list) or not agents:
         raise RunError("cell.agents must be a non-empty list")
     seen: set[str] = set()
     for agent in agents:
-        if not isinstance(agent, str) or agent not in _ALLOWED_AGENTS:
-            raise RunError(f"cell.agents entries must be one of {_ALLOWED_AGENTS}")
+        if not isinstance(agent, str) or agent not in AGENT_KITS:
+            raise RunError(f"cell.agents entries must be one of {AGENT_KITS}")
         if agent in seen:
             raise RunError(f"cell.agents must not contain duplicate {agent!r}")
         seen.add(agent)

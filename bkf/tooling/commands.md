@@ -31,6 +31,7 @@ tags: [bkf, tooling, installation, validation, map-inventory]
 | Create, approve, list or report agentic-work plans, and write their decisions and Resume | [bkf plan](#bkf-plan) |
 | Queue a session's branch to land on the target, one at a time | [bkf merge](#bkf-merge) |
 | Begin, gate, check and record the units of an agentic-work run | [bkf unit](#bkf-unit) |
+| Build or check the warm cell templates of a repository, ahead of the first launch | [bkf cell](#bkf-cell) |
 
 ## Install
 
@@ -1160,14 +1161,31 @@ with subcommands `begin`, `gate`, `check`,
 `worktree`, `integrate`, `discard`, `verdict` and `launch`. Each subcommand does what its one
 line of `bkf unit --help` says. Exit codes: `0` pass, `1` back, `2` escalate, `3` error.
 `--dir` defaults to `<plan>/units` for a brief in `<plan>/briefs/`. `verdict` records the
-coordinator's decision on the latest round. `bkf unit launch <agy|codex> <brief>... [--dir DIR] [--unit NAME] [--model MODEL] [--effort EFFORT]`
-launches a delegated `agy` or `codex` implementer after `begin` or `worktree`; given several
+coordinator's decision on the latest round. `bkf unit launch <agy|codex|claude> <brief>... [--dir DIR] [--unit NAME] [--model MODEL] [--effort EFFORT]`
+launches a delegated `agy`, `codex` or `claude` implementer after `begin` or `worktree`; when the base `bkf.json` declares `cell`, `codex` and `claude` run in a cell instead (`claude` only there); given several
 briefs, it runs their agents in parallel, each in its own worktree, ends when all have, prints
 `<unit>: exit <code>, launch <folder>` per unit and exits 1 when any agent failed (3 on an error). It records runs
 under `<unit>/launches/<N>/`, appends prior `problems.md` on `back` retries, ends an agent that writes nothing for `BKF_AGENT_STALL_TIMEOUT` seconds (default 1200, while no bridge request runs) with exit 124 noted `stalled`, and sets up
 `.plan-porteiro/ponte` for gates and the `bkf.json` bridge. Give brief paths as absolute paths, because
 implementers run `gate` from their worktree. The flow itself is in the skill's
 `conversation-run.md`.
+
+## bkf cell
+
+`bkf cell build [--repo DIR] [--agent codex|claude]` builds the warm template of each agent listed in the `cell`
+section of the repository's `bkf.json` (or only the one named by `--agent`) at the repository's `HEAD`, so that the
+first cell launch does not pay for the build. `DIR` defaults to the current folder's repository. A template that
+already exists is reused. It prints `template: <tag> (built)` or `template: <tag> (present)` per agent, then
+`logs: <folder>`, where the folder is `~/.cache/bkf/cell-build/<UTC timestamp YYYYmmddTHHMMSSZ>` and holds the
+setup command logs. `bkf cell status [--repo DIR]` prints `template: <tag> (present)` or `template: <tag> (missing)`
+per agent for `HEAD`, and builds nothing.
+
+A template holds the agent, the toolchain and the dependency store that the `cell` section sets up. It holds no
+checkout and no secrets. It is rebuilt when the `cell` section, the agent kit or a `key` file changes, because the
+tag changes with them. Both subcommands print `cell: not declared` when the repository's `HEAD` declares no `cell`:
+`build` exits `2` with it on standard error, and `status` exits `0`. Exit codes: `0` done, `2` not declared (build
+only), `3` error, such as a failing setup command, whose message names its log, or an agent that `cell.agents` does
+not list. Errors go to standard error starting `bkf cell: `.
 
 ## bkf merge
 

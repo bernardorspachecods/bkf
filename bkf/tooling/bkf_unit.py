@@ -35,8 +35,8 @@ import unit_review
 from unit_checkout import add_worktree, prepare_tree, remove_worktree
 from unit_diffbase import make_patch, snapshot_base, snapshot_commit, write_base
 from unit_errors import RunError
-from unit_gate import gate_commands, run_gate
-from unit_receipt import forget_receipt, receipt_gate_file, receipt_passes, write_receipt
+from unit_gate import gate_commands
+from unit_receipt import forget_receipt, receipt_gate_file, receipt_passes, run_unit_gate, write_receipt
 from unit_reviewer import run_review
 
 PASS, BACK, ESCALATE, ERROR = 0, 1, 2, 3
@@ -531,7 +531,7 @@ def check(args):
         gate_file = receipt_gate_file(unit_dir)
         gate_text = "pass (receipt, {0} command(s))".format(len(commands))
     elif commands:
-        data = run_gate(checkout, unit_review.gate_timeout(), str(round_dir / "gate"), commands)
+        data = run_unit_gate(unit_dir, checkout, unit_review.gate_timeout(), str(round_dir / "gate"), commands)
         gate_file = round_dir / "gate" / "gate.md"
         if data["red"]:
             forget_receipt(unit_dir)
@@ -602,7 +602,7 @@ def _parser(prog):
         "integrate": "three-way merge a unit's worktree into the main checkout's working files",
         "discard": "remove a unit's worktree and keep its evidence",
         "verdict": "record the coordinator's verdict on the unit's latest round",
-        "launch": "launch an agy or codex implementation agent for the unit",
+        "launch": "launch an agy, codex or claude implementation agent for the unit",
     }
     for name, description in descriptions.items():
         sub = commands.add_parser(name, help=description, description=description)
@@ -613,7 +613,7 @@ def _parser(prog):
                           "Exits 0 for a clean merge, 1 with paths in conflicts.txt for conflicts, "
                           "or 3 on error. Run from the checkout that created the unit.")
         if name == "launch":
-            sub.add_argument("agent", choices=("agy", "codex"), help="implementation agent to launch")
+            sub.add_argument("agent", choices=tuple(unit_agent.BACKENDS), help="implementation agent to launch")
             sub.add_argument("brief", nargs="+", help="one brief, or every brief of a wave: they run in parallel "
                                                       "and the command ends when all of them have")
         else:

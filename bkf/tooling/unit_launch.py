@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -15,10 +16,14 @@ import unit_review
 from bkf_common import DECLARATION_NAME
 from unit_agent import STALLED_EXIT, get_backend, stall_seconds
 from unit_bridge import porteiro
+from unit_cell import cell_config
+from unit_cell_patch import apply_patch
+from unit_cell_template import open_cell
 from unit_diffbase import snapshot_tree
 from unit_errors import RunError
 from unit_gate import gate_commands
 from unit_inject import InjectionError, inject_rules
+from unit_receipt import write_receipt
 
 WAVE_ERROR = 3
 _GROUP_GRACE_SECONDS = 5.0
@@ -155,27 +160,54 @@ def _append_section(text: str, section: str) -> str:
     return text + section
 
 
+def _cell_where(has_gate: bool) -> str:
+    text = (
+        "\n## Where you run\n\n"
+        "You run inside an isolated Linux virtual machine, with the repository at /home/agent/work. "
+        "Host paths in this brief do not exist here; read them as paths inside the repository. "
+        "Every command of the repository works here, databases and Docker included, and the web is open. "
+        "There is no `.plan-porteiro/ponte`. "
+    )
+    if has_gate:
+        text += (
+            "Run the brief's gate commands yourself before you finish and fix what fails. "
+            "After you hand back, the launcher runs the gate again in a fresh machine and writes the receipt the reviewer uses. "
+        )
+    return text + "Do not commit, stage, stash or reset.\n"
+
+
+def _cell_guide() -> str:
+    text = (Path(unit_review.guides_path()) / "agentic-work-implementation.md").read_text(encoding="utf-8")
+    return text if text.endswith("\n") else text + "\n"
+
+
 def _build_prompt(
     brief_path: Path,
     unit_dir: Path,
     launch_dir: Path,
     has_gate: bool,
     has_bridge: bool,
+    cell_guide: str | None = None,
 ) -> Path:
     text = brief_path.read_text(encoding="utf-8")
-    guides = unit_review.guides_path()
-    text = _append_section(
-        text,
-        "\n---\n## Role\n"
-        f"Open and follow the role guide: {guides}/agentic-work-implementation.md (read-only). "
-        "It says how to work inside the brief and what to verify before you hand over.\n",
-    )
+    if cell_guide is None:
+        guides = unit_review.guides_path()
+        role = (
+            "\n---\n## Role\n"
+            f"Open and follow the role guide: {guides}/agentic-work-implementation.md (read-only). "
+            "It says how to work inside the brief and what to verify before you hand over.\n"
+        )
+    else:
+        role = "\n---\n## Role\n" + cell_guide
+    text = _append_section(text, role)
     problems = _previous_problems(unit_dir)
     if problems is not None:
         if not problems.endswith("\n"):
             problems += "\n"
         text = _append_section(text, f"\n## Previous review problems\n\n{problems}")
-    if has_gate:
+    if cell_guide is not None:
+        text = _append_section(text, _cell_where(has_gate))
+    if cell_guide is None and has_gate:
         text = _append_section(
             text,
             "\n## Gate receipt\n\n"
@@ -183,7 +215,7 @@ def _build_prompt(
             "It runs outside your sandbox and writes the proof the reviewer uses instead of running the gate again.\n"
             "Any edit after it makes that proof stale, so run it again then.\n",
         )
-    if has_bridge:
+    if cell_guide is None and has_bridge:
         text = _append_section(
             text,
             "\n## Command bridge\n\n"
@@ -303,6 +335,86 @@ def run_wave(agent: str, units: list[tuple[str | Path, Path, str, object]], mode
     return WAVE_ERROR if errored else int(failed)
 
 
+def _apply_cell_patch(checkout: str, patch: bytes, launch_dir: Path) -> str | None:
+    try:
+        apply_patch(checkout, patch)
+    except RunError as error:
+        message = str(error)
+        (launch_dir / "refused.txt").write_text(message + "\n", encoding="utf-8")
+        return message
+    return None
+
+
+def _run_cell(
+    agent: str,
+    backend,
+    brief_path: Path,
+    unit_dir: Path,
+    checkout: str,
+    base: str,
+    notes,
+    model: str,
+    effort: str,
+) -> tuple[int, Path]:
+    if shutil.which("sbx") is None:
+        raise RunError("sbx not found")
+    commands = gate_commands([str(brief_path)])
+    number, launch_dir = _next_launch_dir(unit_dir)
+    prompt_path = _build_prompt(
+        brief_path,
+        unit_dir,
+        launch_dir,
+        has_gate=bool(commands),
+        has_bridge=False,
+        cell_guide=_cell_guide(),
+    )
+    events_path = launch_dir / "events.jsonl"
+    stderr_path = launch_dir / "stderr.log"
+    last_message_path = launch_dir / "last-message.md"
+    command = shlex.join(backend.cell_command(model, effort, unit_review.codex_tier()))
+
+    with open_cell(
+        checkout, snapshot_tree(checkout), base, str(launch_dir / "cell"), kit=backend.kit, prefix="bkf-unit"
+    ) as (cell, _):
+        process = cell.run(
+            command,
+            str(events_path),
+            str(stderr_path),
+            env={"BKF_DELEGATED": "1"},
+            stdin_path=str(prompt_path),
+        )
+        try:
+            code, stalled = wait_for_agent(process, [events_path, stderr_path])
+        except BaseException:
+            _end_group(process)
+            raise
+        if backend.cell_last_message is not None:
+            cell.copy_out(backend.cell_last_message, str(last_message_path))
+        else:
+            backend.finish(events_path, last_message_path)
+        patch = cell.diff()
+        (launch_dir / "cell.patch").write_bytes(patch)
+        refused = _apply_cell_patch(checkout, patch, launch_dir)
+
+    (launch_dir / "exit").write_text(f"{code}\n", encoding="utf-8")
+    _write_diffstat(checkout, unit_dir / "base", launch_dir / "diffstat.txt")
+    receipt = None
+    if commands and code == 0 and refused is None:
+        receipt = write_receipt(unit_dir, checkout, commands, unit_review.gate_timeout())
+    note = f"launch {number}: {agent} {model} {effort} exit={code}"
+    if stalled:
+        note += " stalled"
+    note += " cell"
+    if receipt is not None:
+        note += " receipt=pass" if receipt["red"] == 0 else " receipt=fail"
+    if refused is not None:
+        note += " patch refused"
+    notes.note(note)
+    if refused is not None:
+        raise RunError(f"cell patch refused, nothing applied ({launch_dir / 'refused.txt'}):\n{refused}")
+    return code, launch_dir
+
+
 def _launch(
     agent: str,
     brief: str | Path,
@@ -318,13 +430,31 @@ def _launch(
     backend_class = get_backend(agent)
     if backend_class is None:
         raise RunError(f"backend not implemented: {agent}")
-    if not backend_class.host_launch:
-        raise RunError(f"{agent} runs only in a cell")
-    if shutil.which(backend_class.executable) is None:
-        raise RunError(f"{backend_class.executable} not found")
+    backend = backend_class()
 
-    model = model or backend_class.default_model
-    effort = effort or backend_class.default_effort
+    base = (unit_dir / "base").read_text(encoding="utf-8").strip()
+    config = cell_config(checkout, base) if base else None
+    if config is not None and backend.kit is not None and backend.kit in config["agents"]:
+        return _run_cell(
+            agent,
+            backend,
+            brief_path,
+            unit_dir,
+            checkout,
+            base,
+            notes,
+            model or backend.default_model,
+            effort or backend.default_effort,
+        )
+    if not backend.host_launch:
+        if config is None:
+            raise RunError(f"{agent} runs only in a cell, and {checkout} declares no cell in bkf.json")
+        raise RunError(f"{agent} runs only in a cell, and cell.agents {config['agents']} does not list it")
+    if shutil.which(backend.executable) is None:
+        raise RunError(f"{backend.executable} not found")
+
+    model = model or backend.default_model
+    effort = effort or backend.default_effort
 
     commands = gate_commands([str(brief_path)])
     has_bridge = _has_bridge(checkout, unit_dir / "base")
