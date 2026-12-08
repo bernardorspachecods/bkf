@@ -42,6 +42,16 @@ For optional vector and hybrid search, install the `embeddings` extra with
 
    Expected result: both checks succeed.
 
+## Optional: bkfhand
+
+Link the [bkfhand](/bkfhand/design.md) launcher from the repository root:
+
+```sh
+ln -s "$PWD/bkfhand/bkfhand" ~/.local/bin/bkfhand
+```
+
+Expected result: `bkfhand --version` prints the Claude Code version.
+
 ## Optional: hooks
 
 4. Preview hook installation:
