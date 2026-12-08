@@ -1,16 +1,12 @@
 ---
 bkf: document
-description: Documents the harness engine's commands, exit codes and environment variables, and how to run its tests; read it when you change how agents, gates, injection or workflow definitions run.
+description: Legacy harness engine, used by no skill and no bkf command, kept until it is reused or deleted; bkf's unit engine started as a copy of part of it.
 tags: [harness]
 ---
 
 # Harness
 
-The standard-library Python engine that the run scripts of the `agentic-work` skill calls through the `harness` function in [lib.sh](/agent-skills/harness/scripts/lib.sh), and that the agentic-work [agent launcher](/agent-skills/skills/agentic-work/codex-launch.md) uses to launch one agent. The engine knows no workflow by name: `run DEFINITION` loads a definition file that a skill owns (`skills/<name>/scripts/<name>.py`) and runs it. Run any command by hand with `PYTHONPATH=<repo>/agent-skills/harness python3 -m harness ...`.
-
-## Agents
-
-`BACKENDS` in [agent.py](/agent-skills/harness/harness/agent.py) is the one registry of agents, holding each agent's defaults, host command, cell command, and last-message handling. Adding an agent means adding a backend class there.
+Legacy standard-library Python engine, used by no skill and no `bkf` command, kept until it is reused or deleted; `bkf`'s unit engine started as a copy of part of it. The engine knows no workflow by name: `run DEFINITION` loads a workflow definition and runs it. Run any command by hand with `PYTHONPATH=<repo>/agent-skills/harness python3 -m harness ...`. [delegate-run.sh](/agent-skills/harness/scripts/delegate-run.sh) is the legacy standalone launcher script, calling `harness` through [lib.sh](/agent-skills/harness/scripts/lib.sh).
 
 ## Commands
 
@@ -23,10 +19,6 @@ The standard-library Python engine that the run scripts of the `agentic-work` sk
 - `run DEFINITION ...` runs a workflow definition under `workflows/` on the engine.
 - The interactive sessions of the `handoff` skill are not run by the engine: `bkf launch` opens each one as a session (see [`bkf launch`](/bkf/tooling/commands.md#bkf-launch)). `--delegated` there sets `BKF_DELEGATED=1` in the session, like the agents `agent run` starts; `handoff` does not use it.
 
-## Cells
-
-A cell is an isolated Docker Sandboxes microVM (`sbx`) with no host mount and no host secrets: code goes in as a git bundle and changes come out as a text diff. The module `harness/cell.py` drives `sbx` through `SbxRuntime` and reads the `cell` section of [`bkf.json`](/bkf/tooling/bkf-json.md). A repository opts in with that section: `version` (must be 1), `agents` (the sbx agent kits, `codex` and/or `claude`, one template each; the first also serves gates; default both), `setup` (shell commands that warm the template, default none), `key` (repository paths whose content, with the section itself, keys the template; default none), `cpus` (default 8) and `memory` (`<n>m` or `<n>g`, default `8g`).
-
 ## Tests
 
-Run the Python tests with `PYTHONPATH=agent-skills/harness python3 -m unittest discover -s agent-skills/harness/tests`, and the shell test [test-inject.sh](/agent-skills/harness/tests/test-inject.sh) with `bash`. Each workflow skill keeps its own tests in its `tests/` folder (see the skill's `SKILL.md`). The end-to-end check of the agent CLI (task, launch, hooks, delegate, merge queue, plan run, the bkf suites) is [e2e-agent-cli.sh](/agent-skills/tests/e2e-agent-cli.sh), run with `bash` in a sandbox.
+Run the Python tests with `PYTHONPATH=agent-skills/harness python3 -m unittest discover -s agent-skills/harness/tests`, and the shell tests [test-inject.sh](/agent-skills/harness/tests/test-inject.sh) and [test-delegate-run.sh](/agent-skills/harness/tests/test-delegate-run.sh) with `bash`.

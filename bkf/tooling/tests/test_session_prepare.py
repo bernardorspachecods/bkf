@@ -177,15 +177,14 @@ class PrepareTests(unittest.TestCase):
         self.assertNotIn("Log:", text)
 
     def test_failed_attempt_that_left_no_gate_json_is_not_retried(self) -> None:
-        fake = self.root / "gateless-harness"
-        (fake / "harness").mkdir(parents=True)
-        (fake / "harness" / "__init__.py").write_text("", encoding="utf-8")
-        (fake / "harness" / "__main__.py").write_text(
+        fake = self.root / "gateless-tooling"
+        fake.mkdir(parents=True)
+        (fake / "unit_prepare.py").write_text(
             'import sys\nsys.stderr.write("the preparation stopped before its commands\\n")\n'
             'sys.exit(0 if sys.argv[1] == "launch-declared" else 1)\n', encoding="utf-8",
         )
         self.declare(declaration(["true"]))
-        with patch.object(session_prepare, "HARNESS_DIR", fake):
+        with patch.object(session_prepare, "TOOLING_DIR", fake):
             status, output, _ = self.run_prepare("--dir", str(self.repo))
         self.assertEqual((status, output, self.waits), (1, "", []))
         text = self.notice_of().read_text(encoding="utf-8")
@@ -199,27 +198,26 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("worktree.launch must be true or false", self.notice_of().read_text(encoding="utf-8"))
 
-    def test_missing_harness_is_a_failure_with_a_notice(self) -> None:
+    def test_missing_tooling_is_a_failure_with_a_notice(self) -> None:
         self.declare(declaration(["test -f file.txt"]))
         missing = self.root / "nowhere"
-        with patch.object(session_prepare, "HARNESS_DIR", missing):
+        with patch.object(session_prepare, "TOOLING_DIR", missing):
             self.assertTrue(session_prepare.declared(str(self.repo)))
             status, _, _ = self.run_prepare("--dir", str(self.repo))
         self.assertEqual(status, 1)
-        self.assertIn(f"the harness folder is missing: {missing}", self.notice_of().read_text(encoding="utf-8"))
+        self.assertIn(f"the bkf tooling folder is missing: {missing}", self.notice_of().read_text(encoding="utf-8"))
 
-    def test_harness_that_crashes_is_a_failure_never_nothing_declared(self) -> None:
-        fake = self.root / "fake-harness"
-        (fake / "harness").mkdir(parents=True)
-        (fake / "harness" / "__init__.py").write_text("", encoding="utf-8")
-        (fake / "harness" / "__main__.py").write_text('raise RuntimeError("the harness crashed")\n', encoding="utf-8")
+    def test_unit_prepare_that_crashes_is_a_failure_never_nothing_declared(self) -> None:
+        fake = self.root / "fake-tooling"
+        fake.mkdir(parents=True)
+        (fake / "unit_prepare.py").write_text('raise RuntimeError("unit_prepare crashed")\n', encoding="utf-8")
         self.declare(declaration(["true"]))
-        with patch.object(session_prepare, "HARNESS_DIR", fake):
+        with patch.object(session_prepare, "TOOLING_DIR", fake):
             self.assertTrue(session_prepare.declared(str(self.repo)))
             status, output, _ = self.run_prepare("--dir", str(self.repo))
         self.assertEqual((status, output), (1, ""))
         text = self.notice_of().read_text(encoding="utf-8")
-        self.assertIn("What happened: RuntimeError: the harness crashed.", text)
+        self.assertIn("What happened: RuntimeError: unit_prepare crashed.", text)
 
     def test_repository_with_its_own_json_and_harness_folder_runs_the_real_harness(self) -> None:
         json_module = 'raise SystemExit("the repository json.py was imported")\n'
@@ -238,7 +236,7 @@ class PrepareTests(unittest.TestCase):
         self.assertFalse(self.notice_of().exists())
 
     def test_declared_is_false_for_no_declaration_and_for_launch_false(self) -> None:
-        with patch.object(session_prepare, "_harness", side_effect=AssertionError("the harness ran")):
+        with patch.object(session_prepare, "_run_prepare", side_effect=AssertionError("unit_prepare ran")):
             self.assertFalse(session_prepare.declared(str(self.repo)))
         self.declare(declaration(["true"], launch=False))
         self.assertFalse(session_prepare.declared(str(self.repo)))
@@ -253,9 +251,9 @@ class PrepareTests(unittest.TestCase):
         sub.mkdir()
         self.assertTrue(session_prepare.declared(str(sub)))
 
-    def test_declared_reads_plan_run_json_when_bkf_json_is_absent(self) -> None:
+    def test_declared_treats_plan_run_json_alone_as_undeclared(self) -> None:
         self.declare(declaration(["true"]), name=".plan-run.json")
-        self.assertTrue(session_prepare.declared(str(self.repo)))
+        self.assertFalse(session_prepare.declared(str(self.repo)))
 
     def test_declared_prefers_bkf_json_when_both_exist(self) -> None:
         self.declare(declaration(["true"]), name=".plan-run.json")
@@ -300,7 +298,7 @@ class PrepareTests(unittest.TestCase):
     def test_declared_is_false_for_an_empty_folder_that_is_not_a_repository(self) -> None:
         plain = self.root / "plain"
         plain.mkdir()
-        with patch.object(session_prepare, "_harness", side_effect=AssertionError("the harness ran")):
+        with patch.object(session_prepare, "_run_prepare", side_effect=AssertionError("unit_prepare ran")):
             self.assertFalse(session_prepare.declared(str(plain)))
 
     def test_command_with_quotes_spaces_and_dollar_runs_verbatim(self) -> None:
@@ -351,13 +349,13 @@ class PrepareTests(unittest.TestCase):
         self.assertNotIn("Log:", text)
         self.assertNotIn(str(old_log), text)
 
-    def declared_in_a_process(self, harness: Path | None = None) -> subprocess.CompletedProcess[str]:
+    def declared_in_a_process(self, tooling: Path | None = None) -> subprocess.CompletedProcess[str]:
         script = (
             "import sys\nfrom pathlib import Path\nimport session_prepare\n"
-            "if len(sys.argv) > 2:\n    session_prepare.HARNESS_DIR = Path(sys.argv[2])\n"
+            "if len(sys.argv) > 2:\n    session_prepare.TOOLING_DIR = Path(sys.argv[2])\n"
             "print(session_prepare.declared(sys.argv[1]))\n"
         )
-        arguments = [sys.executable, "-c", script, str(self.repo), *([str(harness)] if harness else [])]
+        arguments = [sys.executable, "-c", script, str(self.repo), *([str(tooling)] if tooling else [])]
         return subprocess.run(
             arguments, capture_output=True, text=True, cwd=str(self.root), check=False,
             env={**os.environ, "PYTHONPATH": str(TOOLING)},
@@ -368,11 +366,10 @@ class PrepareTests(unittest.TestCase):
         result = self.declared_in_a_process()
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "True\n", ""))
 
-    def test_declared_writes_nothing_to_its_streams_for_a_harness_that_prints_on_both(self) -> None:
-        fake = self.root / "noisy-harness"
-        (fake / "harness").mkdir(parents=True)
-        (fake / "harness" / "__init__.py").write_text("", encoding="utf-8")
-        (fake / "harness" / "__main__.py").write_text(
+    def test_declared_writes_nothing_to_its_streams_for_unit_prepare_that_prints_on_both(self) -> None:
+        fake = self.root / "noisy-tooling"
+        fake.mkdir(parents=True)
+        (fake / "unit_prepare.py").write_text(
             'import sys\nprint("to stdout")\nprint("to stderr", file=sys.stderr)\nsys.exit(2)\n', encoding="utf-8",
         )
         self.declare(declaration(["true"]))

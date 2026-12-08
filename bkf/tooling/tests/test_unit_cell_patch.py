@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from harness.cell_patch import apply_patch
-from harness.engine.run import RunError
+from unit_cell_patch import apply_patch
+from unit_errors import RunError
 
 
 class CellPatchTests(unittest.TestCase):

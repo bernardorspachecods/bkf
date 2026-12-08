@@ -370,12 +370,12 @@ class CommentsTests(unittest.TestCase):
 
         self.assertEqual([f.path for f in find_comments(self.root)], ["src/b.py"])
 
-    def test_skip_setting_falls_back_to_plan_run_json(self) -> None:
+    def test_plan_run_json_alone_is_ignored(self) -> None:
         self.write(".plan-run.json", json.dumps({"comments": {"skip": ["gen/**"]}}))
         self.write("gen/a.py", "# generated\n")
         self.write("src/b.py", "# kept\n")
 
-        self.assertEqual([f.path for f in find_comments(self.root)], ["src/b.py"])
+        self.assertEqual([f.path for f in find_comments(self.root)], ["gen/a.py", "src/b.py"])
 
     def test_bkf_json_wins_when_both_exist(self) -> None:
         self.write(".plan-run.json", json.dumps({"comments": {"skip": ["gen/**"]}}))

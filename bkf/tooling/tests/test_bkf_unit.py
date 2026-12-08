@@ -12,7 +12,6 @@ from pathlib import Path
 
 TOOLING = Path(__file__).resolve().parents[1]
 CLI = TOOLING / "bkf_cli.py"
-PLAN_UNIT = TOOLING.parents[1] / "agent-skills" / "skills" / "agentic-work" / "scripts" / "plan-unit.sh"
 GIT_IDENTITY = ["-c", "user.email=unit@example.invalid", "-c", "user.name=test", "-c", "commit.gpgsign=false"]
 
 
@@ -109,29 +108,17 @@ class BkfUnitTests(unittest.TestCase):
             cwd=self.repo, capture_output=True, text=True, env=self.env, check=False,
         )
 
-    def run_plan_unit(self, *arguments: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [str(PLAN_UNIT), *arguments, str(self.brief), "--dir", str(self.out)],
-            cwd=self.repo, capture_output=True, text=True, env=self.env, check=False,
-        )
+    def test_default_guides_path_resolves_to_roles(self) -> None:
+        import unit_review
 
-    def begin_and_gate(self, runner) -> list[tuple[int, list[str]]]:
-        shutil.rmtree(self.out, ignore_errors=True)
-        steps = []
-        for command in ("begin", "gate"):
-            result = runner(command)
-            unit = self.out / "unit"
-            names = sorted(str(path.relative_to(unit)) for path in unit.rglob("*") if path.is_file())
-            steps.append((result.returncode, names))
-        return steps
-
-    def test_begin_and_gate_match_plan_unit(self) -> None:
-        for gate in ("test -f seed.txt", "test -f missing.txt"):
-            with self.subTest(gate=gate):
-                self.write_brief(gate)
-                expected = self.begin_and_gate(self.run_plan_unit)
-                actual = self.begin_and_gate(lambda command: self.run_bkf_unit(command))
-                self.assertEqual(actual, expected)
+        previous = os.environ.pop("PLAN_GUIDES", None)
+        try:
+            expected = (TOOLING.parents[1] / "agent-skills" / "skills" / "agentic-work" / "roles").resolve()
+            self.assertEqual(Path(unit_review.guides_path()).resolve(), expected)
+            self.assertTrue((Path(unit_review.guides_path()) / "agentic-work-review.md").is_file())
+        finally:
+            if previous is not None:
+                os.environ["PLAN_GUIDES"] = previous
 
     def test_help_names_bkf_unit_and_lists_verdict_and_launch(self) -> None:
         result = subprocess.run(
@@ -311,11 +298,11 @@ class BkfUnitTests(unittest.TestCase):
         ponte_res2 = json.loads((self.state / "ponte-gate-2.json").read_text(encoding="utf-8"))
         self.assertEqual(ponte_res2["returncode"], 0, ponte_res2)
 
-    def test_launch_bridge_detection_bkf_json_and_plan_run_fallback(self) -> None:
+    def test_launch_bridge_detection_requires_bkf_json(self) -> None:
         self.install_fake("agy", _FAKE_AGY)
         self.brief.write_text("## Result\nCheck bridge.\n", encoding="utf-8")
 
-        for filename in ("bkf.json", ".plan-run.json"):
+        for filename, expected_bridge in (("bkf.json", True), (".plan-run.json", False)):
             with self.subTest(filename=filename):
                 shutil.rmtree(self.out, ignore_errors=True)
                 for candidate in ("bkf.json", ".plan-run.json"):
@@ -333,17 +320,78 @@ class BkfUnitTests(unittest.TestCase):
                 result = self.run_bkf_unit("launch", "agy")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 brief_out = (self.out / "unit" / "launches" / "1" / "brief.md").read_text(encoding="utf-8")
-                self.assertIn("## Command bridge", brief_out)
+                if expected_bridge:
+                    self.assertIn("## Command bridge", brief_out)
+                else:
+                    self.assertNotIn("## Command bridge", brief_out)
 
     def test_launch_refuses_claude_on_host(self) -> None:
         import unit_launch
-        from harness.engine.run import RunError
+        from unit_errors import RunError
 
         self.write_brief("test -f seed.txt")
         self.assertEqual(self.run_bkf_unit("begin").returncode, 0)
         with self.assertRaises(RunError) as error:
             unit_launch._launch("claude", self.brief, self.out / "unit", str(self.repo), None, None, None)
         self.assertEqual(str(error.exception), "claude runs only in a cell")
+
+
+class RequireBackendTests(unittest.TestCase):
+    def _bin_with(self, *names):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        for name in names:
+            path = Path(temp.name) / name
+            path.write_text("#!/bin/sh\n", encoding="utf-8")
+            path.chmod(path.stat().st_mode | 0o111)
+        return temp.name
+
+    def _env(self, bin_dir, backend=None):
+        from unittest import mock
+
+        env = {"PATH": bin_dir}
+        if backend:
+            env["BKF_UNIT_BACKEND"] = backend
+        return mock.patch.dict(os.environ, env, clear=True)
+
+    def test_codex_is_the_default_and_must_be_installed(self):
+        from bkf_unit import require_backend
+        from unit_errors import RunError
+
+        with self._env(self._bin_with()):
+            with self.assertRaises(RunError) as error:
+                require_backend()
+        self.assertEqual(str(error.exception), "codex not found")
+
+    def test_codex_present_passes(self):
+        from bkf_unit import require_backend
+
+        with self._env(self._bin_with("codex")):
+            require_backend()
+
+    def test_claude_backend_does_not_need_codex(self):
+        from bkf_unit import require_backend
+
+        with self._env(self._bin_with("claude"), backend="claude"):
+            require_backend()
+
+    def test_claude_backend_without_claude_is_refused(self):
+        from bkf_unit import require_backend
+        from unit_errors import RunError
+
+        with self._env(self._bin_with("codex"), backend="claude"):
+            with self.assertRaises(RunError) as error:
+                require_backend()
+        self.assertEqual(str(error.exception), "claude not found")
+
+    def test_unknown_backend_is_refused(self):
+        from bkf_unit import require_backend
+        from unit_errors import RunError
+
+        with self._env(self._bin_with("codex"), backend="nothing"):
+            with self.assertRaises(RunError) as error:
+                require_backend()
+        self.assertIn("backend not implemented: nothing", str(error.exception))
 
 
 if __name__ == "__main__":

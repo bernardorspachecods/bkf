@@ -2,7 +2,7 @@ import os
 import re
 import subprocess
 
-from harness.engine.run import RunError
+from unit_errors import RunError
 
 _FORBIDDEN_MODES = {
     "120000": "symlink",

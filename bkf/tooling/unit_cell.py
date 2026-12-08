@@ -9,9 +9,9 @@ import sys
 import tempfile
 from pathlib import Path, PurePosixPath
 
-from .engine.declaration import DECLARATION_NAMES
-from .engine.run import RunError
-from .gate import _stop_group
+from bkf_common import DECLARATION_NAME
+from unit_errors import RunError
+from unit_gate import _stop_group
 
 CELL_HOME = "/home/agent"
 CELL_WORK = "/home/agent/work"
@@ -45,18 +45,17 @@ def declaration_at(checkout: str, tree: str) -> dict | None:
     verify = _git(checkout, ["rev-parse", "--verify", f"{tree}^{{tree}}"])
     if verify.returncode != 0:
         raise RunError(verify.stderr.strip() or f"invalid tree {tree} in {checkout}")
-    for name in DECLARATION_NAMES:
-        result = _git(checkout, ["show", f"{tree}:{name}"])
-        if result.returncode != 0:
-            continue
-        try:
-            data = json.loads(result.stdout)
-        except json.JSONDecodeError as error:
-            raise RunError(f"{name} at {tree} is not valid JSON: {error}") from error
-        if not isinstance(data, dict):
-            raise RunError(f"{name} at {tree} must be a JSON object")
-        return data
-    return None
+    name = DECLARATION_NAME
+    result = _git(checkout, ["show", f"{tree}:{name}"])
+    if result.returncode != 0:
+        return None
+    try:
+        data = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise RunError(f"{name} at {tree} is not valid JSON: {error}") from error
+    if not isinstance(data, dict):
+        raise RunError(f"{name} at {tree} must be a JSON object")
+    return data
 
 
 def _validate_agents(raw: dict) -> list[str]:

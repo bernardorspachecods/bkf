@@ -5,26 +5,17 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-_ROOT = Path(__file__).resolve().parents[2]
-for _folder in (
-    _ROOT / "agent-skills" / "harness",
-    _ROOT / "agent-skills" / "skills" / "agentic-work" / "scripts",
-):
-    if str(_folder) not in sys.path:
-        sys.path.insert(0, str(_folder))
-
-import unit_review  # noqa: E402
-from harness.agent import get_backend  # noqa: E402
-from harness.engine.bridge import porteiro  # noqa: E402
-from harness.engine.declaration import declaration_name  # noqa: E402
-from harness.engine.diffbase import snapshot_tree  # noqa: E402
-from harness.engine.run import RunError  # noqa: E402
-from harness.gate import gate_commands  # noqa: E402
-from harness.inject import InjectionError, inject_rules  # noqa: E402
+import unit_review
+from bkf_common import DECLARATION_NAME
+from unit_agent import get_backend
+from unit_bridge import porteiro
+from unit_diffbase import snapshot_tree
+from unit_errors import RunError
+from unit_gate import gate_commands
+from unit_inject import InjectionError, inject_rules
 
 WAVE_ERROR = 3
 
@@ -64,27 +55,16 @@ def _has_bridge(checkout: str, base_file: Path) -> bool:
     base_sha = base_file.read_text(encoding="utf-8").strip()
     if not base_sha:
         return False
-
-    def exists(name: str) -> bool:
-        result = subprocess.run(
-            ["git", "-C", checkout, "cat-file", "-e", f"{base_sha}:{name}"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-        return result.returncode == 0
-
-    name = declaration_name(exists)
-    if name is None:
-        return False
-    raw = subprocess.run(
-        ["git", "-C", checkout, "show", f"{base_sha}:{name}"],
+    result = subprocess.run(
+        ["git", "-C", checkout, "show", f"{base_sha}:{DECLARATION_NAME}"],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         check=False,
-    ).stdout
+    )
+    if result.returncode != 0:
+        return False
     try:
-        value = json.loads(raw.decode("utf-8"))
+        value = json.loads(result.stdout.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         return False
     return isinstance(value, dict) and isinstance(value.get("bridge"), dict)

@@ -131,10 +131,10 @@ def _git_failure(completed: subprocess.CompletedProcess[bytes], root: Path) -> C
 
 
 def _skip_patterns(root: Path) -> list[str]:
-    path = bkf_common.declaration_path(root)
-    if path is None:
+    name = bkf_common.DECLARATION_NAME
+    path = root / name
+    if not os.path.lexists(path):
         return []
-    name = path.name
     try:
         settings = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:

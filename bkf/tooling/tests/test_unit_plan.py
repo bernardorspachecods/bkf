@@ -1,11 +1,12 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPT = Path(__file__).parents[1] / "scripts" / "plan-unit.sh"
+CLI = Path(__file__).resolve().parents[1] / "bkf_cli.py"
 
 _FAKE_CODEX = '''#!/usr/bin/env python3
 import json, os, pathlib, sys
@@ -54,7 +55,7 @@ class PlanUnitTests(unittest.TestCase):
         self.env = os.environ.copy()
         self.env.update({
             "PATH": str(bin_dir) + os.pathsep + self.env["PATH"], "FAKE_STATE": str(self.state),
-            "PLAN_GUIDES": str(guides), "FAKE_VERDICTS": json.dumps(["pass"]), "HARNESS_BACKEND": "codex",
+            "PLAN_GUIDES": str(guides), "FAKE_VERDICTS": json.dumps(["pass"]), "BKF_UNIT_BACKEND": "codex",
         })
         self.brief = root / "unit.md"
 
@@ -66,7 +67,8 @@ class PlanUnitTests(unittest.TestCase):
 
     def plan_unit(self, *args, cwd=None):
         return subprocess.run(
-            [str(SCRIPT)] + list(args), cwd=cwd or self.repo, env=self.env, capture_output=True, text=True
+            [sys.executable, str(CLI), "unit"] + list(args),
+            cwd=cwd or self.repo, env=self.env, capture_output=True, text=True
         )
 
     def git(self, *args, cwd=None):
@@ -686,23 +688,17 @@ class PlanUnitTests(unittest.TestCase):
     def test_prog_names_the_parser_and_the_error_prefix(self):
         import contextlib
         import io
-        import sys
-
-        scripts = str(SCRIPT.parent)
-        harness = str(SCRIPT.parents[3] / "harness")
-        sys.path[:0] = [scripts, harness]
-        self.addCleanup(lambda: [sys.path.remove(path) for path in (scripts, harness) if path in sys.path])
-        import plan_unit
+        import bkf_unit
 
         helped = io.StringIO()
         with contextlib.redirect_stdout(helped), self.assertRaises(SystemExit):
-            plan_unit.main(["verdict", "--help"], prog="x")
+            bkf_unit.main(["verdict", "--help"], prog="x")
         self.assertIn("usage: x verdict", helped.getvalue())
 
         self.write_brief()
         failed = io.StringIO()
         with contextlib.redirect_stderr(failed):
-            code = plan_unit.main(["begin", str(self.brief)], prog="x")
+            code = bkf_unit.main(["begin", str(self.brief)], prog="x")
         self.assertEqual(code, 3)
         self.assertTrue(failed.getvalue().startswith("x: give --dir"), failed.getvalue())
 

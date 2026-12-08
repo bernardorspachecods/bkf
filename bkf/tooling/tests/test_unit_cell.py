@@ -8,9 +8,9 @@ import tempfile
 import unittest
 from unittest import mock
 
-from harness import cell
-from harness.engine.diffbase import snapshot_tree
-from harness.engine.run import RunError
+import unit_cell as cell
+from unit_diffbase import snapshot_tree
+from unit_errors import RunError
 
 
 class CellTests(unittest.TestCase):
@@ -251,12 +251,19 @@ class CellTests(unittest.TestCase):
             c.remove()
         self._assert_all_calls_have_no_input()
 
-    def test_cell_config_absent_defaults_fallback_and_tree(self):
+    def test_cell_config_absent_defaults_and_tree(self):
         tree_empty = snapshot_tree(str(self.repo))
         self.assertIsNone(cell.declaration_at(str(self.repo), tree_empty))
         self.assertIsNone(cell.cell_config(str(self.repo), tree_empty))
 
         (self.repo / ".plan-run.json").write_text(
+            json.dumps({"cell": {"version": 1}}),
+            encoding="utf-8",
+        )
+        self.assertIsNone(cell.cell_config(str(self.repo), snapshot_tree(str(self.repo))))
+        (self.repo / ".plan-run.json").unlink()
+
+        (self.repo / "bkf.json").write_text(
             json.dumps({"cell": {"version": 1}}),
             encoding="utf-8",
         )

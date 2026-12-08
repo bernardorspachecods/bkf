@@ -15,7 +15,9 @@ def codex_tier():
 
 
 def guides_path():
-    return os.environ.get("PLAN_GUIDES") or str(Path(__file__).resolve().parents[1] / "roles")
+    return os.environ.get("PLAN_GUIDES") or str(
+        Path(__file__).resolve().parents[2] / "agent-skills" / "skills" / "agentic-work" / "roles"
+    )
 
 
 def _read_text(path):
