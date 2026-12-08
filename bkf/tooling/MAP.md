@@ -84,6 +84,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [unit_agent.py](/bkf/tooling/unit_agent.py) — Open it to add an agent or change one's defaults or commands: `BACKENDS` is the one registry of agents.
 - [unit_cell.py](/bkf/tooling/unit_cell.py) — Open it to change how code runs in a cell (an isolated sbx microVM) or the `cell` section of `bkf.json`.
 - [unit_cell_patch.py](/bkf/tooling/unit_cell_patch.py) — Applies a cell's diff to a host checkout after refusing absolute, `..` and `.git` paths and symlink or submodule modes.
+- [unit_cell_template.py](/bkf/tooling/unit_cell_template.py) — Open it to change how a cell's warm template is keyed, built or reused, or how a ready cell is prepared.
 - [session_tmux.py](/bkf/tooling/session_tmux.py) — Opens a window in tmux, iTerm2 or Terminal.app, grouped by repository, and names each repository's session; open it when a window lands in the wrong place.
 - [session_worktree.py](/bkf/tooling/session_worktree.py) — Creates or reuses the git worktree of a task under the main checkout's `.claude/worktrees` and records it on the task.
 - [session_prepare.py](/bkf/tooling/session_prepare.py) — Implements `bkf prepare`; open it when a folder is not prepared, is prepared again, or leaves a notice.

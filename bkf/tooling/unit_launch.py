@@ -4,13 +4,16 @@ import contextlib
 import json
 import os
 import shutil
+import signal
 import subprocess
+import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import unit_review
 from bkf_common import DECLARATION_NAME
-from unit_agent import get_backend
+from unit_agent import STALLED_EXIT, get_backend, stall_seconds
 from unit_bridge import porteiro
 from unit_diffbase import snapshot_tree
 from unit_errors import RunError
@@ -18,6 +21,82 @@ from unit_gate import gate_commands
 from unit_inject import InjectionError, inject_rules
 
 WAVE_ERROR = 3
+_GROUP_GRACE_SECONDS = 5.0
+_GROUP_POLL_SECONDS = 0.05
+
+
+def _watched_size(paths: list[Path]) -> int:
+    total = 0
+    for path in paths:
+        try:
+            total += os.path.getsize(path)
+        except OSError:
+            pass
+    return total
+
+
+def _group_alive(group: int) -> bool:
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _signal_group(group: int, number: int) -> None:
+    try:
+        os.killpg(group, number)
+    except ProcessLookupError:
+        pass
+
+
+def _end_group(process: subprocess.Popen) -> None:
+    group = process.pid
+    _signal_group(group, signal.SIGTERM)
+    deadline = time.monotonic() + _GROUP_GRACE_SECONDS
+    while time.monotonic() < deadline:
+        process.poll()
+        if not _group_alive(group):
+            break
+        time.sleep(_GROUP_POLL_SECONDS)
+    if _group_alive(group):
+        _signal_group(group, signal.SIGKILL)
+    process.wait()
+
+
+def wait_for_agent(process: subprocess.Popen, watched: list[Path],
+                   busy: Callable[[], bool] | None = None) -> tuple[int, bool]:
+    stall = stall_seconds()
+    if stall <= 0:
+        return process.wait(), False
+    poll = min(5.0, stall / 2)
+    seen = _watched_size(watched)
+    moved = time.monotonic()
+    while True:
+        try:
+            return process.wait(timeout=poll), False
+        except subprocess.TimeoutExpired:
+            pass
+        now = _watched_size(watched)
+        if now != seen or (busy is not None and busy()):
+            seen, moved = now, time.monotonic()
+        elif time.monotonic() - moved >= stall:
+            _end_group(process)
+            return STALLED_EXIT, True
+
+
+def _bridge_busy(checkout: str) -> Callable[[], bool]:
+    requests = Path(checkout) / ".plan-porteiro" / "req"
+
+    def busy() -> bool:
+        try:
+            return any(not path.name.startswith(".") for path in requests.iterdir())
+        except OSError:
+            return False
+
+    return busy
 
 
 def _next_launch_dir(unit_dir: Path) -> tuple[int, Path]:
@@ -147,7 +226,8 @@ def _run_agent(
     prompt_path: Path,
     launch_dir: Path,
     env: dict[str, str],
-) -> int:
+    busy: Callable[[], bool] | None = None,
+) -> tuple[int, bool]:
     events_path = launch_dir / "events.jsonl"
     stderr_path = launch_dir / "stderr.log"
     last_message_path = launch_dir / "last-message.md"
@@ -169,17 +249,22 @@ def _run_agent(
         events_path.open("wb") as stdout_file,
         stderr_path.open("wb") as stderr_file,
     ):
-        result = subprocess.run(
+        process = subprocess.Popen(
             cmd,
             cwd=checkout,
             env=env,
             stdin=stdin_file,
             stdout=stdout_file,
             stderr=stderr_file,
-            check=False,
+            start_new_session=True,
         )
+        try:
+            code, stalled = wait_for_agent(process, [events_path, stderr_path], busy)
+        except BaseException:
+            _end_group(process)
+            raise
     backend.finish(events_path, last_message_path)
-    return result.returncode
+    return code, stalled
 
 
 def run_launch(
@@ -270,10 +355,12 @@ def _launch(
         else contextlib.nullcontext()
     )
 
+    busy = _bridge_busy(checkout) if (commands or has_bridge) else None
     with bridge_ctx:
-        code = _run_agent(agent, model, effort, checkout, prompt_path, launch_dir, env)
+        code, stalled = _run_agent(agent, model, effort, checkout, prompt_path, launch_dir, env, busy)
 
     (launch_dir / "exit").write_text(f"{code}\n", encoding="utf-8")
     _write_diffstat(checkout, unit_dir / "base", launch_dir / "diffstat.txt")
-    notes.note(f"launch {number}: {agent} {model} {effort} exit={code}")
+    note = f"launch {number}: {agent} {model} {effort} exit={code}"
+    notes.note(note + (" stalled" if stalled else ""))
     return code, launch_dir

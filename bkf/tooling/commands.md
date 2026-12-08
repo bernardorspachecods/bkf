@@ -1164,7 +1164,7 @@ coordinator's decision on the latest round. `bkf unit launch <agy|codex> <brief>
 launches a delegated `agy` or `codex` implementer after `begin` or `worktree`; given several
 briefs, it runs their agents in parallel, each in its own worktree, ends when all have, prints
 `<unit>: exit <code>, launch <folder>` per unit and exits 1 when any agent failed (3 on an error). It records runs
-under `<unit>/launches/<N>/`, appends prior `problems.md` on `back` retries, and sets up
+under `<unit>/launches/<N>/`, appends prior `problems.md` on `back` retries, ends an agent that writes nothing for `BKF_AGENT_STALL_TIMEOUT` seconds (default 1200, while no bridge request runs) with exit 124 noted `stalled`, and sets up
 `.plan-porteiro/ponte` for gates and the `bkf.json` bridge. Give brief paths as absolute paths, because
 implementers run `gate` from their worktree. The flow itself is in the skill's
 `conversation-run.md`.

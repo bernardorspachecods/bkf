@@ -6,8 +6,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 TOOLING = Path(__file__).resolve().parents[1]
@@ -70,6 +72,16 @@ out_path = pathlib.Path(args[args.index("-o") + 1])
 out_path.write_text("codex done\\n", encoding="utf-8")
 print(json.dumps({"type": "thread.started", "thread_id": "t-1"}))
 sys.exit(int(os.environ.get("FAKE_EXIT_CODE", "0")))
+"""
+
+_FAKE_STALLED_AGY = """#!/usr/bin/env python3
+import json, os, pathlib, subprocess, sys, time
+
+state = pathlib.Path(os.environ["FAKE_STATE"])
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+(state / "child.pid").write_text(str(child.pid), encoding="utf-8")
+print(json.dumps({"event": "step", "data": "working"}), flush=True)
+time.sleep(600)
 """
 
 
@@ -247,6 +259,75 @@ class BkfUnitTests(unittest.TestCase):
         self.assertIn('model_reasoning_effort="high"', args)
         stdin_text = (self.state / "codex-stdin-1.md").read_text(encoding="utf-8")
         self.assertEqual(stdin_text, (launch_dir / "brief.md").read_text(encoding="utf-8"))
+
+    def test_silent_agent_is_stopped_with_its_children(self) -> None:
+        self.install_fake("agy", _FAKE_STALLED_AGY)
+        self.brief.write_text("## Result\nDo work.\n", encoding="utf-8")
+        self.assertEqual(self.run_bkf_unit("begin").returncode, 0)
+
+        self.env["BKF_AGENT_STALL_TIMEOUT"] = "2"
+        started = time.monotonic()
+        result = self.run_bkf_unit("launch", "agy")
+        self.assertLess(time.monotonic() - started, 60, result.stderr)
+        self.assertEqual(result.returncode, 124, result.stderr)
+
+        launch_dir = self.out / "unit" / "launches" / "1"
+        self.assertEqual((launch_dir / "exit").read_text(encoding="utf-8"), "124\n")
+        status = (self.out / "unit" / "status.log").read_text(encoding="utf-8").splitlines()
+        self.assertTrue(status[-1].endswith("exit=124 stalled"), status)
+
+        child_pid = int((self.state / "child.pid").read_text(encoding="utf-8"))
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and self._pid_alive(child_pid):
+            time.sleep(0.1)
+        self.assertFalse(self._pid_alive(child_pid))
+
+    @staticmethod
+    def _pid_alive(pid: int) -> bool:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        return True
+
+    def test_wait_for_agent_keeps_an_agent_that_keeps_writing(self) -> None:
+        import unit_launch
+
+        watched = self.state / "events.jsonl"
+        script = (
+            "import pathlib, time\n"
+            f"path = pathlib.Path({str(watched)!r})\n"
+            "for index in range(8):\n"
+            "    with path.open('a', encoding='utf-8') as output:\n"
+            "        output.write('x' * (index + 1) + '\\n')\n"
+            "    time.sleep(0.5)\n"
+        )
+        with mock.patch.dict(os.environ, {"BKF_AGENT_STALL_TIMEOUT": "2"}):
+            process = subprocess.Popen([sys.executable, "-c", script], start_new_session=True)
+            self.assertEqual(unit_launch.wait_for_agent(process, [watched]), (0, False))
+
+    def test_wait_for_agent_keeps_a_silent_agent_while_the_bridge_is_busy(self) -> None:
+        import unit_launch
+
+        with mock.patch.dict(os.environ, {"BKF_AGENT_STALL_TIMEOUT": "2"}):
+            process = subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(3)"], start_new_session=True
+            )
+            code, stalled = unit_launch.wait_for_agent(
+                process, [self.state / "missing.log"], busy=lambda: True
+            )
+        self.assertEqual((code, stalled), (0, False))
+
+    def test_wait_for_agent_without_timeout_waits_with_no_watcher(self) -> None:
+        import unit_launch
+
+        with mock.patch.dict(os.environ, {"BKF_AGENT_STALL_TIMEOUT": "0"}):
+            process = subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(3)"], start_new_session=True
+            )
+            self.assertEqual(unit_launch.wait_for_agent(process, []), (0, False))
 
     def test_launch_gate_receipt_and_retry_ignores_problems_gate_block(self) -> None:
         self.install_fake("agy", _FAKE_AGY)

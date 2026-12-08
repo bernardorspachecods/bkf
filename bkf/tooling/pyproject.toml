@@ -83,6 +83,7 @@ py-modules = [
     "unit_bridge",
     "unit_cell",
     "unit_cell_patch",
+    "unit_cell_template",
     "unit_checkout",
     "unit_diffbase",
     "unit_errors",
