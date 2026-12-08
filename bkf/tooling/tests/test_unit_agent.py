@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 import unit_agent as agent
+from unit_agent import AgentRequest
 from unit_hermetic import pin_backend, run_agent_subprocess
 from unit_receipt import receipt_path
 
@@ -345,9 +346,9 @@ class BackendRegistryTests(unittest.TestCase):
         )
 
     def test_launch_commands(self):
-        agy_cmd, agy_stdin = agent.AgyBackend().launch_command(
-            "/work", "m-agy", "low", None, "/tmp/last.md", "do work"
-        )
+        agy_cmd, agy_stdin = agent.AgyBackend().command(AgentRequest(
+            "/work", "m-agy", "low", "workspace-write", None, "/tmp/last.md", "do work"
+        ))
         self.assertFalse(agy_stdin)
         self.assertEqual(
             agy_cmd,
@@ -366,9 +367,9 @@ class BackendRegistryTests(unittest.TestCase):
             ],
         )
 
-        codex_cmd, codex_stdin = agent.CodexBackend().launch_command(
-            "/work", "m-codex", "high", "fast", "/tmp/last.md", "do work"
-        )
+        codex_cmd, codex_stdin = agent.CodexBackend().command(AgentRequest(
+            "/work", "m-codex", "high", "workspace-write", "fast", "/tmp/last.md", "do work"
+        ))
         self.assertTrue(codex_stdin)
         self.assertEqual(
             codex_cmd,
@@ -393,10 +394,59 @@ class BackendRegistryTests(unittest.TestCase):
             ],
         )
 
-        codex_no_tier, _ = agent.CodexBackend().launch_command(
-            "/work", "m-codex", "high", None, "/tmp/last.md", "do work"
-        )
+        codex_no_tier, _ = agent.CodexBackend().command(AgentRequest(
+            "/work", "m-codex", "high", "workspace-write", None, "/tmp/last.md", "do work"
+        ))
         self.assertNotIn("-c", codex_no_tier[:3])
+
+    def test_agy_resume_puts_the_conversation_before_the_prompt(self):
+        argv, stdin = agent.AgyBackend().command(AgentRequest(
+            "/work", "m-agy", "low", "workspace-write", None, "/tmp/last.md", "go on",
+            resume_id="d3ae87fc-1111", persist=True,
+        ))
+        self.assertFalse(stdin)
+        self.assertEqual(
+            argv,
+            [
+                "agy",
+                "--output-format",
+                "stream-json",
+                "--disable-slash-commands",
+                "--model",
+                "m-agy",
+                "--effort",
+                "low",
+                "--sandbox",
+                "--dangerously-skip-permissions",
+                "--conversation",
+                "d3ae87fc-1111",
+                "--print=go on",
+            ],
+        )
+
+    def test_agy_session_id_and_started_read_the_init_event(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            events = root / "events.jsonl"
+            backend = agent.AgyBackend()
+            self.assertIsNone(backend.session_id(events))
+            self.assertFalse(backend.started(events))
+
+            events.write_text(
+                "\n".join([
+                    "{not json",
+                    json.dumps({"event": "step", "step": {}}),
+                    json.dumps({"event": "init", "conversation_id": "d3ae87fc-1111", "init": {"model": "m"}}),
+                    json.dumps({"event": "init", "conversation_id": "later-id", "init": {}}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(backend.session_id(events), "d3ae87fc-1111")
+            self.assertTrue(backend.started(events))
+
+            events.write_text(json.dumps({"event": "init", "conversation_id": "", "init": {}}) + "\n", encoding="utf-8")
+            self.assertIsNone(backend.session_id(events))
+            self.assertFalse(backend.started(events))
 
     def test_agy_finish_extracts_last_success_response(self):
         with tempfile.TemporaryDirectory() as directory:

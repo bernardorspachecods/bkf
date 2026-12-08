@@ -13,7 +13,7 @@ from pathlib import Path
 
 import unit_review
 from bkf_common import DECLARATION_NAME
-from unit_agent import STALLED_EXIT, get_backend, stall_seconds
+from unit_agent import STALLED_EXIT, AgentRequest, get_backend, stall_seconds
 from unit_bridge import porteiro
 from unit_diffbase import snapshot_tree
 from unit_errors import RunError
@@ -234,14 +234,15 @@ def _run_agent(
 
     backend = get_backend(agent)()
     prompt_text = prompt_path.read_text(encoding="utf-8")
-    cmd, uses_stdin = backend.launch_command(
-        checkout,
-        model,
-        effort,
-        unit_review.codex_tier(),
-        last_message_path,
-        prompt_text,
-    )
+    cmd, uses_stdin = backend.command(AgentRequest(
+        directory=checkout,
+        model=model,
+        effort=effort,
+        sandbox="workspace-write",
+        tier=unit_review.codex_tier(),
+        last_message=str(last_message_path),
+        prompt_text=prompt_text,
+    ))
 
     stdin_ctx = prompt_path.open("rb") if uses_stdin else contextlib.nullcontext(subprocess.DEVNULL)
     with (

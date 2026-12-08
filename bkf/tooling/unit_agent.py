@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
@@ -64,17 +65,26 @@ def _wait(process, watched, stall):
             return STALLED_EXIT, True
 
 
+@dataclass(frozen=True)
+class AgentRequest:
+    directory: str
+    model: str
+    effort: str
+    sandbox: str
+    tier: str | None
+    last_message: str
+    prompt_text: str
+    resume_id: str | None = None
+    persist: bool = False
+
+
 class Backend:
     executable: str | None = None
     default_model: str = ""
     default_effort: str = ""
     host_launch: bool = False
 
-    def arguments(self, directory, model, effort, sandbox, tier, last_message,
-                  resume_id=None, track=False):
-        raise NotImplementedError
-
-    def launch_command(self, checkout, model, effort, tier, last_message_path, prompt_text) -> tuple[list[str], bool]:
+    def command(self, request: AgentRequest) -> tuple[list[str], bool]:
         raise NotImplementedError
 
     def session_id(self, events_path) -> Optional[str]:
@@ -106,20 +116,41 @@ class AgyBackend(Backend):
     default_effort = "medium"
     host_launch = True
 
-    def launch_command(self, checkout, model, effort, tier, last_message_path, prompt_text) -> tuple[list[str], bool]:
-        return [
+    def command(self, request: AgentRequest) -> tuple[list[str], bool]:
+        argv = [
             self.executable,
             "--output-format",
             "stream-json",
             "--disable-slash-commands",
             "--model",
-            model,
+            request.model,
             "--effort",
-            effort,
+            request.effort,
             "--sandbox",
             "--dangerously-skip-permissions",
-            f"--print={prompt_text}",
-        ], False
+        ]
+        if request.resume_id:
+            argv.extend(["--conversation", request.resume_id])
+        argv.append(f"--print={request.prompt_text}")
+        return argv, False
+
+    def session_id(self, events_path) -> Optional[str]:
+        try:
+            with open(events_path, "r", encoding="utf-8") as events:
+                for line in events:
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(event, dict) and event.get("event") == "init":
+                        identifier = event.get("conversation_id")
+                        return identifier if isinstance(identifier, str) and identifier else None
+        except (OSError, UnicodeError):
+            return None
+        return None
+
+    def started(self, events_path) -> bool:
+        return self.session_id(events_path) is not None
 
     def finish(self, events_path, last_message_path):
         events_file = Path(events_path)
@@ -152,53 +183,47 @@ class CodexBackend(Backend):
     default_effort = "high"
     host_launch = True
 
-    def launch_command(self, checkout, model, effort, tier, last_message_path, prompt_text) -> tuple[list[str], bool]:
-        return [self.executable] + self.arguments(
-            checkout, model, effort, "workspace-write", tier, str(last_message_path)
-        ), True
-
-    def arguments(self, directory, model, effort, sandbox, tier, last_message,
-                  resume_id=None, track=False):
-        command = ["exec"]
-        if tier:
-            command.extend(["-c", 'service_tier="{0}"'.format(tier)])
-        if resume_id:
-            command.extend(
+    def command(self, request: AgentRequest) -> tuple[list[str], bool]:
+        argv = [self.executable, "exec"]
+        if request.tier:
+            argv.extend(["-c", 'service_tier="{0}"'.format(request.tier)])
+        if request.resume_id:
+            argv.extend(
                 [
                     "resume",
                     "--skip-git-repo-check",
                     "-m",
-                    model,
+                    request.model,
                     "-c",
-                    'model_reasoning_effort="{0}"'.format(effort),
+                    'model_reasoning_effort="{0}"'.format(request.effort),
                     "-c",
-                    'sandbox_mode="{0}"'.format(sandbox),
+                    'sandbox_mode="{0}"'.format(request.sandbox),
                     "--json",
                     "-o",
-                    last_message,
-                    resume_id,
+                    request.last_message,
+                    request.resume_id,
                     "-",
                 ]
             )
-            return command
-        command.extend(
+            return argv, True
+        argv.extend(
             [
                 "--skip-git-repo-check",
                 "-C",
-                directory,
+                request.directory,
                 "-m",
-                model,
+                request.model,
                 "-c",
-                'model_reasoning_effort="{0}"'.format(effort),
+                'model_reasoning_effort="{0}"'.format(request.effort),
                 "-s",
-                sandbox,
+                request.sandbox,
                 "--json",
                 "-o",
-                last_message,
+                request.last_message,
                 "-",
             ]
         )
-        return command
+        return argv, True
 
     def session_id(self, events_path) -> Optional[str]:
         try:
@@ -260,27 +285,26 @@ def _user_plugins():
 class ClaudeBackend(Backend):
     executable = "claude"
 
-    def arguments(self, directory, model, effort, sandbox, tier, last_message,
-                  resume_id=None, track=False):
-        command = ["-p", "--output-format", "stream-json", "--verbose"]
-        if resume_id:
-            command.extend(["--resume", resume_id])
-        elif not track:
-            command.append("--no-session-persistence")
-        command.extend(["--model", model, "--effort", effort, "--permission-mode", "dontAsk", "--strict-mcp-config"])
+    def command(self, request: AgentRequest) -> tuple[list[str], bool]:
+        argv = [self.executable, "-p", "--output-format", "stream-json", "--verbose"]
+        if request.resume_id:
+            argv.extend(["--resume", request.resume_id])
+        elif not request.persist:
+            argv.append("--no-session-persistence")
+        argv.extend(["--model", request.model, "--effort", request.effort, "--permission-mode", "dontAsk", "--strict-mcp-config"])
         settings = {}
         plugins = _user_plugins()
         if plugins:
             settings["enabledPlugins"] = {name: False for name in plugins}
-        if sandbox == "workspace-write":
+        if request.sandbox == "workspace-write":
             settings.update(_CLAUDE_SANDBOX)
             tools = "Read,Glob,Grep,Write(./**),Edit(./**),Bash"
         else:
             tools = "Read,Glob,Grep"
         if settings:
-            command.extend(["--settings", json.dumps(settings)])
-        command.extend(["--allowedTools", tools])
-        return command
+            argv.extend(["--settings", json.dumps(settings)])
+        argv.extend(["--allowedTools", tools])
+        return argv, True
 
     def session_id(self, events_path) -> Optional[str]:
         try:
@@ -412,9 +436,17 @@ def run_agent(
     events_path = out_prefix + ".events.jsonl"
     stderr_path = out_prefix + ".stderr.log"
     last_message_path = out_prefix + ".last-message.md"
-    command = [backend_class.executable] + backend_class().arguments(
-        directory, model, effort, sandbox, tier, last_message_path, resume_id, track
-    )
+    command, _ = backend_class().command(AgentRequest(
+        directory=directory,
+        model=model,
+        effort=effort,
+        sandbox=sandbox,
+        tier=tier,
+        last_message=last_message_path,
+        prompt_text="",
+        resume_id=resume_id,
+        persist=track,
+    ))
     try:
         with open(prompt_file, "rb") as prompt, open(events_path, "wb") as events, open(
             stderr_path, "wb"

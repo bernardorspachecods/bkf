@@ -90,6 +90,7 @@ py-modules = [
     "unit_review",
     "unit_receipt",
     "unit_reviewer",
+    "unit_session",
     "unit_verdict",
     "validate_bundle",
     "bkf_visual",

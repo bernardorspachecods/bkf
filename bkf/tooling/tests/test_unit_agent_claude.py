@@ -8,9 +8,15 @@ import time
 import unittest
 
 import unit_agent as agent
+from unit_agent import AgentRequest
 from unit_hermetic import run_agent_subprocess
 
 TOOLING_DIR = str(pathlib.Path(__file__).resolve().parents[1])
+
+
+def claude_request(sandbox, **options):
+    return AgentRequest("/d", "haiku", "high", sandbox, None, "/m", "", **options)
+
 
 FAKE_CLAUDE = """#!/usr/bin/env python3
 import json, os, sys
@@ -57,7 +63,7 @@ class ClaudeBackendTests(unittest.TestCase):
             "vercel@official": True, "off@official": False,
         }}), encoding="utf-8")
         for sandbox in ("workspace-write", "read-only"):
-            arguments = agent.ClaudeBackend().arguments("/d", "haiku", "high", sandbox, None, "/m")
+            arguments = agent.ClaudeBackend().command(claude_request(sandbox))[0][1:]
             self.assertIn("--strict-mcp-config", arguments)
             settings = json.loads(arguments[arguments.index("--settings") + 1])
             self.assertEqual(settings["enabledPlugins"], {"vercel@official": False})
@@ -65,7 +71,7 @@ class ClaudeBackendTests(unittest.TestCase):
 
     def test_unreadable_user_settings_disable_no_plugin(self):
         (self.config / "settings.json").write_text("{not json", encoding="utf-8")
-        arguments = agent.ClaudeBackend().arguments("/d", "haiku", "high", "read-only", None, "/m")
+        arguments = agent.ClaudeBackend().command(claude_request("read-only"))[0][1:]
         self.assertNotIn("--settings", arguments)
         self.assertIn("--strict-mcp-config", arguments)
 
@@ -91,7 +97,7 @@ class ClaudeBackendTests(unittest.TestCase):
         )
 
     def test_workspace_write_allows_writes_under_the_directory_and_a_sandboxed_bash(self):
-        arguments = agent.ClaudeBackend().arguments("/d", "haiku", "high", "workspace-write", None, "/m")
+        arguments = agent.ClaudeBackend().command(claude_request("workspace-write"))[0][1:]
         self.assertEqual(arguments[:3], ["-p", "--output-format", "stream-json"])
         self.assertIn("--no-session-persistence", arguments)
         self.assertEqual(arguments[arguments.index("--permission-mode") + 1], "dontAsk")
@@ -104,8 +110,13 @@ class ClaudeBackendTests(unittest.TestCase):
         self.assertTrue(sandbox["enabled"])
         self.assertFalse(sandbox["allowUnsandboxedCommands"])
 
+    def test_persist_keeps_the_session_instead_of_no_session_persistence(self):
+        arguments = agent.ClaudeBackend().command(claude_request("workspace-write", persist=True))[0][1:]
+        self.assertNotIn("--no-session-persistence", arguments)
+        self.assertNotIn("--resume", arguments)
+
     def test_read_only_allows_no_write_and_no_bash(self):
-        arguments = agent.ClaudeBackend().arguments("/d", "haiku", "high", "read-only", None, "/m")
+        arguments = agent.ClaudeBackend().command(claude_request("read-only"))[0][1:]
         self.assertEqual(arguments[arguments.index("--allowedTools") + 1], "Read,Glob,Grep")
         self.assertNotIn("--settings", arguments)
 
