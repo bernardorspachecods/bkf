@@ -22,6 +22,7 @@ import argparse
 import fcntl
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -41,6 +42,20 @@ from unit_reviewer import run_review
 
 PASS, BACK, ESCALATE, ERROR = 0, 1, 2, 3
 _EXIT = {"pass": PASS, "back": BACK, "escalate": ESCALATE, "brief": ESCALATE}
+_VERDICT_BY_EXIT = {PASS: "pass", BACK: "back", ESCALATE: "escalate"}
+
+
+def _next(text):
+    print("next: " + text)
+
+
+def _verdict_next(value, brief):
+    if value == "pass":
+        _next("start the next unit; when every unit of a wave passed, bkf unit wave <its briefs>")
+    elif value == "back":
+        _next("fix what problems.md says, or send it back to the implementer, then check again")
+    else:
+        _next("stop and tell the user; if the brief changes, bkf unit begin {0} --restart".format(brief))
 
 
 class _Notes:
@@ -129,11 +144,17 @@ def _start_unit(args):
     return unit_dir
 
 
+def _begin_unit(unit_dir, brief):
+    snapshot_base(unit_dir, _checkout())
+    shutil.copyfile(brief, unit_dir / "brief.md")
+
+
 def begin(args):
     unit_dir = _start_unit(args)
-    snapshot_base(unit_dir, _checkout())
-    shutil.copyfile(args.brief, unit_dir / "brief.md")
+    _begin_unit(unit_dir, args.brief)
     print("unit {0}: base saved in {1}".format(unit_dir.name, unit_dir))
+    _next("implement the unit; a Claude implementer's last step is bkf unit gate {0}".format(
+        Path(args.brief).resolve()))
     return PASS
 
 
@@ -174,6 +195,8 @@ def worktree(args):
             owner.unlink()
         raise
     print("worktree: {0}".format(tree))
+    _next("launch the implementer in {0}; a Claude implementer's last step is bkf unit gate {1}".format(
+        tree, Path(args.brief).resolve()))
     return PASS
 
 
@@ -426,16 +449,34 @@ def _integrate(checkout, unit_dir):
     return BACK if conflicts or unlisted_conflict else PASS
 
 
+def _integration_lock(checkout):
+    git_dir = Path(os.fsdecode(_git(checkout, "rev-parse", "--absolute-git-dir").stdout).rstrip("\n"))
+    lock = (git_dir / "plan-unit-integration.lock").open("a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    except BaseException:
+        lock.close()
+        raise
+    return lock
+
+
 def integrate(args):
     checkout = Path(_checkout()).resolve()
-    git_dir = Path(os.fsdecode(_git(checkout, "rev-parse", "--absolute-git-dir").stdout).rstrip("\n"))
-    with (git_dir / "plan-unit-integration.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        return _integrate(checkout, _unit_dir(args).resolve())
+    with _integration_lock(checkout):
+        code = _integrate(checkout, _unit_dir(args).resolve())
+    if code == PASS:
+        _next("integrate the next unit, then bkf unit check <wave brief> --gate-only")
+    else:
+        _next("resolve the markers keeping what both briefs ask, and send the resolution diff to a reviewer "
+              "who is not you")
+    return code
 
 
 def discard(args):
-    _remove_unit_worktree(_unit_dir(args))
+    unit_dir = _unit_dir(args)
+    _remove_unit_worktree(unit_dir)
+    print("discarded: {0}".format(unit_dir.name))
+    _next("update the plan with bkf plan resume")
     return PASS
 
 
@@ -486,6 +527,7 @@ def verdict(args):
         (round_dir / "problems.md").write_text(args.note + "\n", encoding="utf-8")
     _Notes(unit_dir / "status.log").note("round {0}: verdict {1} (coordinator)".format(number, args.value))
     print("unit {0} · round {1} · verdict: {2}".format(unit_dir.name, number, args.value))
+    _verdict_next(args.value, Path(args.brief).resolve())
     return PASS
 
 
@@ -494,19 +536,35 @@ def gate(args):
     _require_begun(unit_dir)
     checkout = _unit_checkout(unit_dir)
     commands = _brief_commands(args.brief)
+    brief = Path(args.brief).resolve()
     if not commands:
         forget_receipt(unit_dir)
         print("receipt: none (no gate commands)")
+        _next("hand back; the reviewer runs bkf unit check {0}".format(brief))
         return PASS
     data = write_receipt(unit_dir, checkout, commands, unit_review.gate_timeout())
     if data["red"]:
         print("receipt: FAIL ({0} of {1})".format(data["red"], len(commands)))
+        _next("fix the code, not the gate, then run bkf unit gate {0} again".format(brief))
         return BACK
     print("receipt: pass ({0} command(s))".format(len(commands)))
+    _next("hand back; the reviewer runs bkf unit check {0}".format(brief))
     return PASS
 
 
 def check(args):
+    code = _check(args)
+    if code == ERROR:
+        return code
+    brief = Path(args.brief).resolve()
+    if code == PASS and args.gate_only:
+        _next("review the patch under the review guide, then bkf unit verdict {0} pass|back|escalate".format(brief))
+    else:
+        _verdict_next(_VERDICT_BY_EXIT[code], brief)
+    return code
+
+
+def _check(args):
     unit_dir = _unit_dir(args)
     _require_begun(unit_dir)
     checkout = _unit_checkout(unit_dir)
@@ -587,8 +645,142 @@ def launch(args):
 
     if len(units) == 1:
         brief, unit_dir, checkout, notes = units[0]
-        return unit_launch.run_launch(args.agent, brief, unit_dir, checkout, notes, model=args.model, effort=args.effort)
-    return unit_launch.run_wave(args.agent, units, model=args.model, effort=args.effort)
+        code = unit_launch.run_launch(args.agent, brief, unit_dir, checkout, notes, model=args.model, effort=args.effort)
+    else:
+        code = unit_launch.run_wave(args.agent, units, model=args.model, effort=args.effort)
+    _next(" ; ".join("bkf unit check {0} --gate-only".format(Path(brief).resolve()) for brief in args.brief))
+    return code
+
+
+def _wave_problem(checkout, unit_dir):
+    if not unit_dir.is_dir():
+        return "no unit folder"
+    if (unit_dir / "pre-integration").exists():
+        return "already integrated"
+    owner = _worktree_owner(unit_dir)
+    if not owner.is_file():
+        return "no worktree"
+    if Path(owner.read_text(encoding="utf-8").rstrip("\n")).resolve() != checkout:
+        return "worktree was not created from this checkout"
+    try:
+        number = _latest_round(unit_dir)
+    except RunError as error:
+        return str(error)
+    verdict_file = unit_dir / "rounds" / str(number) / "verdict"
+    if not verdict_file.is_file():
+        return "round {0} has no verdict".format(number)
+    value = verdict_file.read_text(encoding="utf-8").strip()
+    if value != "pass":
+        return "verdict is {0}, not pass".format(value)
+    return None
+
+
+def _wave_name(briefs, name):
+    if name:
+        return name
+    numbers = [0]
+    for path in briefs.glob("wave-*.md"):
+        match = re.fullmatch(r"wave-(\d+)\.md", path.name)
+        if match:
+            numbers.append(int(match.group(1)))
+    return "wave-{0}".format(max(numbers) + 1)
+
+
+def _names_text(names):
+    return "".join(name + "\n" for name in names)
+
+
+def _reusable_wave(unit_dir, names):
+    units = unit_dir / "units.txt"
+    return units.is_file() and units.read_text(encoding="utf-8") == _names_text(names)
+
+
+def _wave_finished(folder, names):
+    return all(
+        (folder / name / "pre-integration").exists() and not _worktree_owner(folder / name).is_file()
+        for name in names
+    )
+
+
+def _resumable_wave(folder, names):
+    if not folder.is_dir():
+        return None
+    found = [path.name for path in folder.iterdir() if re.fullmatch(r"wave-\d+", path.name)
+             and _reusable_wave(path, names)]
+    if len(found) != 1 or _wave_finished(folder, names):
+        return None
+    return found[0]
+
+
+def _resume_name(folder, names, name):
+    if name is None:
+        return _resumable_wave(folder, names)
+    return name if _reusable_wave(folder / name, names) else None
+
+
+def _wave_conflict(args, wave_name, unit_dir):
+    rerun = ["bkf unit wave"] + [shlex.quote(str(Path(brief).resolve())) for brief in args.brief]
+    if args.dir_given:
+        rerun.extend(["--dir", shlex.quote(args.dir)])
+    rerun.extend(["--name", wave_name])
+    _next("resolve the markers keeping what both briefs ask, send git diff $(cat {0}/marked) -- "
+          "$(cat {0}/conflicts.txt) to a reviewer who is not you, then run {1}".format(unit_dir, " ".join(rerun)))
+    return BACK
+
+
+def wave(args):
+    if args.unit:
+        raise RunError("--unit does not apply to wave: the unit names come from the briefs")
+    checkout = Path(_checkout()).resolve()
+    briefs = Path(args.brief[0]).resolve().parent
+    folder = Path(args.dir)
+    names = [Path(brief).stem for brief in args.brief]
+    units = [(name, (folder / name).resolve()) for name in names]
+    resume = _resume_name(folder, names, args.name)
+    resuming = resume is not None
+    wave_name = _wave_name(briefs, resume or args.name)
+    pending = [(name, unit_dir) for name, unit_dir in units
+               if not (resuming and (unit_dir / "pre-integration").exists())]
+    problems = []
+    for name, unit_dir in pending:
+        problem = _wave_problem(checkout, unit_dir)
+        if problem:
+            problems.append("  {0}: {1}".format(name, problem))
+    if problems:
+        raise RunError("wave refused, nothing written:\n" + "\n".join(problems))
+    stuck = []
+    for _, unit_dir in units:
+        conflicts = unit_dir / "conflicts.txt"
+        if conflicts.is_file():
+            stuck.extend(os.fsdecode(line) for line in conflicts.read_bytes().splitlines() if line)
+    _check_integration_paths(checkout, stuck)
+    wave_brief = briefs / (wave_name + ".md")
+    if not resuming:
+        if wave_brief.exists():
+            raise RunError("wave brief already exists: {0}".format(wave_brief))
+        if (folder / wave_name).exists():
+            raise RunError("wave unit already begun: {0}".format(folder / wave_name))
+        gate_lines = []
+        for brief in args.brief:
+            gate_lines.extend(_brief_commands(brief))
+        text = "## Result\n" + "".join("- {0}\n".format(name) for name in names)
+        if gate_lines:
+            text += "\n## Gate\n```gate\n" + "".join(line + "\n" for line in dict.fromkeys(gate_lines)) + "```\n"
+        wave_brief.write_text(text, encoding="utf-8")
+        unit_dir = _start_unit(argparse.Namespace(brief=str(wave_brief), dir=args.dir, unit=wave_name, restart=False))
+        (unit_dir / "units.txt").write_text(_names_text(names), encoding="utf-8")
+        _begin_unit(unit_dir, wave_brief)
+    for _, unit_dir in pending:
+        with _integration_lock(checkout):
+            if _integrate(checkout, unit_dir) == BACK:
+                return _wave_conflict(args, wave_name, unit_dir)
+    for _, unit_dir in units:
+        if _worktree_owner(unit_dir).is_file():
+            _remove_unit_worktree(unit_dir)
+    path = wave_brief.resolve()
+    print("wave brief: {0}".format(path))
+    print("next: bkf unit check {0} --gate-only".format(path))
+    return PASS
 
 
 def _parser(prog):
@@ -603,6 +795,7 @@ def _parser(prog):
         "discard": "remove a unit's worktree and keep its evidence",
         "verdict": "record the coordinator's verdict on the unit's latest round",
         "launch": "launch an agy, codex or claude implementation agent for the unit",
+        "wave": "integrate a passed wave of units into this checkout",
     }
     for name, description in descriptions.items():
         sub = commands.add_parser(name, help=description, description=description)
@@ -616,6 +809,8 @@ def _parser(prog):
             sub.add_argument("agent", choices=tuple(unit_agent.BACKENDS), help="implementation agent to launch")
             sub.add_argument("brief", nargs="+", help="one brief, or every brief of a wave: they run in parallel "
                                                       "and the command ends when all of them have")
+        elif name == "wave":
+            sub.add_argument("brief", nargs="+", help="the wave's briefs, in the order to integrate them")
         else:
             sub.add_argument("brief")
         sub.add_argument("--dir", help="folder that holds the unit's files (default: the units folder beside the "
@@ -636,16 +831,21 @@ def _parser(prog):
         elif name == "launch":
             sub.add_argument("--model", help="model for the implementation agent")
             sub.add_argument("--effort", help="reasoning effort for the implementation agent")
+        elif name == "wave":
+            sub.add_argument("--name", help="name of the wave unit and its brief (default: wave-N, one more than the "
+                                            "highest wave-N.md beside the first brief)")
     return parser
 
 
 def main(argv=None, prog="bkf unit"):
     args = _parser(prog).parse_args(argv)
     handlers = {"begin": begin, "gate": gate, "check": check, "verdict": verdict,
-                "worktree": worktree, "integrate": integrate, "discard": discard, "launch": launch}
+                "worktree": worktree, "integrate": integrate, "discard": discard, "launch": launch,
+                "wave": wave}
     try:
+        args.dir_given = args.dir is not None
         if args.dir is None and args.command != "launch":
-            args.dir = _default_dir(args.brief)
+            args.dir = _default_dir(args.brief[0] if args.command == "wave" else args.brief)
         return handlers[args.command](args)
     except (OSError, RunError) as error:
         print("{0}: {1}".format(prog, error), file=sys.stderr)
