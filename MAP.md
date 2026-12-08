@@ -18,7 +18,6 @@ area's map: [BKF](/bkf/MAP.md) or [agent skills](/agent-skills/MAP.md).
 | Change a document in this or any BKF repository | [`repo-maintenance` skill](/agent-skills/skills/repo-maintenance/SKILL.md) |
 | Add or change a skill | [`skill-authoring` skill](/agent-skills/skills/skill-authoring/SKILL.md), then `bkf skills --write` |
 | Add or change a hook or a `bkf` command | [Tooling map](/bkf/tooling/MAP.md): the files to change and the commands to run |
-| Change how workflows run | [Harness engine](/agent-skills/harness/harness.md) |
 | Change the format | [Specification](/bkf/format/format-specification.md) |
 | Install on a new machine, or after pulling new commands | [Install guide](/INSTALL.md) |
 

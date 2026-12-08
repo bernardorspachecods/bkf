@@ -4,9 +4,6 @@ import os
 import re
 import shlex
 
-LAUNCHERS = {
-    "delegate-run.sh": None,
-}
 WRAPPERS = {"bash", "sh", "zsh", "env", "nohup", "time", "exec", "command", "setsid"}
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 SEPARATORS = {"&&", "||", ";", "|", "&", "\n"}
@@ -16,14 +13,14 @@ FANOUT = {"xargs", "parallel"}
 SHELLS = {"bash", "sh", "zsh"}
 REASON = (
     "Launch it with run_in_background: true so the state is visible in the session. "
-    "A call that starts a run script, `bkf unit launch`, or `codex exec`, must not run in the foreground, "
+    "A call that starts `bkf unit launch` or `codex exec` must not run in the foreground, "
     "must not be backgrounded by hand (nohup, a trailing &, a subshell), must not sit in a loop, "
     "xargs or parallel, and must start only one run: use one Bash call per run, "
     "several in the same response for runs in parallel."
 )
 AGY_REASON = (
     "Launch it with WaitMsBeforeAsync: 500 (not IsDaemon: true) so the state is visible in the session. "
-    "A call that starts a run script, `bkf unit launch`, or `codex exec`, must not wait in the foreground, "
+    "A call that starts `bkf unit launch` or `codex exec` must not wait in the foreground, "
     "must not use IsDaemon: true, must not be backgrounded by hand (nohup, a trailing &, a subshell), "
     "must not sit in a loop, xargs or parallel, and must start only one run: use one run_command call per run, "
     "several in the same response for runs in parallel."
@@ -124,11 +121,9 @@ def _expand_shell_strings(segments: list[tuple[list[str], str]]) -> list[tuple[l
 def _fanout_launch(args: list[str]) -> bool:
     for index, arg in enumerate(args):
         base = os.path.basename(arg)
-        if base in LAUNCHERS or arg == "codex":
+        if arg == "codex":
             return True
         if base == "bkf" and args[index + 1 : index + 3] == ["unit", "launch"]:
-            return True
-        if base == "plan-unit.sh" and args[index + 1 : index + 2] == ["launch"]:
             return True
     return False
 
@@ -142,14 +137,9 @@ def _launch(words: list[str]) -> bool:
         return bool(args) and args[0] == "exec"
     if name == "bkf":
         return args[:2] == ["unit", "launch"]
-    if name == "plan-unit.sh":
-        return args[:1] == ["launch"]
     if name in FANOUT:
         return _fanout_launch(args)
-    if name not in LAUNCHERS:
-        return False
-    allowed = LAUNCHERS[name]
-    return allowed is None or bool(args and args[0] in allowed)
+    return False
 
 
 def check(data: dict) -> dict | None:

@@ -3,7 +3,7 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=/dev/null
-. "$here/../../../harness/scripts/lib.sh"
+. "$here/../scripts/lib.sh"
 
 name=${1:?task name}
 brief=${2:?brief file}
@@ -27,7 +27,7 @@ fi
 
 mkdir -p "$runs"
 cp "$brief" "$runs/brief.md"
-roles=$(cd "$here/../roles" && pwd)
+roles=$(cd "$here/../../skills/agentic-work/roles" && pwd)
 cat >>"$runs/brief.md" <<ROLE
 
 ---
@@ -70,7 +70,7 @@ fi
 
 unset HARNESS_BRIDGE_BASE_FILE HARNESS_BRIDGE_LOG HARNESS_BRIDGE_UNIT HARNESS_BRIDGE_RECEIPT_DIR HARNESS_BRIDGE_GATE_BRIEF
 pnpm_bridge=
-if PYTHONPATH="$here/../../../harness" python3 - "$repo" "$base" 2>/dev/null <<'PY'
+if PYTHONPATH="$here/.." python3 - "$repo" "$base" 2>/dev/null <<'PY'
 import json, subprocess, sys
 from harness.engine.declaration import declaration_name
 repo, base = sys.argv[1], sys.argv[2]
@@ -89,7 +89,7 @@ then
   pnpm_bridge=1
 fi
 gate_receipt=
-if [ -n "${DELEGATE_UNIT_DIR:-}" ] && PYTHONPATH="$here/../../../harness" python3 -c 'import sys; from harness.gate import gate_commands; sys.exit(0 if gate_commands([sys.argv[1]]) else 1)' "$runs/brief.md"; then
+if [ -n "${DELEGATE_UNIT_DIR:-}" ] && PYTHONPATH="$here/.." python3 -c 'import sys; from harness.gate import gate_commands; sys.exit(0 if gate_commands([sys.argv[1]]) else 1)' "$runs/brief.md"; then
   gate_receipt=1
 fi
 if [ -n "$pnpm_bridge" ] || [ -n "$gate_receipt" ]; then

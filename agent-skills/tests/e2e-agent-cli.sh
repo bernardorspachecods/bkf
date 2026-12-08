@@ -70,10 +70,6 @@ if [ -f "$E2E/behave/claude" ]; then bash "$E2E/behave/claude" "$prefix"; fi
 FAKE
 chmod +x "$work/bin/claude"
 
-python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import plan_test_support as p; sys.stdout.write(p._FAKE_CODEX)' \
-  "$bkf_root/agent-skills/skills/agentic-work/tests" >"$work/bin/codex" 2>"$work/codex-fake.err" || true
-chmod +x "$work/bin/codex"
-
 behave() { printf '%s\n' "$2" >"$E2E/behave/$1"; }
 unbehave() { rm -f "$E2E/behave/$1"; }
 clear_calls() { rm -f "$work"/calls/*; }
@@ -174,28 +170,6 @@ print(slug + "-" + hashlib.sha1(repo.encode()).hexdigest()[:6])' "$repo")
   end
 }
 
-case_delegate() {
-  begin "delegate run"
-  local repo prompt
-  repo=$(mkrepo delegate)
-  prompt=$work/delegate-brief.md
-  printf 'Change seed.txt by appending a line.\n' >"$prompt"
-  mkdir -p "$work/state/delegate-ok" "$work/state/delegate-fail"
-  (
-    cd "$repo" && DELEGATE_RUNS_DIR=$work/delegate-runs FAKE_STATE=$work/state/delegate-ok \
-      FAKE_IMPLS='{"1":"echo change >> seed.txt"}' FAKE_REVIEW_VERDICTS='["pass"]' \
-      bash "$bkf_root/agent-skills/skills/agentic-work/scripts/delegate-run.sh" edit-ok "$prompt" >"$work/delegate-ok.out" 2>&1
-  )
-  eq "$?" 0 "delegate-run exits 0 for a passing agent"
-  (
-    cd "$repo" && DELEGATE_RUNS_DIR=$work/delegate-runs FAKE_STATE=$work/state/delegate-fail \
-      FAKE_IMPLS='{"1":"exit 3"}' FAKE_REVIEW_VERDICTS='["pass"]' \
-      bash "$bkf_root/agent-skills/skills/agentic-work/scripts/delegate-run.sh" edit-fail "$prompt" >"$work/delegate-fail.out" 2>&1
-  )
-  eq "$?" 3 "delegate-run exits with the agent's status 3"
-  end
-}
-
 case_merge_queue() {
   begin "merge queue"
   local repo wt_a wt_b win_a win_b pane_a pane_b
@@ -273,7 +247,7 @@ case_no_leftovers() {
 
 if [ -n "$bkf_missing" ]; then
   for c in "handoff from inside tmux" "app-style launch from outside tmux" \
-    "delegate run" "merge queue"; do
+    "merge queue"; do
     skip "$c" "$bkf_missing"
   done
   skip "bkf suites" "$bkf_missing"
@@ -281,14 +255,9 @@ else
   t new-session -d -s main -n boot "sleep 3600"
   case_handoff
   case_app_style
-  case_delegate
   case_merge_queue
 
   suite "bkf tooling tests" env PYTHONPATH=bkf/tooling "$py" -m unittest discover -s bkf/tooling/tests
-  suite "harness tests" env PYTHONPATH=agent-skills/harness python3 -m unittest discover -s agent-skills/harness/tests
-  suite "harness inject shell test" bash agent-skills/harness/tests/test-inject.sh
-  suite "agentic-work tests" env PYTHONPATH=agent-skills/harness python3 -m unittest discover -s agent-skills/skills/agentic-work/tests
-  suite "agentic-work delegate shell test" bash agent-skills/skills/agentic-work/tests/test-delegate-run.sh
   suite "bkf skills check" bkf skills --check .
   suite "bkf validate" bkf validate .
 fi

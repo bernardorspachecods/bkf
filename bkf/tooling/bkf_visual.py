@@ -97,9 +97,9 @@ def _target(name: str, key: str, spec: object) -> Target:
 
 
 def _declared(root: Path) -> dict[str, Target]:
-    path = bkf_common.declaration_path(root)
-    name = "bkf.json" if path is None else path.name
-    if path is None:
+    name = bkf_common.DECLARATION_NAME
+    path = root / name
+    if not os.path.lexists(path):
         raise VisualError(f"{name}: no visual section in {root}")
     try:
         settings = json.loads(path.read_text(encoding="utf-8"))

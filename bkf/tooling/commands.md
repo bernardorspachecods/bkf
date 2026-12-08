@@ -406,8 +406,7 @@ The declaration is the `visual` section of the repository's
   capture). The report's real-size viewer divides each image by it.
 
 Any other key, a wrong type, a missing file or no `visual` section is an error
-(exit `2`) that names the file and the key. The file `.plan-run.json` is read the
-same way when `bkf.json` is absent.
+(exit `2`) that names the file and the key.
 
 The capture command must write its PNG files into the folder in
 `BKF_VISUAL_DIR`, and it must exit non-zero when it fails. `BKF_VISUAL_SIDE` is
@@ -621,8 +620,8 @@ manage eleven hook groups. Registration targets Claude Code
   characters and cut at a line boundary; a longer file ends with
   `... rules.md truncated`. A line that starts with `[interactive] ` is for a
   chat with the user: it is printed without the prefix, and left out when the
-  environment variable `BKF_DELEGATED` is set, which the harness sets for every
-  agent it starts. The hook never fails a session and `bkf hooks install --write`
+  environment variable `BKF_DELEGATED` is set, which `bkf unit` ([unit_agent.py](/bkf/tooling/unit_agent.py), [unit_launch.py](/bkf/tooling/unit_launch.py)) and `bkf launch --delegated` set for every
+  delegated agent. The hook never fails a session and `bkf hooks install --write`
   copies `default_rules.txt` to that path only when it does not exist, and never
   overwrites or edits an existing file. On Antigravity, `SessionStart` outputs
   `injectSteps` `systemMessage` JSON (or `{}` when missing or empty).
@@ -696,7 +695,7 @@ manage eleven hook groups. Registration targets Claude Code
   commands are allowed. Refusals are stored per session in
   `~/.agent-hooks/state/` and pruned after 14 days.
   The same hook also denies a `Bash` call that starts a long-run launcher in the
-  foreground: `bkf unit launch`, `plan-unit.sh launch`, `delegate-run.sh` or `codex exec`, whether
+  foreground: `bkf unit launch` or `codex exec`, whether
   called by path, behind `cd`, an environment assignment, `bash`, `env` or `nohup`. It is
   allowed only when the tool input has `run_in_background: true`; a launcher backgrounded by
   hand is denied even then, because the session cannot show its state: `nohup`, a
@@ -1027,7 +1026,7 @@ bkf prepare [--dir DIR]
 ```
 
 **Command.** Prepares a folder with what its repository declares in [`bkf.json`](/bkf/tooling/bkf-json.md)
-at `HEAD`: the `worktree.prepare` commands, run through the harness (`launch-declared`,
+at `HEAD`: the `worktree.prepare` commands, run through [unit_prepare.py](/bkf/tooling/unit_prepare.py) (`launch-declared`,
 then `prepare --launch`) in that folder, and never `worktree.copy`. The folder is `--dir DIR`
 when given, else the current folder. It is keyed by the folder, not by a task: its
 own state lives in `<store>/prepare/<repository key>/<folder name>/`, which holds
@@ -1036,7 +1035,7 @@ level of the folder, so a subdirectory of a repository uses the repository's fil
 and the commands run in the folder itself. A folder outside git has no declaration
 and nothing runs. The folder must exist. Nothing declared exits `0` with
 `nothing to prepare`. Each run first removes the earlier `attempt-N` folders of that
-folder; attempt N's harness output goes to `attempt-N`, and its gate log is
+folder; attempt N's output goes to `attempt-N`, and its gate log is
 `attempt-N/prepare/gate.md`. A run that passes deletes `notice.md` and exits `0`. A failed attempt
 is run again, up to three attempts in all: the command waits 5 seconds before attempt 2
 and 15 before attempt 3, and says `attempt N of 3 in S seconds` on standard output before
@@ -1156,8 +1155,8 @@ standard error starting `bkf plan: `; `2` for a usage error.
 
 ## bkf unit
 
-`bkf unit` is the agentic-work unit driver. It runs the same subcommands, arguments,
-output and exit codes as `plan-unit.sh`, from the same code: `begin`, `gate`, `check`,
+`bkf unit` is the agentic-work unit driver ([bkf_unit.py](/bkf/tooling/bkf_unit.py) and [unit_launch.py](/bkf/tooling/unit_launch.py)),
+with subcommands `begin`, `gate`, `check`,
 `worktree`, `integrate`, `discard`, `verdict` and `launch`. Each subcommand does what its one
 line of `bkf unit --help` says. Exit codes: `0` pass, `1` back, `2` escalate, `3` error.
 `--dir` defaults to `<plan>/units` for a brief in `<plan>/briefs/`. `verdict` records the

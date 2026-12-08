@@ -18,7 +18,7 @@ import bkf_common
 import bkf_store
 
 
-HARNESS_DIR = Path(__file__).resolve().parents[2] / "agent-skills" / "harness"
+TOOLING_DIR = Path(__file__).resolve().parent
 TIMEOUT_VARIABLE = "BKF_PREPARE_TIMEOUT"
 TIMEOUT_DEFAULT = 300.0
 ATTEMPTS = 3
@@ -86,22 +86,22 @@ def declared(path: str) -> bool:
     root = declaring_root(path)
     if root is None:
         return False
-    listed = _git(root, "ls-tree", "HEAD", "--", *bkf_common.DECLARATION_NAMES)
+    listed = _git(root, "ls-tree", "HEAD", "--", bkf_common.DECLARATION_NAME)
     if listed is None or listed.returncode != 0 or not listed.stdout.strip():
         return False
-    status, _error = _harness(["launch-declared", "--repo", root], None, stdout=subprocess.DEVNULL)
+    status, _error = _run_prepare(["launch-declared", "--repo", root], None, stdout=subprocess.DEVNULL)
     return status != NOT_DECLARED
 
 
 def run_attempt(folder: Path, repo: str, tree: str, timeout: float) -> Attempt:
     folder.mkdir(parents=True, exist_ok=True)
     stderr = folder / STDERR_FILE
-    status, error = _harness(["launch-declared", "--repo", repo], stderr)
+    status, error = _run_prepare(["launch-declared", "--repo", repo], stderr)
     if status == NOT_DECLARED:
         return Attempt(declared=False, passed=False, failed=[], error="", stderr=_read(stderr), log=None)
     failed: list[FailedCommand] = []
     if status == 0 and not _interrupted:
-        status, error = _harness(
+        status, error = _run_prepare(
             ["prepare", "--launch", "--run", str(folder), "--repo", repo, "--tree", tree, "--timeout", str(timeout)],
             stderr,
         )
@@ -214,21 +214,21 @@ def _timeout() -> float:
     return value
 
 
-def _harness(arguments: list[str], stderr: Path | None, stdout: int | None = None) -> tuple[int | None, str]:
-    if not HARNESS_DIR.is_dir():
-        return None, f"the harness folder is missing: {HARNESS_DIR}"
+def _run_prepare(arguments: list[str], stderr: Path | None, stdout: int | None = None) -> tuple[int | None, str]:
+    if not TOOLING_DIR.is_dir():
+        return None, f"the bkf tooling folder is missing: {TOOLING_DIR}"
     try:
         with open(stderr, "wb") if stderr is not None else contextlib.nullcontext(subprocess.DEVNULL) as handle:
             process = subprocess.Popen(
-                [sys.executable, "-m", "harness", *arguments],
-                cwd=HARNESS_DIR, stdin=subprocess.DEVNULL, stdout=stdout, stderr=handle,
+                [sys.executable, "-m", "unit_prepare", *arguments],
+                cwd=TOOLING_DIR, stdin=subprocess.DEVNULL, stdout=stdout, stderr=handle,
             )
             status = process.wait()
     except OSError as error:
         return None, str(error)
     if status == 0:
         return 0, ""
-    return status, _last_line(stderr) or f"the harness exited with {status}"
+    return status, _last_line(stderr) or f"bkf prepare exited with {status}"
 
 
 def _git(repo: str, *arguments: str) -> subprocess.CompletedProcess[str] | None:

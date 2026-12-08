@@ -68,15 +68,7 @@ run() {
     bash "$script" "$name" "$brief") >"$work/out.txt" 2>"$work/err.txt"
 }
 
-plan_unit() (
-  command=$1; shift
-  cd "$work/repo" && PLAN_GUIDES="$here/../roles" bash "$here/../scripts/plan-unit.sh" \
-    "$command" "$work/brief.md" --dir "$work/units" "$@"
-)
-
-plan_unit begin >"$work/begin.log" 2>&1 || { cat "$work/begin.log"; exit 1; }
-unit_dir="$work/units/brief"
-run inplace DELEGATE_IN_PLACE=1 DELEGATE_UNIT_DIR="$unit_dir"; code=$?
+run inplace DELEGATE_IN_PLACE=1; code=$?
 runs=$work/runs/repo/inplace
 check "in place: exits 0" '[ $code -eq 0 ]'
 check "in place: the agent's file is in the checkout" '[ -f "$work/repo/made.txt" ]'
@@ -102,17 +94,6 @@ rm "$linked_repo/made.txt"
 
 run inplace DELEGATE_IN_PLACE=1; code=$?
 check "rerun: refused without DELEGATE_RERUN" '[ $code -ne 0 ] && grep -q DELEGATE_RERUN "$work/err.txt"'
-for round in 2 3; do
-  FAKE_REVIEW_VERDICT=back plan_unit check --review-model test >"$work/review.log" 2>&1; code=$?
-  check "back before round $round: the reviewer sends the unit back" '[ $code -eq 1 ]'
-  run inplace DELEGATE_IN_PLACE=1 DELEGATE_RERUN=1 DELEGATE_UNIT_DIR="$unit_dir"; code=$?
-  check "round $round: the run folder is reused and the agent runs again" '[ $code -eq 0 ] && [ "$(cat "$runs/exit")" = 0 ] && [ -f "$work/repo/made.txt" ]'
-  rm -f "$work/repo/made.txt"
-done
-FAKE_REVIEW_VERDICT=pass plan_unit check --review-model test >"$work/review.log" 2>&1; code=$?
-check "back, back, pass: the reviewer passes the unit" '[ $code -eq 0 ]'
-run inplace DELEGATE_IN_PLACE=1 DELEGATE_RERUN=1 DELEGATE_UNIT_DIR="$unit_dir"; code=$?
-check "rerun after a pass: the agent runs again" '[ $code -eq 0 ] && [ "$(cat "$runs/exit")" = 0 ]'
 rm -f "$work/repo/made.txt"
 
 run isolated; code=$?
@@ -187,8 +168,8 @@ check "receipt: ponte gate wrote the receipt in the unit folder" '[ -f "$work/un
 check "receipt: ponte gate printed the gate report to the agent" 'grep -q "test -f made.txt" "$work/gated.ponte"'
 
 mkdir -p "$work/linked" "$work/linked-unit"
-ln -sfn "$here/../.." "$work/linked/skills"
-script=$work/linked/skills/agentic-work/scripts/delegate-run.sh
+ln -sfn "$here/.." "$work/linked/harness"
+script=$work/linked/harness/scripts/delegate-run.sh
 BRIEF_FILE="$work/gate-brief.md" run linked DELEGATE_UNIT_DIR="$work/linked-unit" FAKE_PONTE_GATE="$work/linked.ponte"; code=$?
 script=$here/../scripts/delegate-run.sh
 check "symlink: exits 0" '[ $code -eq 0 ]'

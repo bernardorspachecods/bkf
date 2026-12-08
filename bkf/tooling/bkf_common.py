@@ -12,7 +12,7 @@ MAP_NAME = "MAP.md"
 README_NAME = "readme.md"
 TAG_VOCABULARY_NAME = "tag-vocabulary.yaml"
 SEARCH_CONFIG_NAME = "search.yaml"
-DECLARATION_NAMES = ("bkf.json", ".plan-run.json")
+DECLARATION_NAME = "bkf.json"
 NOTES_NAME_RE = re.compile(r"notes(?:[2-9]|[1-9][0-9]+)?\.md")
 
 
@@ -23,13 +23,6 @@ def is_notes_file(root: Path, path: Path) -> bool:
 def is_root_nonmember(root: Path, path: Path) -> bool:
     return path == root / README_NAME or is_notes_file(root, path)
 
-
-def declaration_path(root: Path) -> Path | None:
-    for name in DECLARATION_NAMES:
-        path = root / name
-        if os.path.lexists(path):
-            return path
-    return None
 
 
 NAVIGATION_MAP_REVIEW_LINES = 350

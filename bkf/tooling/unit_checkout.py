@@ -1,0 +1,91 @@
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+from bkf_common import DECLARATION_NAME
+from unit_errors import RunError
+from unit_gate import run_gate
+
+
+def _git(directory, args, **options):
+    return subprocess.run(
+        ["git", "-C", os.fspath(directory)] + list(args),
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, check=False, **options
+    )
+
+
+def add_worktree(repo, tree, commit="HEAD"):
+    result = _git(repo, ["worktree", "add", "--detach", os.fspath(tree), commit])
+    if result.returncode != 0:
+        raise RunError("cannot create the worktree at {0}: {1}".format(commit, result.stderr.strip()))
+
+
+def remove_worktree(repo, tree):
+    result = _git(repo, ["worktree", "remove", "--force", os.fspath(tree)])
+    if result.returncode != 0:
+        raise RunError("cannot remove the worktree {0}: {1}".format(tree, result.stderr.strip()))
+
+
+def _declared(repo, strict=False):
+    name = DECLARATION_NAME
+    listed = _git(repo, ["ls-tree", "HEAD", "--", name])
+    if listed.returncode != 0:
+        if strict:
+            raise RunError("cannot read HEAD of {0}: {1}".format(repo, listed.stderr.strip()))
+        return None, [], [], False
+    if not listed.stdout.strip():
+        return None, [], [], False
+    result = _git(repo, ["show", "HEAD:" + name])
+    if result.returncode != 0:
+        if strict:
+            raise RunError("cannot read {0} at HEAD of {1}: {2}".format(name, repo, result.stderr.strip()))
+        return None, [], [], False
+    try:
+        section = json.loads(result.stdout).get("worktree", {})
+        copy, prepare = section.get("copy", []), section.get("prepare", [])
+        launch = section.get("launch", False)
+    except (ValueError, AttributeError):
+        raise RunError("{0} is not valid JSON with a `worktree` object".format(name))
+    if not (isinstance(copy, list) and isinstance(prepare, list)
+            and all(isinstance(item, str) for item in copy + prepare)):
+        raise RunError("{0}: worktree.copy and worktree.prepare must be lists of strings".format(name))
+    if not isinstance(launch, bool):
+        raise RunError("{0}: worktree.launch must be true or false".format(name))
+    return name, copy, prepare, launch
+
+
+def launch_declared(repo):
+    _name, _copy, prepare, launch = _declared(repo, strict=True)
+    return launch and bool(prepare)
+
+
+def prepare_tree(run_path, repo, tree, timeout, launch=False, before_command=None):
+    name, copy, prepare, declared_launch = _declared(repo, strict=launch)
+    if launch:
+        if not declared_launch:
+            return []
+        copy = []
+    notes = []
+    for relative in copy:
+        parts = Path(relative).parts
+        if os.path.isabs(relative) or ".." in parts or not parts:
+            raise RunError("{0}: worktree.copy needs paths inside the repository: {1}".format(name, relative))
+        source, target = Path(repo) / relative, Path(tree) / relative
+        if not source.exists():
+            notes.append("worktree.copy: {0} does not exist in the checkout, skipped".format(relative))
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if source.is_dir():
+            shutil.copytree(str(source), str(target), symlinks=True, dirs_exist_ok=True)
+        else:
+            shutil.copy2(str(source), str(target))
+        notes.append("worktree.copy: {0}".format(relative))
+    if prepare:
+        output = Path(run_path) / "prepare"
+        result = run_gate(os.fspath(tree), timeout, os.fspath(output), prepare, before_command=before_command)
+        if result["red"]:
+            raise RunError("preparing the worktree failed (see {0}/gate.md)".format(output))
+        notes.append("worktree.prepare: {0} command(s) passed".format(len(prepare)))
+    return notes

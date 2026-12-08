@@ -1,12 +1,12 @@
 ---
 bkf: document
-description: Documents the harness engine's commands, exit codes and environment variables, and how to run its tests; read it when you change how agents, gates, injection or workflow definitions run.
+description: Legacy harness engine, used by no skill and no bkf command, kept until it is reused or deleted; bkf's unit engine started as a copy of part of it.
 tags: [harness]
 ---
 
 # Harness
 
-The standard-library Python engine that the run scripts of the `agentic-work` skill calls through the `harness` function in [lib.sh](/agent-skills/harness/scripts/lib.sh), and that the agentic-work [agent launcher](/agent-skills/skills/agentic-work/codex-launch.md) uses to launch one agent. The engine knows no workflow by name: `run DEFINITION` loads a definition file that a skill owns (`skills/<name>/scripts/<name>.py`) and runs it. Run any command by hand with `PYTHONPATH=<repo>/agent-skills/harness python3 -m harness ...`.
+Legacy standard-library Python engine, used by no skill and no `bkf` command, kept until it is reused or deleted; `bkf`'s unit engine started as a copy of part of it. The engine knows no workflow by name: `run DEFINITION` loads a workflow definition and runs it. Run any command by hand with `PYTHONPATH=<repo>/agent-skills/harness python3 -m harness ...`. [delegate-run.sh](/agent-skills/harness/scripts/delegate-run.sh) is the legacy standalone launcher script, calling `harness` through [lib.sh](/agent-skills/harness/scripts/lib.sh).
 
 ## Commands
 
@@ -21,4 +21,4 @@ The standard-library Python engine that the run scripts of the `agentic-work` sk
 
 ## Tests
 
-Run the Python tests with `PYTHONPATH=agent-skills/harness python3 -m unittest discover -s agent-skills/harness/tests`, and the shell test [test-inject.sh](/agent-skills/harness/tests/test-inject.sh) with `bash`. Each workflow skill keeps its own tests in its `tests/` folder (see the skill's `SKILL.md`). The end-to-end check of the agent CLI (task, launch, hooks, delegate, merge queue, plan run, the bkf suites) is [e2e-agent-cli.sh](/agent-skills/tests/e2e-agent-cli.sh), run with `bash` in a sandbox.
+Run the Python tests with `PYTHONPATH=agent-skills/harness python3 -m unittest discover -s agent-skills/harness/tests`, and the shell tests [test-inject.sh](/agent-skills/harness/tests/test-inject.sh) and [test-delegate-run.sh](/agent-skills/harness/tests/test-delegate-run.sh) with `bash`.

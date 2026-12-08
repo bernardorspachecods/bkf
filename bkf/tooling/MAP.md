@@ -33,7 +33,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 <!-- BKF:GENERATED-MEMBER-INVENTORY:START -->
 | What it is | Document |
 | --- | --- |
-| What the repository's bkf.json declares to the bkf tools, which sections exist and who owns each contract, how a section changes, and how the older name is still read. This document owns the file; the others link to it. | [bkf-json.md](/bkf/tooling/bkf-json.md) |
+| What the repository's bkf.json declares to the bkf tools, which sections exist and who owns each contract, and how a section changes. This document owns the file; the others link to it. | [bkf-json.md](/bkf/tooling/bkf-json.md) |
 | Explains how to install the central bkf command and documents each subcommand's invocation, options, and exit status. The command list is `bkf help`; the rules they apply are owned by the specification and profiles. | [commands.md](/bkf/tooling/commands.md) |
 <!-- BKF:GENERATED-MEMBER-INVENTORY:END -->
 
@@ -79,7 +79,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [merge_git.py](/bkf/tooling/merge_git.py) — Reads the git state the merge queue checks (heads, cleanliness, ancestry, the target branch) and fast-forwards the target on land.
 - [bkf_merge.py](/bkf/tooling/bkf_merge.py) — Implements `bkf merge`: the queue commands, their exit statuses, and the status JSON the app reads.
 - [bkf_plan.py](/bkf/tooling/bkf_plan.py) — Implements `bkf plan`: creates, approves, lists, reports and writes plan folders; open it when a plan lands in the wrong folder.
-- [bkf_unit.py](/bkf/tooling/bkf_unit.py) — Implements `bkf unit`: runs the agentic-work unit driver `plan_unit.py` with its subcommands and exit codes; open it when `bkf unit` does not match `plan-unit.sh`.
+- [bkf_unit.py](/bkf/tooling/bkf_unit.py) — Implements the `bkf unit` driver; the `unit_*` modules hold its gate, receipt, worktree, bridge, prepare, and agent parts.
 - [unit_launch.py](/bkf/tooling/unit_launch.py) — Implements `bkf unit launch`: builds the launch prompt, runs `agy` or `codex` with bridge support, and records launch artifacts.
 - [session_tmux.py](/bkf/tooling/session_tmux.py) — Opens a window in tmux, iTerm2 or Terminal.app, grouped by repository, and names each repository's session; open it when a window lands in the wrong place.
 - [session_worktree.py](/bkf/tooling/session_worktree.py) — Creates or reuses the git worktree of a task under the main checkout's `.claude/worktrees` and records it on the task.

@@ -177,13 +177,14 @@ class BKFVisualTest(unittest.TestCase):
         self.assertIn("bkf.json", error)
         self.assertIn("no visual section", error)
 
-    def test_plan_run_file_is_read_the_same_way(self) -> None:
+    def test_plan_run_file_alone_is_treated_as_undeclared(self) -> None:
         self.declare({"version": 1, "targets": {"pagina": {"capture": snap()}}}, name=".plan-run.json")
 
         status, out, error = self.run_visual("capture", "antes", "--dir", str(self.base))
 
-        self.assertEqual((status, error), (0, ""))
-        self.assertTrue((self.base / "antes" / "pagina" / "shot.png").is_file())
+        self.assertEqual((status, out), (2, ""))
+        self.assertIn("bkf.json", error)
+        self.assertIn("no visual section", error)
 
     def test_default_base_is_under_the_state_folder_and_differs_per_worktree(self) -> None:
         self.two_targets()
