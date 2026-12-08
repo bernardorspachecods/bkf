@@ -45,6 +45,25 @@ class LaunchGuardTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertAllowed(command, background=True)
 
+    def test_a_wave_launched_in_one_call_with_every_brief_is_allowed(self):
+        self.assertAllowed("bkf unit launch agy a.md b.md c.md", background=True)
+
+    def test_the_deny_reason_asks_for_every_brief_of_a_wave_in_one_call(self):
+        reason = call("bkf unit launch agy brief.md")["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("every brief of a wave", reason)
+        self.assertIn("never one call per brief", reason)
+        self.assertIn("every brief of a wave", AGY_REASON)
+
+    def test_asking_a_launcher_for_its_help_is_not_a_launch(self):
+        for command in (
+            "bkf unit launch --help",
+            "bkf unit launch -h 2>&1 | head -30",
+            "bkf unit launch agy --help",
+            "codex exec --help",
+        ):
+            with self.subTest(command=command):
+                self.assertAllowed(command)
+
     def test_backgrounding_by_hand_is_blocked_even_with_the_flag(self):
         self.assertBlocked("nohup bkf unit launch agy brief.md >o 2>&1 &", background=True)
         self.assertBlocked("sleep 1; bkf unit launch agy brief.md &", background=True)

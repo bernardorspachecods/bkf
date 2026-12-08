@@ -11,19 +11,20 @@ OPENERS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "(", 
 LOOPS = {"for", "while", "until", "select"}
 FANOUT = {"xargs", "parallel"}
 SHELLS = {"bash", "sh", "zsh"}
+HELP = {"-h", "--help"}
 REASON = (
     "Launch it with run_in_background: true so the state is visible in the session. "
     "A call that starts `bkf unit launch` or `codex exec` must not run in the foreground, "
     "must not be backgrounded by hand (nohup, a trailing &, a subshell), must not sit in a loop, "
-    "xargs or parallel, and must start only one run: use one Bash call per run, "
-    "several in the same response for runs in parallel."
+    "xargs or parallel, and must start one launcher only: put every brief of a wave in that one "
+    "`bkf unit launch` call, which runs them in parallel, never one call per brief."
 )
 AGY_REASON = (
     "Launch it with WaitMsBeforeAsync: 500 (not IsDaemon: true) so the state is visible in the session. "
     "A call that starts `bkf unit launch` or `codex exec` must not wait in the foreground, "
     "must not use IsDaemon: true, must not be backgrounded by hand (nohup, a trailing &, a subshell), "
-    "must not sit in a loop, xargs or parallel, and must start only one run: use one run_command call per run, "
-    "several in the same response for runs in parallel."
+    "must not sit in a loop, xargs or parallel, and must start one launcher only: put every brief of a wave "
+    "in that one `bkf unit launch` call, which runs them in parallel, never one call per brief."
 )
 
 
@@ -133,6 +134,8 @@ def _launch(words: list[str]) -> bool:
     if found is None:
         return False
     name, args = found
+    if HELP & set(args):
+        return False
     if name == "codex":
         return bool(args) and args[0] == "exec"
     if name == "bkf":

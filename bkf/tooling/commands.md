@@ -700,9 +700,11 @@ manage eleven hook groups. Registration targets Claude Code
   allowed only when the tool input has `run_in_background: true`; a launcher backgrounded by
   hand is denied even then, because the session cannot show its state: `nohup`, a
   trailing `&`, a subshell or `bash -c` ending in `&`, a `for`/`while` loop, `xargs`
-  or `parallel`, and a call that starts more than one launcher (one Bash call per run).
+  or `parallel`, and a call that starts more than one launcher: a wave is one
+  `bkf unit launch` with every brief, never one call per brief.
   Compound openers (`do`, `then`, `{`, `(`) are looked through, and `bash -c`/`eval`
-  strings are judged as if written out. Commands that only mention a name (`grep`, `cat`, `echo`) are allowed.
+  strings are judged as if written out. Commands that only mention a name (`grep`, `cat`, `echo`)
+  and a launcher asked for its help (`-h`, `--help`) are allowed.
   [launch_guard.py](/bkf/tooling/launch_guard.py) owns the check.
   The same hook asks the user (`permissionDecision: ask`) before a `git` command that
   discards work: `branch -D` (or `-d -f`), `worktree remove --force`, `clean`, `reset --hard`
