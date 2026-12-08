@@ -30,5 +30,5 @@ area's map: [BKF](/bkf/MAP.md) or [agent skills](/agent-skills/MAP.md).
 | Sets the repository entry rule for agents: open the map of the area you will change, then follow its instructions. | [AGENTS.md](/AGENTS.md) |
 | Owns the request-matching skills and their generated catalog; it does not index individual skill packages. | [MAP.md](/agent-skills/MAP.md) |
 | Defines the BKF document, map, and bundle format and provides tooling to generate inventories and check conformance. | [MAP.md](/bkf/MAP.md) |
-| Owns bkfhand, the minimal launcher of Claude Code for BKF work: Bash only, the BKF hooks and an index of the skills, on the user's Claude plan. Holds why it is built this way, what it gives up, and what is still to change in the BKF tools for it. | [design.md](/bkfhand/design.md) |
+| Owns bkfhand, the minimal launcher of Claude Code for BKF work: Bash, Agent and SendMessage, the BKF hooks and an index of the skills, on the user's Claude plan. Holds why it is built this way, what it gives up, and what is still to change in the BKF tools for it. | [design.md](/bkfhand/design.md) |
 <!-- BKF:GENERATED-MEMBER-INVENTORY:END -->
