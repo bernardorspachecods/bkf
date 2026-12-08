@@ -33,6 +33,7 @@ from pathlib import Path
 
 import unit_agent
 import unit_review
+from unit_cell import cell_config
 from unit_checkout import add_worktree, prepare_tree, remove_worktree
 from unit_diffbase import make_patch, snapshot_base, snapshot_commit, write_base
 from unit_errors import RunError
@@ -149,12 +150,18 @@ def _begin_unit(unit_dir, brief):
     shutil.copyfile(brief, unit_dir / "brief.md")
 
 
+def _implementer_step(checkout, base, brief):
+    if cell_config(checkout, base) is not None:
+        return "the repository declares cell, so launch it with bkf unit launch claude|codex {0}".format(brief)
+    return "a Claude implementer's last step is bkf unit gate {0}".format(brief)
+
+
 def begin(args):
     unit_dir = _start_unit(args)
     _begin_unit(unit_dir, args.brief)
     print("unit {0}: base saved in {1}".format(unit_dir.name, unit_dir))
-    _next("implement the unit; a Claude implementer's last step is bkf unit gate {0}".format(
-        Path(args.brief).resolve()))
+    base = (unit_dir / "base").read_text(encoding="utf-8").strip()
+    _next("implement the unit; " + _implementer_step(_checkout(), base, Path(args.brief).resolve()))
     return PASS
 
 
@@ -195,8 +202,8 @@ def worktree(args):
             owner.unlink()
         raise
     print("worktree: {0}".format(tree))
-    _next("launch the implementer in {0}; a Claude implementer's last step is bkf unit gate {1}".format(
-        tree, Path(args.brief).resolve()))
+    _next("launch the implementer in {0}; {1}".format(
+        tree, _implementer_step(checkout, base, Path(args.brief).resolve())))
     return PASS
 
 
