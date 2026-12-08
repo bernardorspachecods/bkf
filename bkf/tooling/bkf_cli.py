@@ -121,12 +121,6 @@ COMMANDS = {
         "by the agentic-work coordinator, and to see where a plan stands",
         "called by skills and sessions",
     ),
-    "cell": (
-        "bkf_cell",
-        "Build or report the warm cell templates of a repository's HEAD",
-        "before the first launch in a repository, to build its templates ahead of time, or to see whether they exist",
-        "install",
-    ),
     "unit": (
         "bkf_unit",
         "Begin, gate, check, integrate and record the units of an agentic-work run",

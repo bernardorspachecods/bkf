@@ -18,13 +18,6 @@ Each section is one tool's contract; the document named here owns it.
 - `worktree`: how a session or a unit's worktree is prepared. Owned by
   [unit_checkout.py](/bkf/tooling/unit_checkout.py) and
   [bkf prepare](/bkf/tooling/commands.md#bkf-prepare).
-- `cell`: opts the repository into isolated microVM cells. `version` (must
-  be 1), `agents` (the sbx agent kits, `codex` and/or `claude`, one template
-  each; the first also serves gates; default both), `setup` (shell commands
-  that warm the template, default none), `key` (repository paths whose content,
-  with the section itself, keys the template; default none), `cpus` (default 8)
-  and `memory` (`<n>m` or `<n>g`, default `8g`). Owned by
-  [unit_cell.py](/bkf/tooling/unit_cell.py).
 - `bridge`: the pnpm scripts a Codex unit may run outside its sandbox, through
   `.plan-porteiro/ponte`. Owned by
   [the Codex launcher](/agent-skills/skills/agentic-work/codex-launch.md).

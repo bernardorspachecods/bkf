@@ -12,7 +12,6 @@ from unittest import mock
 
 import unit_agent as agent
 from unit_hermetic import pin_backend, run_agent_subprocess
-from unit_errors import RunError
 from unit_receipt import receipt_path
 
 TOOLING_DIR = pathlib.Path(__file__).resolve().parents[1]
@@ -324,33 +323,25 @@ class BackendRegistryTests(unittest.TestCase):
                 agent.AgyBackend.executable,
                 agent.AgyBackend.default_model,
                 agent.AgyBackend.default_effort,
-                agent.AgyBackend.kit,
                 agent.AgyBackend.host_launch,
-                agent.AgyBackend.cell_last_message,
             ),
-            ("agy", "gemini-4-hydrogen-medium", "medium", None, True, None),
+            ("agy", "gemini-4-hydrogen-medium", "medium", True),
         )
         self.assertEqual(
             (
                 agent.CodexBackend.executable,
                 agent.CodexBackend.default_model,
                 agent.CodexBackend.default_effort,
-                agent.CodexBackend.kit,
                 agent.CodexBackend.host_launch,
-                agent.CodexBackend.cell_last_message,
             ),
-            ("codex", "gpt-6-luna", "high", "codex", True, "/home/agent/last-message.md"),
+            ("codex", "gpt-6-luna", "high", True),
         )
         self.assertEqual(
             (
                 agent.ClaudeBackend.executable,
-                agent.ClaudeBackend.default_model,
-                agent.ClaudeBackend.default_effort,
-                agent.ClaudeBackend.kit,
                 agent.ClaudeBackend.host_launch,
-                agent.ClaudeBackend.cell_last_message,
             ),
-            ("claude", "claude-haiku-5-5", "medium", "claude", False, None),
+            ("claude", False),
         )
 
     def test_launch_commands(self):
@@ -406,73 +397,6 @@ class BackendRegistryTests(unittest.TestCase):
             "/work", "m-codex", "high", None, "/tmp/last.md", "do work"
         )
         self.assertNotIn("-c", codex_no_tier[:3])
-
-        with self.assertRaises(RunError) as error:
-            agent.ClaudeBackend().launch_command("/work", "m-claude", "medium", None, "/tmp/last.md", "do work")
-        self.assertEqual(str(error.exception), "claude runs only in a cell")
-
-    def test_cell_commands(self):
-        with self.assertRaises(NotImplementedError):
-            agent.AgyBackend().cell_command("m-agy", "medium", None)
-
-        self.assertEqual(
-            agent.CodexBackend().cell_command("m-codex", "high", "fast"),
-            [
-                "codex",
-                "exec",
-                "-c",
-                'service_tier="fast"',
-                "--skip-git-repo-check",
-                "-C",
-                "/home/agent/work",
-                "-m",
-                "m-codex",
-                "-c",
-                'model_reasoning_effort="high"',
-                "-s",
-                "danger-full-access",
-                "--json",
-                "-o",
-                "/home/agent/last-message.md",
-                "-",
-            ],
-        )
-        self.assertEqual(
-            agent.CodexBackend().cell_command("m-codex", "high", None),
-            [
-                "codex",
-                "exec",
-                "--skip-git-repo-check",
-                "-C",
-                "/home/agent/work",
-                "-m",
-                "m-codex",
-                "-c",
-                'model_reasoning_effort="high"',
-                "-s",
-                "danger-full-access",
-                "--json",
-                "-o",
-                "/home/agent/last-message.md",
-                "-",
-            ],
-        )
-        self.assertEqual(
-            agent.ClaudeBackend().cell_command("m-claude", "medium", "fast"),
-            [
-                "claude",
-                "-p",
-                "--output-format",
-                "stream-json",
-                "--verbose",
-                "--no-session-persistence",
-                "--model",
-                "m-claude",
-                "--effort",
-                "medium",
-                "--dangerously-skip-permissions",
-            ],
-        )
 
     def test_agy_finish_extracts_last_success_response(self):
         with tempfile.TemporaryDirectory() as directory:

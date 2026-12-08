@@ -10,7 +10,6 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from unit_errors import RunError
 from unit_inject import InjectionError, inject_rules
 
 
@@ -69,18 +68,13 @@ class Backend:
     executable: str | None = None
     default_model: str = ""
     default_effort: str = ""
-    kit: str | None = None
     host_launch: bool = False
-    cell_last_message: str | None = None
 
     def arguments(self, directory, model, effort, sandbox, tier, last_message,
                   resume_id=None, track=False):
         raise NotImplementedError
 
     def launch_command(self, checkout, model, effort, tier, last_message_path, prompt_text) -> tuple[list[str], bool]:
-        raise NotImplementedError
-
-    def cell_command(self, model, effort, tier) -> list[str]:
         raise NotImplementedError
 
     def session_id(self, events_path) -> Optional[str]:
@@ -110,9 +104,7 @@ class AgyBackend(Backend):
     executable = "agy"
     default_model = "gemini-4-hydrogen-medium"
     default_effort = "medium"
-    kit = None
     host_launch = True
-    cell_last_message = None
 
     def launch_command(self, checkout, model, effort, tier, last_message_path, prompt_text) -> tuple[list[str], bool]:
         return [
@@ -128,9 +120,6 @@ class AgyBackend(Backend):
             "--dangerously-skip-permissions",
             f"--print={prompt_text}",
         ], False
-
-    def cell_command(self, model, effort, tier) -> list[str]:
-        raise NotImplementedError
 
     def finish(self, events_path, last_message_path):
         events_file = Path(events_path)
@@ -161,19 +150,12 @@ class CodexBackend(Backend):
     executable = "codex"
     default_model = "gpt-6-luna"
     default_effort = "high"
-    kit = "codex"
     host_launch = True
-    cell_last_message = "/home/agent/last-message.md"
 
     def launch_command(self, checkout, model, effort, tier, last_message_path, prompt_text) -> tuple[list[str], bool]:
         return [self.executable] + self.arguments(
             checkout, model, effort, "workspace-write", tier, str(last_message_path)
         ), True
-
-    def cell_command(self, model, effort, tier) -> list[str]:
-        return [self.executable] + self.arguments(
-            "/home/agent/work", model, effort, "danger-full-access", tier, self.cell_last_message
-        )
 
     def arguments(self, directory, model, effort, sandbox, tier, last_message,
                   resume_id=None, track=False):
@@ -277,29 +259,6 @@ def _user_plugins():
 
 class ClaudeBackend(Backend):
     executable = "claude"
-    default_model = "claude-haiku-5-5"
-    default_effort = "medium"
-    kit = "claude"
-    host_launch = False
-    cell_last_message = None
-
-    def launch_command(self, checkout, model, effort, tier, last_message_path, prompt_text) -> tuple[list[str], bool]:
-        raise RunError("claude runs only in a cell")
-
-    def cell_command(self, model, effort, tier) -> list[str]:
-        return [
-            self.executable,
-            "-p",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--no-session-persistence",
-            "--model",
-            model,
-            "--effort",
-            effort,
-            "--dangerously-skip-permissions",
-        ]
 
     def arguments(self, directory, model, effort, sandbox, tier, last_message,
                   resume_id=None, track=False):

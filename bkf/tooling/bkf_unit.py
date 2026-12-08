@@ -33,12 +33,11 @@ from pathlib import Path
 
 import unit_agent
 import unit_review
-from unit_cell import cell_config
 from unit_checkout import add_worktree, prepare_tree, remove_worktree
 from unit_diffbase import make_patch, snapshot_base, snapshot_commit, write_base
 from unit_errors import RunError
-from unit_gate import gate_commands
-from unit_receipt import forget_receipt, receipt_gate_file, receipt_passes, run_unit_gate, write_receipt
+from unit_gate import gate_commands, run_gate
+from unit_receipt import forget_receipt, receipt_gate_file, receipt_passes, write_receipt
 from unit_reviewer import run_review
 
 PASS, BACK, ESCALATE, ERROR = 0, 1, 2, 3
@@ -150,18 +149,12 @@ def _begin_unit(unit_dir, brief):
     shutil.copyfile(brief, unit_dir / "brief.md")
 
 
-def _implementer_step(checkout, base, brief):
-    if cell_config(checkout, base) is not None:
-        return "the repository declares cell, so launch it with bkf unit launch claude|codex {0}".format(brief)
-    return "a Claude implementer's last step is bkf unit gate {0}".format(brief)
-
-
 def begin(args):
     unit_dir = _start_unit(args)
     _begin_unit(unit_dir, args.brief)
     print("unit {0}: base saved in {1}".format(unit_dir.name, unit_dir))
-    base = (unit_dir / "base").read_text(encoding="utf-8").strip()
-    _next("implement the unit; " + _implementer_step(_checkout(), base, Path(args.brief).resolve()))
+    _next("implement the unit; a Claude implementer's last step is bkf unit gate {0}".format(
+        Path(args.brief).resolve()))
     return PASS
 
 
@@ -202,8 +195,8 @@ def worktree(args):
             owner.unlink()
         raise
     print("worktree: {0}".format(tree))
-    _next("launch the implementer in {0}; {1}".format(
-        tree, _implementer_step(checkout, base, Path(args.brief).resolve())))
+    _next("launch the implementer in {0}; a Claude implementer's last step is bkf unit gate {1}".format(
+        tree, Path(args.brief).resolve()))
     return PASS
 
 
@@ -596,7 +589,7 @@ def _check(args):
         gate_file = receipt_gate_file(unit_dir)
         gate_text = "pass (receipt, {0} command(s))".format(len(commands))
     elif commands:
-        data = run_unit_gate(unit_dir, checkout, unit_review.gate_timeout(), str(round_dir / "gate"), commands)
+        data = run_gate(checkout, unit_review.gate_timeout(), str(round_dir / "gate"), commands)
         gate_file = round_dir / "gate" / "gate.md"
         if data["red"]:
             forget_receipt(unit_dir)
@@ -805,7 +798,7 @@ def _parser(prog):
         "integrate": "three-way merge a unit's worktree into the main checkout's working files",
         "discard": "remove a unit's worktree and keep its evidence",
         "verdict": "record the coordinator's verdict on the unit's latest round",
-        "launch": "launch an agy, codex or claude implementation agent for the unit",
+        "launch": "launch an agy or codex implementation agent for the unit",
         "wave": "integrate a passed wave of units into this checkout",
     }
     for name, description in descriptions.items():
@@ -817,7 +810,11 @@ def _parser(prog):
                           "Exits 0 for a clean merge, 1 with paths in conflicts.txt for conflicts, "
                           "or 3 on error. Run from the checkout that created the unit.")
         if name == "launch":
-            sub.add_argument("agent", choices=tuple(unit_agent.BACKENDS), help="implementation agent to launch")
+            sub.add_argument(
+                "agent",
+                choices=tuple(name for name, cls in unit_agent.BACKENDS.items() if cls.host_launch),
+                help="implementation agent to launch",
+            )
             sub.add_argument("brief", nargs="+", help="one brief, or every brief of a wave: they run in parallel "
                                                       "and the command ends when all of them have")
         elif name == "wave":

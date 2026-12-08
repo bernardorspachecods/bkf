@@ -691,23 +691,6 @@ class PlanUnitTests(unittest.TestCase):
                 tree, brief.resolve()),
         ])
 
-    def test_begin_and_worktree_send_the_implementer_to_a_cell_when_the_repository_declares_one(self):
-        (self.repo / "bkf.json").write_text('{"cell": {"version": 1}}\n', encoding="utf-8")
-        brief = self.repo / "plan" / "briefs" / "unit.md"
-        brief.parent.mkdir(parents=True)
-        brief.write_text("## Result\nChange seed.\n", encoding="utf-8")
-        begun = self.plan_unit("begin", "plan/briefs/unit.md")
-        self.assertEqual(begun.returncode, 0, begun.stderr)
-        self.assertEqual(begun.stdout.splitlines()[-1], "next: implement the unit; the repository declares cell, "
-                                                        "so launch it with bkf unit launch claude|codex {0}".format(
-                                                            brief.resolve()))
-        made = self.plan_unit("worktree", "plan/briefs/unit.md", "--unit", "wt")
-        self.assertEqual(made.returncode, 0, made.stderr)
-        tree = (self.repo / "plan" / "units" / "wt" / "worktree").resolve()
-        self.assertEqual(made.stdout.splitlines()[-1],
-                         "next: launch the implementer in {0}; the repository declares cell, so launch it with "
-                         "bkf unit launch claude|codex {1}".format(tree, brief.resolve()))
-
     def test_dir_is_required_outside_a_briefs_folder(self):
         self.write_brief()
         result = self.plan_unit("begin", str(self.brief))
