@@ -210,6 +210,8 @@ class BkfUnitTests(unittest.TestCase):
             launch_dir = (self.out / unit / "launches" / "1").resolve()
             self.assertIn(f"{unit}: exit 0, launch {launch_dir}", result.stdout)
             self.assertEqual((launch_dir / "exit").read_text(encoding="utf-8"), "0\n")
+        self.assertEqual(result.stdout.splitlines()[-1], "next: " + " ; ".join(
+            f"bkf unit check {brief.resolve()} --gate-only" for brief in (self.brief, second)))
 
         del self.env["FAKE_BARRIER"]
         self.env["FAKE_EXIT_CODE"] = "7"

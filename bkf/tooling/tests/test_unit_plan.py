@@ -117,6 +117,9 @@ class PlanUnitTests(unittest.TestCase):
     def receipt(self):
         return self.out / "unit" / "receipt" / "receipt.json"
 
+    def next_line(self, text):
+        return "next: " + text.format(brief=self.brief.resolve())
+
     def test_passing_gate_then_a_separate_reviewer_on_its_own_model_gives_pass(self):
         self.write_brief(gate="grep -q changed seed.txt")
         self.begin()
@@ -124,6 +127,8 @@ class PlanUnitTests(unittest.TestCase):
         result = self.check("--review-model", "haiku-x", "-r", "low")
         self.assertEqual((result.returncode, "VERDICT: pass" in result.stdout), (0, True), result.stdout)
         self.assertIn("gate: pass (1 command(s))", result.stdout)
+        self.assertEqual(result.stdout.splitlines()[-1], self.next_line(
+            "start the next unit; when every unit of a wave passed, bkf unit wave <its briefs>"))
         args = json.loads((self.state / "args-1.json").read_text())
         self.assertEqual(args[args.index("-m") + 1], "haiku-x")
         self.assertIn('model_reasoning_effort="low"', args)
@@ -139,6 +144,8 @@ class PlanUnitTests(unittest.TestCase):
         result = self.check("--review-model", "haiku-x")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("VERDICT: back", result.stdout)
+        self.assertEqual(result.stdout.splitlines()[-1], self.next_line(
+            "fix what problems.md says, or send it back to the implementer, then check again"))
         self.assertEqual(self.reviews(), [])
         problems = (self.out / "unit" / "rounds" / "1" / "problems.md").read_text()
         self.assertIn("The gate failed: 1 of 1", problems)
@@ -200,6 +207,8 @@ class PlanUnitTests(unittest.TestCase):
                 self.begin("--restart")
                 result = self.check("--review-model", "m")
                 self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertEqual(result.stdout.splitlines()[-1], self.next_line(
+                    "stop and tell the user; if the brief changes, bkf unit begin {brief} --restart"))
 
     def test_gate_only_runs_the_gate_and_writes_the_diff_without_a_reviewer(self):
         self.write_brief(gate="true")
@@ -208,6 +217,8 @@ class PlanUnitTests(unittest.TestCase):
         result = self.check("--gate-only")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertNotIn("VERDICT", result.stdout)
+        self.assertEqual(result.stdout.splitlines()[-1], self.next_line(
+            "review the patch under the review guide, then bkf unit verdict {brief} pass|back|escalate"))
         self.assertEqual(self.reviews(), [])
         self.assertTrue((self.out / "unit" / "rounds" / "1" / "diff.patch").is_file())
 
@@ -225,10 +236,12 @@ class PlanUnitTests(unittest.TestCase):
         no_begin = self.check("--review-model", "m")
         self.assertEqual(no_begin.returncode, 3)
         self.assertIn("run begin first", no_begin.stderr)
+        self.assertNotIn("next:", no_begin.stdout)
         self.begin()
         no_model = self.check()
         self.assertEqual(no_model.returncode, 3)
         self.assertIn("--review-model is required", no_model.stderr)
+        self.assertNotIn("next:", no_model.stdout)
 
     def test_missing_review_verdict_is_an_error(self):
         self.env["FAKE_VERDICTS"] = json.dumps(["invalid"])
@@ -242,7 +255,12 @@ class PlanUnitTests(unittest.TestCase):
         self.begin()
         self.implement()
         receipt = self.gate()
-        self.assertEqual((receipt.returncode, receipt.stdout.strip()), (0, "receipt: pass (1 command(s))"), receipt.stderr)
+        self.assertEqual(
+            (receipt.returncode, receipt.stdout.splitlines()),
+            (0, ["receipt: pass (1 command(s))",
+                 self.next_line("hand back; the reviewer runs bkf unit check {brief}")]),
+            receipt.stderr,
+        )
         self.assertEqual(self.runs(), 1)
         data = json.loads(self.receipt().read_text(encoding="utf-8"))
         self.assertEqual((data["commands"], data["red"]), ([self.counted_gate()], 0))
@@ -280,7 +298,12 @@ class PlanUnitTests(unittest.TestCase):
         self.begin()
         self.implement()
         receipt = self.gate()
-        self.assertEqual((receipt.returncode, receipt.stdout.strip()), (1, "receipt: FAIL (1 of 1)"), receipt.stderr)
+        self.assertEqual(
+            (receipt.returncode, receipt.stdout.splitlines()),
+            (1, ["receipt: FAIL (1 of 1)",
+                 self.next_line("fix the code, not the gate, then run bkf unit gate {brief} again")]),
+            receipt.stderr,
+        )
         self.assertEqual(json.loads(self.receipt().read_text(encoding="utf-8"))["red"], 1)
         result = self.check("--review-model", "m")
         self.assertEqual(result.returncode, 1, result.stdout)
@@ -331,7 +354,12 @@ class PlanUnitTests(unittest.TestCase):
         self.begin()
         self.implement()
         result = self.gate()
-        self.assertEqual((result.returncode, result.stdout.strip()), (0, "receipt: none (no gate commands)"), result.stderr)
+        self.assertEqual(
+            (result.returncode, result.stdout.splitlines()),
+            (0, ["receipt: none (no gate commands)",
+                 self.next_line("hand back; the reviewer runs bkf unit check {brief}")]),
+            result.stderr,
+        )
         self.assertFalse(self.receipt().exists())
 
     def test_worktree_base_includes_uncommitted_and_untracked_files(self):
@@ -396,7 +424,10 @@ class PlanUnitTests(unittest.TestCase):
         for unit in ("first", "last"):
             result = self.unit_command("integrate", "--unit", unit)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stdout.splitlines(), ["integrated: 1 file(s)", "seed.txt"])
+            self.assertEqual(result.stdout.splitlines(), [
+                "integrated: 1 file(s)", "seed.txt",
+                "next: integrate the next unit, then bkf unit check <wave brief> --gate-only",
+            ])
             self.assertFalse((self.out / unit / "marked").exists())
         self.assertEqual(
             (self.repo / "seed.txt").read_text(), "unit one\n2\n3\n4\nmain edit\n6\n7\n8\nunit two\n"
@@ -419,7 +450,10 @@ class PlanUnitTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         result = self.unit_command("integrate", "--unit", "second")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.splitlines(), ["integrated: 1 file(s)", "text.py", "joined:", "text.py"])
+        self.assertEqual(result.stdout.splitlines(), [
+            "integrated: 1 file(s)", "text.py", "joined:", "text.py",
+            "next: integrate the next unit, then bkf unit check <wave brief> --gate-only",
+        ])
         self.assertEqual((self.repo / "text.py").read_text(), original + first_function + "\n\n" + second_function)
         self.assertEqual((second.parent / "joined.txt").read_text(), "text.py\n")
         self.assertFalse((second.parent / "conflicts.txt").exists())
@@ -438,7 +472,11 @@ class PlanUnitTests(unittest.TestCase):
 
         result = self.unit_command("integrate", "--unit", "change-seed")
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(result.stdout.splitlines(), ["conflicts:", "seed.txt"])
+        self.assertEqual(result.stdout.splitlines(), [
+            "conflicts:", "seed.txt",
+            "next: resolve the markers keeping what both briefs ask, and send the resolution diff "
+            "to a reviewer who is not you",
+        ])
         self.assertEqual((tree.parent / "conflicts.txt").read_text(), "seed.txt\n")
         conflicted = (self.repo / "seed.txt").read_text()
         self.assertRegex(conflicted, r"\A<<<<<<< main checkout\nfrom main\n\|{7} .*\nseed\n"
@@ -515,7 +553,11 @@ class PlanUnitTests(unittest.TestCase):
 
         result = self.unit_command("integrate", "--unit", "mixed")
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(result.stdout.splitlines(), ["conflicts:", "seed.txt", "joined:", "seed.txt"])
+        self.assertEqual(result.stdout.splitlines(), [
+            "conflicts:", "seed.txt", "joined:", "seed.txt",
+            "next: resolve the markers keeping what both briefs ask, and send the resolution diff "
+            "to a reviewer who is not you",
+        ])
         self.assertEqual((tree.parent / "conflicts.txt").read_text(), "seed.txt\n")
         marked = (tree.parent / "marked").read_text().strip()
         self.git("cat-file", "-e", marked + "^{tree}")
@@ -535,7 +577,10 @@ class PlanUnitTests(unittest.TestCase):
 
         result = self.unit_command("integrate")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.splitlines(), ["integrated: 2 file(s)", "new file.bin", "seed.txt"])
+        self.assertEqual(result.stdout.splitlines(), [
+            "integrated: 2 file(s)", "new file.bin", "seed.txt",
+            "next: integrate the next unit, then bkf unit check <wave brief> --gate-only",
+        ])
         self.assertEqual((self.repo / "new file.bin").read_bytes(), contents)
         self.assertFalse((self.repo / "seed.txt").exists())
         self.assertEqual(self.git("show", ":seed.txt"), "seed\n")
@@ -598,6 +643,7 @@ class PlanUnitTests(unittest.TestCase):
 
         result = self.unit_command("discard", cwd=self.state)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["discarded: unit", "next: update the plan with bkf plan resume"])
         self.assertFalse(tree.exists())
         self.assertNotIn("worktree " + str(tree), self.git("worktree", "list", "--porcelain"))
         self.assertEqual((tree.parent / "base").read_bytes(), base)
@@ -628,6 +674,23 @@ class PlanUnitTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.repo / "plan" / "units" / "unit" / "base").is_file())
 
+    def test_begin_and_worktree_name_the_next_step_with_the_resolved_brief_path(self):
+        brief = self.repo / "plan" / "briefs" / "unit.md"
+        brief.parent.mkdir(parents=True)
+        brief.write_text("## Result\nChange seed.\n", encoding="utf-8")
+        begun = self.plan_unit("begin", "plan/briefs/unit.md")
+        self.assertEqual(begun.returncode, 0, begun.stderr)
+        self.assertEqual(begun.stdout.splitlines()[-1], "next: implement the unit; a Claude implementer's last step "
+                                                        "is bkf unit gate {0}".format(brief.resolve()))
+        made = self.plan_unit("worktree", "plan/briefs/unit.md", "--unit", "wt")
+        self.assertEqual(made.returncode, 0, made.stderr)
+        tree = (self.repo / "plan" / "units" / "wt" / "worktree").resolve()
+        self.assertEqual(made.stdout.splitlines(), [
+            "worktree: {0}".format(tree),
+            "next: launch the implementer in {0}; a Claude implementer's last step is bkf unit gate {1}".format(
+                tree, brief.resolve()),
+        ])
+
     def test_dir_is_required_outside_a_briefs_folder(self):
         self.write_brief()
         result = self.plan_unit("begin", str(self.brief))
@@ -641,7 +704,10 @@ class PlanUnitTests(unittest.TestCase):
         self.assertEqual(self.check("--gate-only").returncode, 0)
         result = self.plan_unit("verdict", str(self.brief), "--dir", str(self.out), "pass", "--note", "looks right")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "unit unit · round 1 · verdict: pass")
+        self.assertEqual(result.stdout.splitlines(), [
+            "unit unit · round 1 · verdict: pass",
+            self.next_line("start the next unit; when every unit of a wave passed, bkf unit wave <its briefs>"),
+        ])
         round_dir = self.out / "unit" / "rounds" / "1"
         self.assertEqual((round_dir / "verdict").read_text(encoding="utf-8"), "pass\n")
         self.assertEqual((round_dir / "problems.md").read_text(encoding="utf-8"), "looks right\n")
@@ -711,6 +777,7 @@ class PlanUnitTests(unittest.TestCase):
         self.begin()
         result = self.plan_unit("launch", "codex", str(self.brief), "--dir", str(self.out))
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-1], self.next_line("bkf unit check {brief} --gate-only"))
         launch_dir = self.out / "unit" / "launches" / "1"
         self.assertTrue((launch_dir / "brief.md").is_file())
         self.assertEqual((launch_dir / "exit").read_text(encoding="utf-8"), "0\n")
