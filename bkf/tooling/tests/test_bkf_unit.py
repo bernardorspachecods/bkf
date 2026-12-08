@@ -335,6 +335,16 @@ class BkfUnitTests(unittest.TestCase):
                 brief_out = (self.out / "unit" / "launches" / "1" / "brief.md").read_text(encoding="utf-8")
                 self.assertIn("## Command bridge", brief_out)
 
+    def test_launch_refuses_claude_on_host(self) -> None:
+        import unit_launch
+        from harness.engine.run import RunError
+
+        self.write_brief("test -f seed.txt")
+        self.assertEqual(self.run_bkf_unit("begin").returncode, 0)
+        with self.assertRaises(RunError) as error:
+            unit_launch._launch("claude", self.brief, self.out / "unit", str(self.repo), None, None, None)
+        self.assertEqual(str(error.exception), "claude runs only in a cell")
+
 
 if __name__ == "__main__":
     unittest.main()

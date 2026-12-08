@@ -8,6 +8,10 @@ tags: [harness]
 
 The standard-library Python engine that the run scripts of the `agentic-work` skill calls through the `harness` function in [lib.sh](/agent-skills/harness/scripts/lib.sh), and that the agentic-work [agent launcher](/agent-skills/skills/agentic-work/codex-launch.md) uses to launch one agent. The engine knows no workflow by name: `run DEFINITION` loads a definition file that a skill owns (`skills/<name>/scripts/<name>.py`) and runs it. Run any command by hand with `PYTHONPATH=<repo>/agent-skills/harness python3 -m harness ...`.
 
+## Agents
+
+`BACKENDS` in [agent.py](/agent-skills/harness/harness/agent.py) is the one registry of agents, holding each agent's defaults, host command, cell command, and last-message handling. Adding an agent means adding a backend class there.
+
 ## Commands
 
 - `gate run --cwd DIR --timeout SECONDS --out DIR [--note TEXT]... -- COMMAND...` writes `gate.md`, `gate.json` and `gate-N.log` in `DIR`; exit 0 when all commands pass, 1 when any fails, 2 for invalid usage or a runner error.
@@ -18,6 +22,10 @@ The standard-library Python engine that the run scripts of the `agentic-work` sk
 - `quota-wait [--margin SECONDS] TEXT` sleeps until the reset time that `TEXT` (the text of a `QUOTA:` line) names, plus the margin (default 120), then exits 0; it exits 2 at once, without waiting, when the text is not `H:MM AM|PM` or `YYYY-MM-DD HH:MM` with an optional `UTC`. A time without `UTC` is local; a clock time that passed less than 6 hours ago counts as reached.
 - `run DEFINITION ...` runs a workflow definition under `workflows/` on the engine.
 - The interactive sessions of the `handoff` skill are not run by the engine: `bkf launch` opens each one as a session (see [`bkf launch`](/bkf/tooling/commands.md#bkf-launch)). `--delegated` there sets `BKF_DELEGATED=1` in the session, like the agents `agent run` starts; `handoff` does not use it.
+
+## Cells
+
+A cell is an isolated Docker Sandboxes microVM (`sbx`) with no host mount and no host secrets: code goes in as a git bundle and changes come out as a text diff. The module `harness/cell.py` drives `sbx` through `SbxRuntime` and reads the `cell` section of [`bkf.json`](/bkf/tooling/bkf-json.md). A repository opts in with that section: `version` (must be 1), `agents` (the sbx agent kits, `codex` and/or `claude`, one template each; the first also serves gates; default both), `setup` (shell commands that warm the template, default none), `key` (repository paths whose content, with the section itself, keys the template; default none), `cpus` (default 8) and `memory` (`<n>m` or `<n>g`, default `8g`).
 
 ## Tests
 

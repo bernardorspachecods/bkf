@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 from harness import agent
+from harness.engine.run import RunError
 from hermetic import pin_backend
 from harness.receipt import receipt_path
 
@@ -419,8 +420,203 @@ class AgentCliTests(unittest.TestCase):
         self.assertIsNone(backend.quota_text(str(events)))
 
     def test_get_backend_returns_registered_class_or_none(self):
+        self.assertIs(agent.get_backend("agy"), agent.AgyBackend)
         self.assertIs(agent.get_backend("codex"), agent.CodexBackend)
+        self.assertIs(agent.get_backend("claude"), agent.ClaudeBackend)
         self.assertIsNone(agent.get_backend("unknown"))
+
+    def test_agent_run_refuses_agy_backend(self):
+        result = self.run_agent(backend="agy")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(b"backend not implemented: agy", result.stderr)
+        self.assertFalse(self.arg_log.exists())
+
+
+class BackendRegistryTests(unittest.TestCase):
+    def test_backend_metadata(self):
+        self.assertEqual(
+            (
+                agent.AgyBackend.executable,
+                agent.AgyBackend.default_model,
+                agent.AgyBackend.default_effort,
+                agent.AgyBackend.kit,
+                agent.AgyBackend.host_launch,
+                agent.AgyBackend.cell_last_message,
+            ),
+            ("agy", "gemini-4-hydrogen-medium", "medium", None, True, None),
+        )
+        self.assertEqual(
+            (
+                agent.CodexBackend.executable,
+                agent.CodexBackend.default_model,
+                agent.CodexBackend.default_effort,
+                agent.CodexBackend.kit,
+                agent.CodexBackend.host_launch,
+                agent.CodexBackend.cell_last_message,
+            ),
+            ("codex", "gpt-6-luna", "high", "codex", True, "/home/agent/last-message.md"),
+        )
+        self.assertEqual(
+            (
+                agent.ClaudeBackend.executable,
+                agent.ClaudeBackend.default_model,
+                agent.ClaudeBackend.default_effort,
+                agent.ClaudeBackend.kit,
+                agent.ClaudeBackend.host_launch,
+                agent.ClaudeBackend.cell_last_message,
+            ),
+            ("claude", "claude-haiku-5-5", "medium", "claude", False, None),
+        )
+
+    def test_launch_commands(self):
+        agy_cmd, agy_stdin = agent.AgyBackend().launch_command(
+            "/work", "m-agy", "low", None, "/tmp/last.md", "do work"
+        )
+        self.assertFalse(agy_stdin)
+        self.assertEqual(
+            agy_cmd,
+            [
+                "agy",
+                "--output-format",
+                "stream-json",
+                "--disable-slash-commands",
+                "--model",
+                "m-agy",
+                "--effort",
+                "low",
+                "--sandbox",
+                "--dangerously-skip-permissions",
+                "--print=do work",
+            ],
+        )
+
+        codex_cmd, codex_stdin = agent.CodexBackend().launch_command(
+            "/work", "m-codex", "high", "fast", "/tmp/last.md", "do work"
+        )
+        self.assertTrue(codex_stdin)
+        self.assertEqual(
+            codex_cmd,
+            [
+                "codex",
+                "exec",
+                "-c",
+                'service_tier="fast"',
+                "--skip-git-repo-check",
+                "-C",
+                "/work",
+                "-m",
+                "m-codex",
+                "-c",
+                'model_reasoning_effort="high"',
+                "-s",
+                "workspace-write",
+                "--json",
+                "-o",
+                "/tmp/last.md",
+                "-",
+            ],
+        )
+
+        codex_no_tier, _ = agent.CodexBackend().launch_command(
+            "/work", "m-codex", "high", None, "/tmp/last.md", "do work"
+        )
+        self.assertNotIn("-c", codex_no_tier[:3])
+
+        with self.assertRaises(RunError) as error:
+            agent.ClaudeBackend().launch_command("/work", "m-claude", "medium", None, "/tmp/last.md", "do work")
+        self.assertEqual(str(error.exception), "claude runs only in a cell")
+
+    def test_cell_commands(self):
+        with self.assertRaises(NotImplementedError):
+            agent.AgyBackend().cell_command("m-agy", "medium", None)
+
+        self.assertEqual(
+            agent.CodexBackend().cell_command("m-codex", "high", "fast"),
+            [
+                "codex",
+                "exec",
+                "-c",
+                'service_tier="fast"',
+                "--skip-git-repo-check",
+                "-C",
+                "/home/agent/work",
+                "-m",
+                "m-codex",
+                "-c",
+                'model_reasoning_effort="high"',
+                "-s",
+                "danger-full-access",
+                "--json",
+                "-o",
+                "/home/agent/last-message.md",
+                "-",
+            ],
+        )
+        self.assertEqual(
+            agent.CodexBackend().cell_command("m-codex", "high", None),
+            [
+                "codex",
+                "exec",
+                "--skip-git-repo-check",
+                "-C",
+                "/home/agent/work",
+                "-m",
+                "m-codex",
+                "-c",
+                'model_reasoning_effort="high"',
+                "-s",
+                "danger-full-access",
+                "--json",
+                "-o",
+                "/home/agent/last-message.md",
+                "-",
+            ],
+        )
+        self.assertEqual(
+            agent.ClaudeBackend().cell_command("m-claude", "medium", "fast"),
+            [
+                "claude",
+                "-p",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--no-session-persistence",
+                "--model",
+                "m-claude",
+                "--effort",
+                "medium",
+                "--dangerously-skip-permissions",
+            ],
+        )
+
+    def test_agy_finish_extracts_last_success_response(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            events = root / "events.jsonl"
+            last_message = root / "last-message.md"
+            agent.AgyBackend().finish(events, last_message)
+            self.assertFalse(last_message.exists())
+
+            events.write_text(
+                "\n".join([
+                    "{not json",
+                    json.dumps({"event": "result", "result": {"status": "ERROR", "response": "bad"}}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            agent.AgyBackend().finish(events, last_message)
+            self.assertFalse(last_message.exists())
+
+            events.write_text(
+                "\n".join([
+                    json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "first"}}),
+                    json.dumps({"event": "result", "result": {"status": "ERROR", "response": "ignored"}}),
+                    json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "final"}}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            agent.AgyBackend().finish(str(events), str(last_message))
+            self.assertEqual(last_message.read_text(encoding="utf-8"), "final")
 
 if __name__ == "__main__":
     unittest.main()

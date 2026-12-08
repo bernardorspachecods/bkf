@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 import os
 import signal
@@ -6,9 +8,11 @@ import sys
 import threading
 import time
 from contextlib import nullcontext
+from pathlib import Path
 from typing import Optional
 
 from .engine.bridge import porteiro
+from .engine.run import RunError
 from .gate import gate_commands
 from .inject import InjectionError, inject_rules
 
@@ -92,10 +96,21 @@ def _wait(process, watched, stall):
 
 
 class Backend:
-    executable = None
+    executable: str | None = None
+    default_model: str = ""
+    default_effort: str = ""
+    kit: str | None = None
+    host_launch: bool = False
+    cell_last_message: str | None = None
 
     def arguments(self, directory, model, effort, sandbox, tier, last_message, web=False,
                   resume_id=None, track=False):
+        raise NotImplementedError
+
+    def launch_command(self, checkout, model, effort, tier, last_message_path, prompt_text) -> tuple[list[str], bool]:
+        raise NotImplementedError
+
+    def cell_command(self, model, effort, tier) -> list[str]:
         raise NotImplementedError
 
     def session_id(self, events_path) -> Optional[str]:
@@ -121,8 +136,74 @@ def _is_error_event(line):
     return event["type"] in ("turn.failed", "error")
 
 
+class AgyBackend(Backend):
+    executable = "agy"
+    default_model = "gemini-4-hydrogen-medium"
+    default_effort = "medium"
+    kit = None
+    host_launch = True
+    cell_last_message = None
+
+    def launch_command(self, checkout, model, effort, tier, last_message_path, prompt_text) -> tuple[list[str], bool]:
+        return [
+            self.executable,
+            "--output-format",
+            "stream-json",
+            "--disable-slash-commands",
+            "--model",
+            model,
+            "--effort",
+            effort,
+            "--sandbox",
+            "--dangerously-skip-permissions",
+            f"--print={prompt_text}",
+        ], False
+
+    def cell_command(self, model, effort, tier) -> list[str]:
+        raise NotImplementedError
+
+    def finish(self, events_path, last_message_path):
+        events_file = Path(events_path)
+        if not events_file.is_file():
+            return
+        last_response = None
+        for line in events_file.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if (
+                isinstance(event, dict)
+                and event.get("event") == "result"
+                and isinstance(event.get("result"), dict)
+                and event["result"].get("status") == "SUCCESS"
+                and isinstance(event["result"].get("response"), str)
+            ):
+                last_response = event["result"]["response"]
+        if last_response is not None:
+            Path(last_message_path).write_text(last_response, encoding="utf-8")
+
+
 class CodexBackend(Backend):
     executable = "codex"
+    default_model = "gpt-6-luna"
+    default_effort = "high"
+    kit = "codex"
+    host_launch = True
+    cell_last_message = "/home/agent/last-message.md"
+
+    def launch_command(self, checkout, model, effort, tier, last_message_path, prompt_text) -> tuple[list[str], bool]:
+        return [self.executable] + self.arguments(
+            checkout, model, effort, "workspace-write", tier, str(last_message_path)
+        ), True
+
+    def cell_command(self, model, effort, tier) -> list[str]:
+        return [self.executable] + self.arguments(
+            "/home/agent/work", model, effort, "danger-full-access", tier, self.cell_last_message
+        )
 
     def arguments(self, directory, model, effort, sandbox, tier, last_message, web=False,
                   resume_id=None, track=False):
@@ -226,6 +307,29 @@ def _user_plugins():
 
 class ClaudeBackend(Backend):
     executable = "claude"
+    default_model = "claude-haiku-5-5"
+    default_effort = "medium"
+    kit = "claude"
+    host_launch = False
+    cell_last_message = None
+
+    def launch_command(self, checkout, model, effort, tier, last_message_path, prompt_text) -> tuple[list[str], bool]:
+        raise RunError("claude runs only in a cell")
+
+    def cell_command(self, model, effort, tier) -> list[str]:
+        return [
+            self.executable,
+            "-p",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--no-session-persistence",
+            "--model",
+            model,
+            "--effort",
+            effort,
+            "--dangerously-skip-permissions",
+        ]
 
     def arguments(self, directory, model, effort, sandbox, tier, last_message, web=False,
                   resume_id=None, track=False):
@@ -317,7 +421,7 @@ class ClaudeBackend(Backend):
         return None
 
 
-BACKENDS = {"codex": CodexBackend, "claude": ClaudeBackend}
+BACKENDS = {"agy": AgyBackend, "codex": CodexBackend, "claude": ClaudeBackend}
 
 
 def resolve_backend(name):
@@ -376,7 +480,7 @@ def run_agent(
     track=False,
 ):
     backend_class = get_backend(backend)
-    if backend_class is None:
+    if backend_class is None or resolve_backend(backend) == "agy":
         print("backend not implemented: {0}".format(resolve_backend(backend)), file=sys.stderr)
         return 2
 

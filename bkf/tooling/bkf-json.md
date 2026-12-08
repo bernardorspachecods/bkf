@@ -17,6 +17,9 @@ Each section is one tool's contract; the document named here owns it.
 
 - `worktree`: how a session or a unit's worktree is prepared. Owned by
   [the harness](/agent-skills/harness/harness.md).
+- `cell`: how an isolated microVM cell is configured (`version`, `agents`,
+  `setup`, `key`, `cpus`, `memory`). Owned by
+  [the harness](/agent-skills/harness/harness.md).
 - `bridge`: the pnpm scripts a Codex unit may run outside its sandbox, through
   `.plan-porteiro/ponte`. Owned by
   [the Codex launcher](/agent-skills/skills/agentic-work/codex-launch.md).

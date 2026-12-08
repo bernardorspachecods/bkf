@@ -18,6 +18,7 @@ for _folder in (
         sys.path.insert(0, str(_folder))
 
 import unit_review  # noqa: E402
+from harness.agent import get_backend  # noqa: E402
 from harness.engine.bridge import porteiro  # noqa: E402
 from harness.engine.declaration import declaration_name  # noqa: E402
 from harness.engine.diffbase import snapshot_tree  # noqa: E402
@@ -25,10 +26,6 @@ from harness.engine.run import RunError  # noqa: E402
 from harness.gate import gate_commands  # noqa: E402
 from harness.inject import InjectionError, inject_rules  # noqa: E402
 
-DEFAULTS = {
-    "agy": ("gemini-4-hydrogen-medium", "medium"),
-    "codex": ("gpt-6-luna", "high"),
-}
 WAVE_ERROR = 3
 
 
@@ -146,30 +143,6 @@ def _build_prompt(
     return prompt_path
 
 
-def _extract_agy_last_message(events_path: Path, output_path: Path) -> None:
-    if not events_path.is_file():
-        return
-    last_response: str | None = None
-    for line in events_path.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if (
-            isinstance(event, dict)
-            and event.get("event") == "result"
-            and isinstance(event.get("result"), dict)
-            and event["result"].get("status") == "SUCCESS"
-            and isinstance(event["result"].get("response"), str)
-        ):
-            last_response = event["result"]["response"]
-    if last_response is not None:
-        output_path.write_text(last_response, encoding="utf-8")
-
-
 def _write_diffstat(checkout: str, base_file: Path, diffstat_path: Path) -> None:
     try:
         base_sha = base_file.read_text(encoding="utf-8").strip()
@@ -199,55 +172,20 @@ def _run_agent(
     stderr_path = launch_dir / "stderr.log"
     last_message_path = launch_dir / "last-message.md"
 
-    if agent == "agy":
-        prompt_text = prompt_path.read_text(encoding="utf-8")
-        cmd = [
-            "agy",
-            "--output-format",
-            "stream-json",
-            "--disable-slash-commands",
-            "--model",
-            model,
-            "--effort",
-            effort,
-            "--sandbox",
-            "--dangerously-skip-permissions",
-            f"--print={prompt_text}",
-        ]
-        with events_path.open("wb") as stdout_file, stderr_path.open("wb") as stderr_file:
-            result = subprocess.run(
-                cmd,
-                cwd=checkout,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=stdout_file,
-                stderr=stderr_file,
-                check=False,
-            )
-        _extract_agy_last_message(events_path, last_message_path)
-        return result.returncode
-
-    cmd = ["codex", "exec"]
-    tier = unit_review.codex_tier()
-    if tier:
-        cmd.extend(["-c", f'service_tier="{tier}"'])
-    cmd.extend([
-        "--skip-git-repo-check",
-        "-C",
+    backend = get_backend(agent)()
+    prompt_text = prompt_path.read_text(encoding="utf-8")
+    cmd, uses_stdin = backend.launch_command(
         checkout,
-        "-m",
         model,
-        "-c",
-        f'model_reasoning_effort="{effort}"',
-        "-s",
-        "workspace-write",
-        "--json",
-        "-o",
-        str(last_message_path),
-        "-",
-    ])
+        effort,
+        unit_review.codex_tier(),
+        last_message_path,
+        prompt_text,
+    )
+
+    stdin_ctx = prompt_path.open("rb") if uses_stdin else contextlib.nullcontext(subprocess.DEVNULL)
     with (
-        prompt_path.open("rb") as stdin_file,
+        stdin_ctx as stdin_file,
         events_path.open("wb") as stdout_file,
         stderr_path.open("wb") as stderr_file,
     ):
@@ -260,6 +198,7 @@ def _run_agent(
             stderr=stderr_file,
             check=False,
         )
+    backend.finish(events_path, last_message_path)
     return result.returncode
 
 
@@ -311,12 +250,16 @@ def _launch(
     brief_path = Path(brief)
     if not brief_path.is_file():
         raise RunError(f"missing brief: {brief}")
-    if shutil.which(agent) is None:
-        raise RunError(f"{agent} not found")
+    backend_class = get_backend(agent)
+    if backend_class is None:
+        raise RunError(f"backend not implemented: {agent}")
+    if not backend_class.host_launch:
+        raise RunError(f"{agent} runs only in a cell")
+    if shutil.which(backend_class.executable) is None:
+        raise RunError(f"{backend_class.executable} not found")
 
-    default_model, default_effort = DEFAULTS[agent]
-    model = model or default_model
-    effort = effort or default_effort
+    model = model or backend_class.default_model
+    effort = effort or backend_class.default_effort
 
     commands = gate_commands([str(brief_path)])
     has_bridge = _has_bridge(checkout, unit_dir / "base")
