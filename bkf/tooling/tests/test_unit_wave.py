@@ -1,6 +1,10 @@
+import argparse
+import contextlib
+import io
 import unittest
 from pathlib import Path
 
+import bkf_unit
 import test_unit_plan as plan
 
 
@@ -155,6 +159,20 @@ class WaveTests(unittest.TestCase):
             "next: resolve the markers keeping what both briefs ask, send git diff $(cat {0}/marked) -- "
             "$(cat {0}/conflicts.txt) to a reviewer who is not you, then run {1}"
         ).format(unit, rerun))
+
+    def test_conflict_stop_without_conflicts_list_drops_the_path_filter(self):
+        unit = self.out / "u1"
+        unit.mkdir(parents=True)
+        args = argparse.Namespace(brief=[self.make_brief("u1")], dir=str(self.out), dir_given=False)
+        output = io.StringIO()
+
+        with contextlib.redirect_stdout(output):
+            code = bkf_unit._wave_conflict(args, "wave-1", unit)
+
+        self.assertEqual(code, bkf_unit.BACK)
+        line = output.getvalue().splitlines()[-1]
+        self.assertIn("send git diff $(cat {0}/marked) (git named no conflicted file) to".format(unit), line)
+        self.assertNotIn("conflicts.txt", line)
 
     def test_rerun_after_resolving_integrates_the_rest_without_rewriting_the_brief(self):
         first, second, third, result = self.stop_at_conflict()

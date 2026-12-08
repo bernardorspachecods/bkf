@@ -723,8 +723,12 @@ def _wave_conflict(args, wave_name, unit_dir):
     if args.dir_given:
         rerun.extend(["--dir", shlex.quote(args.dir)])
     rerun.extend(["--name", wave_name])
-    _next("resolve the markers keeping what both briefs ask, send git diff $(cat {0}/marked) -- "
-          "$(cat {0}/conflicts.txt) to a reviewer who is not you, then run {1}".format(unit_dir, " ".join(rerun)))
+    if (unit_dir / "conflicts.txt").is_file():
+        review = "git diff $(cat {0}/marked) -- $(cat {0}/conflicts.txt)".format(unit_dir)
+    else:
+        review = "git diff $(cat {0}/marked) (git named no conflicted file)".format(unit_dir)
+    _next("resolve the markers keeping what both briefs ask, send {0} to a reviewer who is not you, then run {1}"
+          .format(review, " ".join(rerun)))
     return BACK
 
 
