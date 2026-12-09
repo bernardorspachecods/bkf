@@ -71,6 +71,27 @@ class LaunchGuardTests(unittest.TestCase):
         self.assertBlocked("nohup codex exec - < p.md > out &")
         self.assertBlocked("bkf unit launch agy brief.md &", background=True)
 
+    def test_a_redirection_with_an_ampersand_is_not_backgrounding_by_hand(self):
+        for command in (
+            "bkf unit launch claude brief.md 2>&1",
+            "bkf unit launch claude brief.md 2>&1 | tail -5",
+            "bkf unit launch claude brief.md >out.log 2>&1",
+            "bkf unit launch claude brief.md &> out.log",
+            "bkf unit launch claude brief.md &>> out.log",
+            "bkf unit launch claude brief.md >& out.log",
+            "bkf unit launch claude brief.md 2>&-",
+            "bkf unit launch claude brief.md 3>&1 1>&2 2>&3",
+        ):
+            with self.subTest(command=command):
+                self.assertAllowed(command, background=True)
+        for command in (
+            "bkf unit launch claude brief.md 2>&1 &",
+            "bkf unit launch claude brief.md &> out.log &",
+            "bkf unit launch claude a.md 2>&1 & bkf unit launch claude b.md",
+        ):
+            with self.subTest(command=command):
+                self.assertBlocked(command, background=True)
+
     def test_the_loop_that_hid_three_delegations_is_blocked(self):
         for command in (
             "S=/s; for n in a b d; do nohup bkf unit launch agy $S/b-$n.md > $S/r-$n.log 2>&1 & done; sleep 20",

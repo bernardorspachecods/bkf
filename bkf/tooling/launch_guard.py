@@ -73,9 +73,17 @@ def _without_heredoc_bodies(command: str) -> str:
     return "\n".join(kept)
 
 
+FD_DUPLICATION = re.compile(r"\d*[<>]&(?:\d+-?|-)")
+OUTPUT_TO_FILE = re.compile(r"&>>?|>&(?=\s*[^\s\d-])")
+
+
+def _without_redirections(command: str) -> str:
+    return OUTPUT_TO_FILE.sub(">", FD_DUPLICATION.sub(" ", command))
+
+
 def _segments(command: str) -> list[tuple[list[str], str]]:
     try:
-        lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|")
+        lexer = shlex.shlex(_without_redirections(command), posix=True, punctuation_chars=";&|")
         lexer.whitespace_split = True
         lexer.commenters = ""
         words = list(lexer)
