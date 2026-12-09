@@ -1,33 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
-
-prompt="$(cat "$here/system.md")
-
-$(python3 -I - <<'PY'
-import os, pathlib
-rows = []
-roots = [pathlib.Path.home() / ".claude" / "skills", pathlib.Path.cwd() / ".claude" / "skills"]
-for root in roots:
-    for f in sorted(root.glob("*/SKILL.md")):
-        meta, lines = {}, f.read_text(errors="replace").splitlines()
-        if lines and lines[0].strip() == "---":
-            for line in lines[1:]:
-                if line.strip() == "---":
-                    break
-                k, _, v = line.partition(":")
-                meta[k.strip()] = v.strip().strip("\"'")
-        if meta.get("disable-model-invocation", "").lower() == "true":
-            continue
-        rows.append(f"- {meta.get('name') or f.parent.name}: {meta.get('description', '')} ({f})")
-if rows:
-    print("<skills>\nInstructions kept for particular kinds of task, one file each. Read the file when your task matches its description.")
-    print("\n".join(rows))
-    print("</skills>")
-PY
-)"
-
-export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
-settings='{"includeGitInstructions": false, "attribution": {"commit": "", "pr": ""}}'
-
-exec claude --system-prompt "$prompt" --tools Bash --strict-mcp-config --settings "$settings" "$@"
+exec bkf hand "$@"

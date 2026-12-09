@@ -31,6 +31,7 @@ tags: [bkf, tooling, installation, validation, map-inventory]
 | Create, approve, list or report agentic-work plans, and write their decisions and Resume | [bkf plan](#bkf-plan) |
 | Queue a session's branch to land on the target, one at a time | [bkf merge](#bkf-merge) |
 | Begin, gate, check and record the units of an agentic-work run | [bkf unit](#bkf-unit) |
+| Start Claude Code with the bkfhand harness | [bkf hand](#bkf-hand) |
 
 ## Install
 
@@ -1427,3 +1428,18 @@ that session's iTerm2 window forward before a launch.
 
 **Failure.** A refusal, or a failing step (worktree, window), prints one
 `bkf launch: ` line on standard error and exits 1. A worktree already created is kept.
+
+## bkf hand
+
+`bkf hand [claude arguments...]` replaces the process with `claude`, started with the bkfhand
+harness: the system prompt in [system.md](/bkfhand/system.md) followed by an index of the
+skills under `~/.claude/skills` and `<cwd>/.claude/skills` (those with
+`disable-model-invocation: true` are left out), `--tools Bash`, `--strict-mcp-config`, and
+settings that turn off git instructions and commit or PR attribution and disable the plugins
+enabled in the user's `settings.json`. Every argument after `hand` goes to `claude` unchanged,
+`--help` included. The harness sets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` and
+`CLAUDE_CODE_DISABLE_AUTO_MEMORY` to `1`. [bkfhand](/bkfhand/bkfhand) runs `bkf hand "$@"`.
+The module is [claude_harness.py](/bkf/tooling/claude_harness.py).
+
+**Failure.** Without `claude` on the path it prints `bkf hand: claude is not on PATH` on
+standard error and exits 127.

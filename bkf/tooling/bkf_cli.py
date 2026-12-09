@@ -115,6 +115,12 @@ COMMANDS = {
         "called by the handoff skill and skills that start a session; not by hand",
         "called by skills and sessions",
     ),
+    "hand": (
+        "claude_harness",
+        "Start Claude Code with the bkfhand harness, passing the arguments on to claude",
+        "to open an interactive Claude session with the BKF system prompt, skill index and tool limits: 'bkf hand [claude arguments]'",
+        "called by skills and sessions",
+    ),
     "plan": (
         "bkf_plan",
         "Create, approve, list and report agentic-work plans, and write their decisions and Resume",

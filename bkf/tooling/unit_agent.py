@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from claude_harness import user_plugins
 from unit_inject import InjectionError, inject_rules
 
 
@@ -272,16 +273,6 @@ class CodexBackend(Backend):
 _CLAUDE_SANDBOX = {"sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False}}
 
 
-def _user_plugins():
-    directory = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
-    try:
-        with open(os.path.join(directory, "settings.json"), "r", encoding="utf-8") as source:
-            enabled = json.load(source).get("enabledPlugins")
-    except (OSError, ValueError, UnicodeError, AttributeError):
-        return []
-    return sorted(name for name, on in enabled.items() if on) if isinstance(enabled, dict) else []
-
-
 class ClaudeBackend(Backend):
     executable = "claude"
 
@@ -293,7 +284,7 @@ class ClaudeBackend(Backend):
             argv.append("--no-session-persistence")
         argv.extend(["--model", request.model, "--effort", request.effort, "--permission-mode", "dontAsk", "--strict-mcp-config"])
         settings = {}
-        plugins = _user_plugins()
+        plugins = user_plugins()
         if plugins:
             settings["enabledPlugins"] = {name: False for name in plugins}
         if request.sandbox == "workspace-write":
