@@ -1512,8 +1512,8 @@ sent after a short delay; it never goes through `send-keys`. Text already typed 
 `bkf send: tmux <step> failed: ...`. Success prints `sent to %N` and exits 0.
 
 **Reply line.** When the sender runs in tmux, the message ends with a blank line and
-`Reply with: bkf send --to %<sender pane> - (the text on standard input)`, so the target can
-answer. The reply line is added only when the target is on the same tmux server as the sender.
+`If a reply is needed: bkf send --to %<sender pane> - (the text on standard input)`, so the target
+can answer when the message asks for an answer, without reading it as an order to reply. The reply line is added only when the target is on the same tmux server as the sender.
 
 **Exit status.** `0` sent. `1` refused or a tmux step failed. `2` usage: a bad target, a bad message source (none or several, or an unreadable file), or an empty or control-character message.
 

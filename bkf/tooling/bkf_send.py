@@ -120,7 +120,7 @@ def send(
         raise Refused(f"the session in {pane.pane_id} is waiting on a dialog; send again later")
 
     if sender is not None and sender[1] == pane.server_pid:
-        text += f"\n\nReply with: bkf send --to {sender[2]} - (the text on standard input)"
+        text += f"\n\nIf a reply is needed: bkf send --to {sender[2]} - (the text on standard input)"
     _paste(pane.pane_id, text, environ, runner)
     return pane.pane_id
 

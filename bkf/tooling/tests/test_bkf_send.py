@@ -22,7 +22,7 @@ from throwaway_tmux import ThrowawayTmux
 
 FORMAT = "#{window_id}\t#{pane_id}"
 ENTER_BYTES = "\n"
-REPLY = "Reply with: bkf send --to {pane} - (the text on standard input)"
+REPLY = "If a reply is needed: bkf send --to {pane} - (the text on standard input)"
 
 
 class FakeRunner:
