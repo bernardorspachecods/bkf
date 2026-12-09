@@ -7,7 +7,7 @@ description: "Routes the common tasks of this repository to their owner document
 
 Why the repository is built this way is in
 [what BKF is](/bkf/manual/what-is-bkf.md). Local navigation belongs to each
-area's map: [BKF](/bkf/MAP.md) or [agent skills](/agent-skills/MAP.md).
+area's map: [BKF](/bkf/MAP.md), or the [skill catalog](/agent-skills/skill-architecture.md) for the skills.
 
 ## Common tasks
 
@@ -28,7 +28,6 @@ area's map: [BKF](/bkf/MAP.md) or [agent skills](/agent-skills/MAP.md).
 | What it is | Document |
 | --- | --- |
 | Sets the repository entry rule for agents: open the map of the area you will change, then follow its instructions. | [AGENTS.md](/AGENTS.md) |
-| Owns the request-matching skills and their generated catalog; it does not index individual skill packages. | [MAP.md](/agent-skills/MAP.md) |
 | Defines the BKF document, map, and bundle format and provides tooling to generate inventories and check conformance. | [MAP.md](/bkf/MAP.md) |
 | Owns bkfhand, the minimal way BKF starts Claude Code, interactive or as a delegated agent: Bash only, the BKF hooks and an index of the skills, on the user's Claude plan. Holds why it is built this way, what it gives up, and what is still to change in the BKF tools for it. | [design.md](/bkfhand/design.md) |
 <!-- BKF:GENERATED-MEMBER-INVENTORY:END -->
