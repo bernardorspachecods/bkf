@@ -16,7 +16,6 @@ refresh the injected text and catalog.
 <!-- BKF:GENERATED-MEMBER-INVENTORY:START -->
 | What it is | Document |
 | --- | --- |
-| Legacy harness engine, used by no skill and no bkf command, kept until it is reused or deleted; bkf's unit engine started as a copy of part of it. | [harness.md](/agent-skills/harness/harness.md) |
 <!-- BKF:GENERATED-MEMBER-INVENTORY:END -->
 
 ## Artifact references
