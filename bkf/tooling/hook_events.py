@@ -83,6 +83,7 @@ def _probe(event: str) -> None:
         importlib.import_module("merge_guard")
         importlib.import_module("monitor_guard")
         importlib.import_module("agent_guard")
+        importlib.import_module("background_limit")
     elif event == "log":
         importlib.import_module("log_entry")
     elif event == "audit":
@@ -98,7 +99,7 @@ def _probe(event: str) -> None:
     elif event == "pane":
         importlib.import_module("pane_state")
     elif event == "stop":
-        for module in ("generate_inventory", "validate_bundle", "bkf_common", "navigation_map"):
+        for module in ("generate_inventory", "validate_bundle", "bkf_common", "navigation_map", "background_limit"):
             importlib.import_module(module)
     elif event not in {"record", "snapshot", "last", "warnings", "tabname"}:
         raise ValueError(f"unknown event {event!r}")
@@ -593,6 +594,18 @@ def stop(data: dict, state_dir: Path | None = None) -> dict | None:
     return {"decision": "continue" if agy else "block", "reason": _reason(found, comments)}
 
 
+def background(data: dict, state_dir: Path | None = None) -> dict | None:
+    if is_agy(data):
+        return None
+    import background_limit
+
+    warned = _state(_session_id(data), "background", state_dir)
+    output = background_limit.stop_check(data, warned)
+    if output is not None:
+        _prune(warned.parent)
+    return output
+
+
 def session_title(transcript: Path) -> str | None:
     try:
         with transcript.open("rb") as handle:
@@ -690,7 +703,7 @@ def main(argv: list[str]) -> int:
             else:
                 tab_name(data)
         elif event == "stop":
-            output = stop(data)
+            output = stop(data) or background(data)
         elif event == "context":
             from context_hook import handle
 
@@ -705,13 +718,14 @@ def main(argv: list[str]) -> int:
             output = comments_handle(data)
         elif event == "guard":
             import agent_guard
+            import background_limit
             import git_guard
             import merge_guard
             import monitor_guard
             from launch_guard import check
             from read_guard import guard
 
-            output = guard(data) or check(data) or monitor_guard.check(data) or merge_guard.check(data) or git_guard.check(data) or agent_guard.check(data)
+            output = guard(data) or check(data) or monitor_guard.check(data) or merge_guard.check(data) or git_guard.check(data) or agent_guard.check(data) or background_limit.guard(data)
     except Exception as exc:
         if event == "stop":
             exc = RuntimeError(f"validation did not run: {exc}")

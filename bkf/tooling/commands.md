@@ -670,6 +670,13 @@ manage twelve hook groups. Registration targets Claude Code
   in the same repository at the same moment are not told apart by the git
   snapshot. Records are kept per session in `~/.agent-hooks/state/` and pruned
   after 14 days.
+  When that check does not block, the same `Stop` hook reads the session's transcript for
+  background commands still running without a time limit of their own (the rule of the
+  `guard` group above), which catches a foreground command that Claude Code moved to the
+  background when its Bash `timeout` ran out, or one the user backgrounded. It blocks once
+  per such command, naming it, and asks the agent to check it is advancing or to rerun it
+  under `timeout <seconds>`; a command whose exit was notified no longer counts (not on
+  Antigravity). [background_limit.py](/bkf/tooling/background_limit.py) owns the check.
 - **log** registers a `UserPromptSubmit` hook (or `PreInvocation` on Antigravity) and a `Stop` hook. New entries go
   at the top of the file, below its introduction. A prompt
   starting with `i:` is logged as an idea, and one starting with `f:` as
@@ -734,6 +741,11 @@ manage twelve hook groups. Registration targets Claude Code
   returns the input with `run_in_background: false` set and every other field kept. A call with
   `isolation: "remote"` is left alone; it always runs in the background (not registered on Antigravity).
   [agent_guard.py](/bkf/tooling/agent_guard.py) owns the check.
+  The same hook denies a `Bash` call with `run_in_background: true`, from any agent, whose command has no time
+  limit of its own: no `timeout` (or `gtimeout`) followed by a duration, and no `bkf unit`, whose commands bound
+  themselves. Claude Code's Bash `timeout` does not stop such a command and only its exit wakes the agent, so a
+  hang left the session idle until the user returned. The denial says to put `timeout <seconds>` before the long
+  part (not on Antigravity). [background_limit.py](/bkf/tooling/background_limit.py) owns the rule.
 - **audit** registers a `UserPromptSubmit` hook (or `PreInvocation` on Antigravity), `bkf hooks run audit`, with a
   60-second timeout. A prompt starting with `bkf:` (any case) triggers an audit
   of the git repository that contains the working directory; any other prompt
