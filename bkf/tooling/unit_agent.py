@@ -2,22 +2,13 @@ from __future__ import annotations
 
 import json
 import os
-import signal
-import subprocess
-import sys
-import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
 from claude_harness import user_plugins
-from unit_inject import InjectionError, inject_rules
 
-
-DELEGATED_VARIABLE = "BKF_DELEGATED"
-
-TMUX_VARIABLES = ("TMUX", "TMUX_PANE")
 
 STALLED_EXIT = 124
 _DEFAULT_STALL_SECONDS = 1200.0
@@ -30,40 +21,6 @@ def stall_seconds(environ=None):
     except ValueError:
         return _DEFAULT_STALL_SECONDS
     return value if value >= 0 else _DEFAULT_STALL_SECONDS
-
-
-def _activity(paths):
-    total = 0
-    for path in paths:
-        try:
-            total += os.path.getsize(path)
-        except OSError:
-            pass
-    return total
-
-
-def _wait(process, watched, stall):
-    if stall <= 0:
-        return process.wait(), False
-    poll = min(5.0, stall / 2)
-    seen = _activity(watched)
-    moved = time.monotonic()
-    while True:
-        try:
-            return process.wait(timeout=poll), False
-        except subprocess.TimeoutExpired:
-            pass
-        now = _activity(watched)
-        if now != seen:
-            seen, moved = now, time.monotonic()
-        elif time.monotonic() - moved >= stall:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-            return STALLED_EXIT, True
 
 
 @dataclass(frozen=True)
@@ -372,89 +329,3 @@ def resolve_backend(name):
 
 def get_backend(name):
     return BACKENDS.get(resolve_backend(name))
-
-
-def _spawn(command, directory, stdin, stdout, stderr):
-    environment = dict(os.environ, **{DELEGATED_VARIABLE: "1"})
-    for name in TMUX_VARIABLES:
-        environment.pop(name, None)
-
-    def popen(**extra):
-        return subprocess.Popen(
-            command, cwd=directory, stdin=stdin, stdout=stdout, stderr=stderr, env=environment, **extra
-        )
-
-    if threading.current_thread() is not threading.main_thread():
-        return popen()
-
-    handled_signals = {signal.SIGTERM, signal.SIGINT, signal.SIGHUP}
-    previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, handled_signals)
-    try:
-        process = popen(
-            preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
-        )
-    finally:
-        signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
-    return process
-
-
-def run_agent(
-    directory,
-    prompt_file,
-    out_prefix,
-    model,
-    effort,
-    sandbox="workspace-write",
-    tier=None,
-    backend=None,
-    resume_id=None,
-    track=False,
-):
-    backend_class = get_backend(backend)
-    if backend_class is None or resolve_backend(backend) == "agy":
-        print("backend not implemented: {0}".format(resolve_backend(backend)), file=sys.stderr)
-        return 2
-
-    try:
-        inject_rules(prompt_file)
-    except InjectionError as error:
-        print(str(error), file=sys.stderr)
-        return 1
-    except OSError as error:
-        print(str(error), file=sys.stderr)
-        return 1
-
-    events_path = out_prefix + ".events.jsonl"
-    stderr_path = out_prefix + ".stderr.log"
-    last_message_path = out_prefix + ".last-message.md"
-    command, _ = backend_class().command(AgentRequest(
-        directory=directory,
-        model=model,
-        effort=effort,
-        sandbox=sandbox,
-        tier=tier,
-        last_message=last_message_path,
-        prompt_text="",
-        resume_id=resume_id,
-        persist=track,
-    ))
-    try:
-        with open(prompt_file, "rb") as prompt, open(events_path, "wb") as events, open(
-            stderr_path, "wb"
-        ) as errors:
-            process = _spawn(command, directory, prompt, events, errors)
-            status, stalled = _wait(process, (events_path, stderr_path), stall_seconds())
-            if stalled:
-                print(
-                    "bkf unit: the agent wrote nothing for {0:g}s and was ended".format(stall_seconds()),
-                    file=sys.stderr,
-                )
-    except OSError as error:
-        print("bkf unit: {0}".format(error), file=sys.stderr)
-        return 2
-    backend_class().finish(events_path, last_message_path)
-    if stalled:
-        return STALLED_EXIT
-    if status < 0:
-        return 128 + -status
-    return status
