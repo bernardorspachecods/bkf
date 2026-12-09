@@ -109,7 +109,7 @@ class PlanUnitTests(unittest.TestCase):
         self.write_brief(gate="grep -q never-there seed.txt")
         self.begin()
         self.implement()
-        result = self.check("--gate-only")
+        result = self.check()
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("VERDICT: back", result.stdout)
         self.assertEqual(result.stdout.splitlines()[-1], self.next_line(
@@ -117,11 +117,11 @@ class PlanUnitTests(unittest.TestCase):
         problems = (self.out / "unit" / "rounds" / "1" / "problems.md").read_text()
         self.assertIn("The gate failed: 1 of 1", problems)
 
-    def test_gate_only_runs_the_gate_and_writes_the_diff_without_a_reviewer(self):
+    def test_check_runs_the_gate_and_writes_the_diff(self):
         self.write_brief(gate="true")
         self.begin()
         self.implement()
-        result = self.check("--gate-only")
+        result = self.check()
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertNotIn("VERDICT", result.stdout)
         self.assertEqual(result.stdout.splitlines()[-1], self.next_line(
@@ -139,7 +139,7 @@ class PlanUnitTests(unittest.TestCase):
 
     def test_errors_exit_three(self):
         self.write_brief()
-        no_begin = self.check("--gate-only")
+        no_begin = self.check()
         self.assertEqual(no_begin.returncode, 3)
         self.assertIn("run begin first", no_begin.stderr)
         self.assertNotIn("next:", no_begin.stdout)
@@ -152,14 +152,14 @@ class PlanUnitTests(unittest.TestCase):
         self.assertEqual(
             (receipt.returncode, receipt.stdout.splitlines()),
             (0, ["receipt: pass (1 command(s))",
-                 self.next_line("hand back; the reviewer runs bkf unit check {brief}")]),
+                 self.next_line("hand back; then bkf unit check {brief}")]),
             receipt.stderr,
         )
         self.assertEqual(self.runs(), 1)
         data = json.loads(self.receipt().read_text(encoding="utf-8"))
         self.assertEqual((data["commands"], data["red"]), ([self.counted_gate()], 0))
         self.assertRegex(data["tree"], r"^[0-9a-f]+$")
-        result = self.check("--gate-only")
+        result = self.check()
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("gate: pass (receipt, 1 command(s))", result.stdout)
         self.assertEqual(self.runs(), 1)
@@ -170,7 +170,7 @@ class PlanUnitTests(unittest.TestCase):
         self.implement()
         self.assertEqual(self.gate().returncode, 0)
         self.implement("changed again\n")
-        result = self.check("--gate-only")
+        result = self.check()
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("gate: pass (1 command(s))", result.stdout)
         self.assertEqual(self.runs(), 2)
@@ -181,7 +181,7 @@ class PlanUnitTests(unittest.TestCase):
         self.implement()
         self.assertEqual(self.gate().returncode, 0)
         self.write_brief(gate=self.counted_gate(log="other.log"))
-        result = self.check("--gate-only")
+        result = self.check()
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("gate: pass (1 command(s))", result.stdout)
         self.assertEqual((self.runs(), self.runs("other.log")), (1, 1))
@@ -198,7 +198,7 @@ class PlanUnitTests(unittest.TestCase):
             receipt.stderr,
         )
         self.assertEqual(json.loads(self.receipt().read_text(encoding="utf-8"))["red"], 1)
-        result = self.check("--gate-only")
+        result = self.check()
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("VERDICT: back", result.stdout)
         self.assertEqual(self.runs(), 2)
@@ -209,7 +209,7 @@ class PlanUnitTests(unittest.TestCase):
         self.implement()
         self.assertEqual(self.gate().returncode, 0)
         self.implement("other\n")
-        result = self.check("--gate-only")
+        result = self.check()
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertFalse(self.receipt().exists())
 
@@ -219,12 +219,12 @@ class PlanUnitTests(unittest.TestCase):
         self.assertEqual(result.returncode, 3)
         self.assertIn("run begin first", result.stderr)
 
-    def test_green_receipt_also_skips_the_gate_with_gate_only(self):
+    def test_green_receipt_also_skips_the_gate(self):
         self.write_brief(gate=self.counted_gate())
         self.begin()
         self.implement()
         self.assertEqual(self.gate().returncode, 0)
-        result = self.check("--gate-only")
+        result = self.check()
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("gate: pass (receipt, 1 command(s))", result.stdout)
         self.assertNotIn("VERDICT", result.stdout)
@@ -236,7 +236,7 @@ class PlanUnitTests(unittest.TestCase):
         self.implement()
         self.assertEqual(self.gate().returncode, 0)
         self.receipt().write_text("{not json", encoding="utf-8")
-        result = self.check("--gate-only")
+        result = self.check()
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("gate: pass (1 command(s))", result.stdout)
         self.assertEqual(self.runs(), 2)
@@ -249,7 +249,7 @@ class PlanUnitTests(unittest.TestCase):
         self.assertEqual(
             (result.returncode, result.stdout.splitlines()),
             (0, ["receipt: none (no gate commands)",
-                 self.next_line("hand back; the reviewer runs bkf unit check {brief}")]),
+                 self.next_line("hand back; then bkf unit check {brief}")]),
             result.stderr,
         )
         self.assertFalse(self.receipt().exists())
@@ -295,7 +295,7 @@ class PlanUnitTests(unittest.TestCase):
         (tree / "seed.txt").write_text("unit-change\n")
         gate = self.unit_command("gate", cwd=self.state)
         self.assertEqual(gate.returncode, 0, gate.stderr)
-        checked = self.unit_command("check", "--gate-only", cwd=self.state)
+        checked = self.unit_command("check", cwd=self.state)
         self.assertEqual(checked.returncode, 0, checked.stderr)
         self.assertIn("gate: pass (receipt, 1 command(s))", checked.stdout)
         self.assertEqual(self.runs(), 1)
@@ -318,7 +318,7 @@ class PlanUnitTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.splitlines(), [
                 "integrated: 1 file(s)", "seed.txt",
-                "next: integrate the next unit, then bkf unit check <wave brief> --gate-only",
+                "next: integrate the next unit, then bkf unit check <wave brief>",
             ])
             self.assertFalse((self.out / unit / "marked").exists())
         self.assertEqual(
@@ -344,7 +344,7 @@ class PlanUnitTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(), [
             "integrated: 1 file(s)", "text.py", "joined:", "text.py",
-            "next: integrate the next unit, then bkf unit check <wave brief> --gate-only",
+            "next: integrate the next unit, then bkf unit check <wave brief>",
         ])
         self.assertEqual((self.repo / "text.py").read_text(), original + first_function + "\n\n" + second_function)
         self.assertEqual((second.parent / "joined.txt").read_text(), "text.py\n")
@@ -471,7 +471,7 @@ class PlanUnitTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(), [
             "integrated: 2 file(s)", "new file.bin", "seed.txt",
-            "next: integrate the next unit, then bkf unit check <wave brief> --gate-only",
+            "next: integrate the next unit, then bkf unit check <wave brief>",
         ])
         self.assertEqual((self.repo / "new file.bin").read_bytes(), contents)
         self.assertFalse((self.repo / "seed.txt").exists())
@@ -529,7 +529,7 @@ class PlanUnitTests(unittest.TestCase):
         self.write_brief()
         tree = self.worktree()
         (tree / "seed.txt").write_text("unit edit\n")
-        checked = self.unit_command("check", "--gate-only")
+        checked = self.unit_command("check")
         self.assertEqual(checked.returncode, 0, checked.stderr)
         base = (tree.parent / "base").read_bytes()
 
@@ -593,7 +593,7 @@ class PlanUnitTests(unittest.TestCase):
         self.write_brief(gate="true")
         self.begin()
         self.implement()
-        self.assertEqual(self.check("--gate-only").returncode, 0)
+        self.assertEqual(self.check().returncode, 0)
         result = self.plan_unit("verdict", str(self.brief), "--dir", str(self.out), "pass", "--note", "looks right")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(), [
@@ -621,7 +621,7 @@ class PlanUnitTests(unittest.TestCase):
         self.write_brief(gate="grep -q never-there seed.txt")
         self.begin()
         self.implement()
-        self.assertEqual(self.check("--gate-only").returncode, 1)
+        self.assertEqual(self.check().returncode, 1)
         status = self.out / "unit" / "status.log"
         round_dir = self.out / "unit" / "rounds" / "1"
         before = (status.read_text(encoding="utf-8"), (round_dir / "problems.md").read_text(encoding="utf-8"))
@@ -669,7 +669,7 @@ class PlanUnitTests(unittest.TestCase):
         self.begin()
         result = self.plan_unit("launch", "codex", str(self.brief), "--dir", str(self.out))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.splitlines()[-1], self.next_line("bkf unit check {brief} --gate-only"))
+        self.assertEqual(result.stdout.splitlines()[-1], self.next_line("bkf unit check {brief}"))
         launch_dir = self.out / "unit" / "launches" / "1"
         self.assertTrue((launch_dir / "brief.md").is_file())
         self.assertEqual((launch_dir / "exit").read_text(encoding="utf-8"), "0\n")

@@ -104,7 +104,7 @@ class LaunchGuardTests(unittest.TestCase):
             "codex login status",
             "git log --oneline -3",
             "bkf unit begin brief.md --dir units",
-            "bkf unit check brief.md --dir units --gate-only",
+            "bkf unit check brief.md --dir units",
             "bkf unit gate brief.md --dir units",
             "bkf unit worktree brief.md --dir units",
             "bkf unit integrate brief.md --dir units",

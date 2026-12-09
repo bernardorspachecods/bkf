@@ -229,7 +229,7 @@ class BkfUnitTests(unittest.TestCase):
             self.assertIn(f"{unit}: exit 0, launch {launch_dir}", result.stdout)
             self.assertEqual((launch_dir / "exit").read_text(encoding="utf-8"), "0\n")
         self.assertEqual(result.stdout.splitlines()[-1], "next: " + " ; ".join(
-            f"bkf unit check {brief.resolve()} --gate-only" for brief in (self.brief, second)))
+            f"bkf unit check {brief.resolve()}" for brief in (self.brief, second)))
 
         del self.env["FAKE_BARRIER"]
         self.env["FAKE_EXIT_CODE"] = "7"
@@ -353,7 +353,7 @@ class BkfUnitTests(unittest.TestCase):
         self.assertEqual(ponte_res["returncode"], 0, ponte_res)
         self.assertTrue((self.out / "unit" / "receipt" / "receipt.json").is_file())
 
-        check_res = self.run_bkf_unit("check", "--gate-only")
+        check_res = self.run_bkf_unit("check")
         self.assertEqual(check_res.returncode, 0, check_res.stderr)
         self.assertIn("pass (receipt,", check_res.stdout)
 
@@ -388,7 +388,7 @@ class BkfUnitTests(unittest.TestCase):
         self.assertEqual(ponte_res2["returncode"], 0, ponte_res2)
 
     def _review_back(self, verdict: str = "back") -> None:
-        self.assertEqual(self.run_bkf_unit("check", "--gate-only").returncode, 0)
+        self.assertEqual(self.run_bkf_unit("check").returncode, 0)
         result = subprocess.run(
             [sys.executable, str(CLI), "unit", "verdict", str(self.brief), verdict, "--dir", str(self.out)]
             + (["--note", "fix the thing"] if verdict == "back" else []),

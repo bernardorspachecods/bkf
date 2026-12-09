@@ -1,10 +1,9 @@
 """Check one unit of a plan that the conversation agent implements itself.
 
-`begin` saves the checkout as the unit's base. After the agent implements, `check` runs the brief's `gate` commands
-(code decides), and only if they pass starts a new reviewer process (read-only, on its own model and backend) that sees
-the brief and the diff. The reviewer is never the implementer and never shared between units. The result is one verdict
-and an exit code: 0 pass, 1 back (fix and run `check` again), 2 escalate or brief (stop and ask), 3 the check itself
-failed.
+`begin` saves the checkout as the unit's base. After the agent implements, `check` writes the round's diff, then uses
+the gate receipt when it is green and still matches the checkout, or runs the brief's `gate` commands, and stops. A
+failed gate records `back` with its problems. The coordinator decides with `verdict`. Exit codes: 0 pass, 1 back (fix
+and run `check` again), 3 the check itself failed.
 
 `gate` runs the gate alone and leaves a receipt: the checkout's tree, the gate commands and how many of them failed.
 `check` skips the gate when the receipt is green and still matches the checkout and the brief's gate commands.
@@ -16,7 +15,7 @@ paths in `conflicts.txt`, and the marked merge tree in `marked` when conflicts r
 1 for conflicts, or 3 on error.
 `discard` removes the worktree and keeps the unit's evidence.
 `verdict` records the coordinator's own decision (pass, back or escalate) on the unit's latest round, for a round
-that `check --gate-only` created and no reviewer or failed gate decided.
+that `check` created and no failed gate decided.
 """
 import argparse
 import fcntl
@@ -37,12 +36,10 @@ from unit_checkout import add_worktree, prepare_tree, remove_worktree
 from unit_diffbase import make_patch, snapshot_base, snapshot_commit, write_base
 from unit_errors import RunError
 from unit_gate import gate_commands, run_gate
-from unit_receipt import forget_receipt, receipt_gate_file, receipt_passes, write_receipt
-from unit_reviewer import run_review
+from unit_receipt import forget_receipt, receipt_passes, write_receipt
 
 PASS, BACK, ESCALATE, ERROR = 0, 1, 2, 3
 _EXIT = {"pass": PASS, "back": BACK, "escalate": ESCALATE, "brief": ESCALATE}
-_VERDICT_BY_EXIT = {PASS: "pass", BACK: "back", ESCALATE: "escalate"}
 
 
 def _next(text):
@@ -65,25 +62,6 @@ class _Notes:
     def note(self, text):
         with self.path.open("a", encoding="utf-8", newline="") as output:
             output.write("{0}\t{1}\n".format(time.strftime("%Y-%m-%dT%H:%M:%S"), text))
-
-
-def require_backend(name=None):
-    backend_class = unit_agent.get_backend(name)
-    if backend_class is None:
-        raise RunError("backend not implemented: {0}".format(unit_agent.resolve_backend(name)))
-    if shutil.which(backend_class.executable) is None:
-        raise RunError("{0} not found".format(backend_class.executable))
-
-
-def _check_reviewer(model, backend):
-    if backend and not model:
-        raise RunError("--review-backend needs --review-model: the run's model is for the implementer's backend")
-    if backend and backend not in unit_agent.BACKENDS:
-        raise RunError(
-            "bad --review-backend: {0} (use one of {1})".format(backend, ", ".join(sorted(unit_agent.BACKENDS)))
-        )
-    if backend:
-        require_backend(backend)
 
 
 def _checkout(directory=None):
@@ -465,7 +443,7 @@ def integrate(args):
     with _integration_lock(checkout):
         code = _integrate(checkout, _unit_dir(args).resolve())
     if code == PASS:
-        _next("integrate the next unit, then bkf unit check <wave brief> --gate-only")
+        _next("integrate the next unit, then bkf unit check <wave brief>")
     else:
         _next("resolve the markers keeping what both briefs ask, and send the resolution diff to a reviewer "
               "who is not you")
@@ -540,7 +518,7 @@ def gate(args):
     if not commands:
         forget_receipt(unit_dir)
         print("receipt: none (no gate commands)")
-        _next("hand back; the reviewer runs bkf unit check {0}".format(brief))
+        _next("hand back; then bkf unit check {0}".format(brief))
         return PASS
     data = write_receipt(unit_dir, checkout, commands, unit_review.gate_timeout())
     if data["red"]:
@@ -548,19 +526,17 @@ def gate(args):
         _next("fix the code, not the gate, then run bkf unit gate {0} again".format(brief))
         return BACK
     print("receipt: pass ({0} command(s))".format(len(commands)))
-    _next("hand back; the reviewer runs bkf unit check {0}".format(brief))
+    _next("hand back; then bkf unit check {0}".format(brief))
     return PASS
 
 
 def check(args):
     code = _check(args)
-    if code == ERROR:
-        return code
     brief = Path(args.brief).resolve()
-    if code == PASS and args.gate_only:
+    if code == PASS:
         _next("review the patch under the review guide, then bkf unit verdict {0} pass|back|escalate".format(brief))
     else:
-        _verdict_next(_VERDICT_BY_EXIT[code], brief)
+        _verdict_next("back", brief)
     return code
 
 
@@ -570,12 +546,6 @@ def _check(args):
     checkout = _unit_checkout(unit_dir)
     if _worktree_owner(unit_dir).is_file():
         unit_dir = unit_dir.resolve()
-    brief = unit_dir / "brief.md"
-    if not args.gate_only:
-        if not args.review_model:
-            raise RunError("--review-model is required (or --gate-only when you review the diff yourself)")
-        _check_reviewer(args.review_model, args.review_backend)
-        require_backend(args.review_backend)
 
     number, round_dir = _round_dir(unit_dir)
     notes = _Notes(unit_dir / "status.log")
@@ -583,10 +553,8 @@ def _check(args):
     make_patch(unit_dir, patch, checkout)
 
     commands = _brief_commands(args.brief)
-    gate_file = ""
-    gate_text = "none (only the reviewer checks this unit)"
+    gate_text = "none (no gate commands)"
     if commands and receipt_passes(unit_dir, checkout, commands):
-        gate_file = receipt_gate_file(unit_dir)
         gate_text = "pass (receipt, {0} command(s))".format(len(commands))
     elif commands:
         data = run_gate(checkout, unit_review.gate_timeout(), str(round_dir / "gate"), commands)
@@ -601,33 +569,7 @@ def _check(args):
                            "FAIL ({0} of {1}; see {2})".format(data["red"], len(commands), gate_file),
                            "back", problems)
         gate_text = "pass ({0} command(s))".format(len(commands))
-    if args.gate_only:
-        return _finish(unit_dir.name, number, patch, gate_text, None, None)
-
-    previous = unit_dir / "rounds" / str(number - 1) / "problems.md"
-    previous = str(previous) if number > 1 and previous.is_file() else ""
-    guides = unit_review.guides_path()
-    session = unit_dir / "session-review.json"
-
-    def build_prompt(attempt):
-        return unit_review.review_prompt(guides, str(brief), str(patch), previous, attempt, str(gate_file))
-
-    def build_continuation(attempt):
-        return unit_review.review_continuation(
-            str(brief), False, str(patch), previous or None, attempt,
-            str(gate_file) if gate_file else "", previous or None,
-        )
-
-    result = run_review(
-        notes, unit_dir.name, checkout, str(round_dir), build_prompt, args.review_model, args.review_effort,
-        unit_review.codex_tier(), unit_review.min_checked(), allow_brief=True,
-        session=str(session), build_continuation=build_continuation if session.is_file() else None,
-        backend=args.review_backend,
-    )
-    if result.verdict is None:
-        print(result.reason)
-        return ERROR
-    return _finish(unit_dir.name, number, patch, gate_text, result.verdict, round_dir / "problems.md")
+    return _finish(unit_dir.name, number, patch, gate_text, None, None)
 
 
 def launch(args):
@@ -649,7 +591,7 @@ def launch(args):
                                       effort=args.effort, fresh=args.fresh)
     else:
         code = unit_launch.run_wave(args.agent, units, model=args.model, effort=args.effort, fresh=args.fresh)
-    _next(" ; ".join("bkf unit check {0} --gate-only".format(Path(brief).resolve()) for brief in args.brief))
+    _next(" ; ".join("bkf unit check {0}".format(Path(brief).resolve()) for brief in args.brief))
     return code
 
 
@@ -784,7 +726,7 @@ def wave(args):
             _remove_unit_worktree(unit_dir)
     path = wave_brief.resolve()
     print("wave brief: {0}".format(path))
-    print("next: bkf unit check {0} --gate-only".format(path))
+    print("next: bkf unit check {0}".format(path))
     return PASS
 
 
@@ -793,7 +735,7 @@ def _parser(prog):
     commands = parser.add_subparsers(dest="command", required=True)
     descriptions = {
         "begin": "save the current checkout as the unit's base",
-        "check": "write the diff, run the gate and start a reviewer",
+        "check": "write the diff and run the gate, or use its green receipt",
         "gate": "run the gate and save a receipt",
         "worktree": "snapshot the main checkout and begin a unit in a prepared, detached worktree",
         "integrate": "three-way merge a unit's worktree into the main checkout's working files",
@@ -830,13 +772,6 @@ def _parser(prog):
             sub.add_argument("--note", help="text written to the round's problems.md")
         if name in ("begin", "worktree"):
             sub.add_argument("--restart", action="store_true", help="start an already begun unit over")
-        elif name == "check":
-            sub.add_argument("--review-model", help="the reviewer's model")
-            sub.add_argument("--review-backend", choices=("codex", "claude"),
-                             help="the reviewer's backend (default: BKF_UNIT_BACKEND, else codex)")
-            sub.add_argument("-r", "--review-effort", default="high")
-            sub.add_argument("--gate-only", action="store_true",
-                             help="run the gate and write the diff only; you review the diff yourself")
         elif name == "launch":
             sub.add_argument("--model", help="model for the implementation agent")
             sub.add_argument("--effort", help="reasoning effort for the implementation agent")

@@ -1165,7 +1165,7 @@ with subcommands `begin`, `gate`, `check`,
 `worktree`, `integrate`, `discard`, `verdict` and `launch`. Each subcommand does what its one
 line of `bkf unit --help` says. Exit codes: `0` pass, `1` back, `2` escalate, `3` error.
 `--dir` defaults to `<plan>/units` for a brief in `<plan>/briefs/`. `verdict` records the
-coordinator's decision on the latest round. Each subcommand's last output line is `next:`, the step to take. `bkf unit launch <agy|codex> <brief>... [--dir DIR] [--unit NAME] [--model MODEL] [--effort EFFORT] [--fresh]`
+coordinator's decision on the latest round. `check` writes the round's diff, then uses a green gate receipt or runs the brief's gate, and stops: no reviewer process is started. Each subcommand's last output line is `next:`, the step to take. `bkf unit launch <agy|codex> <brief>... [--dir DIR] [--unit NAME] [--model MODEL] [--effort EFFORT] [--fresh]`
 launches a delegated `agy` or `codex` implementer after `begin` or `worktree`; given several
 briefs, it runs their agents in parallel, each in its own worktree, ends when all have, prints
 `<unit>: exit <code>, launch <folder>` per unit and exits 1 when any agent failed (3 on an error). It records runs
