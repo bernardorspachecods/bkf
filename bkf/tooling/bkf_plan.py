@@ -2,7 +2,8 @@
 
 A pending plan waits under the pending root and a running one under the runs root, each below its repository's
 folder name. The coordinator uses this command so it never builds these paths by hand. `status` reads the folders
-only: it never runs git or a gate. `decide` and `resume` write the decision log and the Resume section of plan.md.
+only: it never runs git or a gate. `decide` appends to the decision log, decisions.md, and sets or drops the rules
+in force in the In force section of plan.md; `resume` writes the Resume section of plan.md.
 """
 
 from __future__ import annotations
@@ -37,9 +38,9 @@ _What the plan achieves, in one or two sentences._
 
 _The checks that show the goal is met._
 
-## Decisions
+## In force
 
-_Choices made with the user, and why._
+_Decisions, accepted limits and delivered facts that bind the rest of the run, one entry per key, written with bkf plan decide --rule. The dated log of every decision is decisions.md._
 
 ## Waves
 
@@ -81,9 +82,12 @@ def build_parser() -> argparse.ArgumentParser:
     status = commands.add_parser("status", help="report one plan")
     status.add_argument("name", nargs="?")
     status.add_argument("--json", action="store_true", help="print the report as JSON")
-    decide = commands.add_parser("decide", help="append a dated decision to plan.md")
+    decide = commands.add_parser("decide", help="log a decision, and set or drop a rule in force")
     decide.add_argument("text")
     decide.add_argument("--plan", metavar="NAME")
+    rules = decide.add_mutually_exclusive_group()
+    rules.add_argument("--rule", metavar="KEY", help="set the rule KEY in the In force section")
+    rules.add_argument("--drop", metavar="KEY", help="remove the rule KEY from the In force section")
     resume_parser = commands.add_parser("resume", help="replace the Resume section of plan.md")
     resume_parser.add_argument("text")
     resume_parser.add_argument("--plan", metavar="NAME")
@@ -102,6 +106,11 @@ def scope_for(environ: Mapping[str, str], cwd: Path) -> Scope:
 def check_name(name: str) -> None:
     if not NAME_PATTERN.fullmatch(name):
         raise PlanError(f"invalid plan name {name!r}: use lowercase letters, digits and hyphens")
+
+
+def check_key(key: str) -> None:
+    if not NAME_PATTERN.fullmatch(key):
+        raise PlanError(f"invalid key {key}: use lowercase letters, digits and hyphens")
 
 
 def plans(scope: Scope) -> list[tuple[str, str, Path]]:
@@ -333,13 +342,13 @@ def _read(path: Path) -> str:
 
 
 def _store(path: Path, text: str) -> None:
-    mode = stat.S_IMODE(path.stat().st_mode)
+    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else None
     bkf_store.write_atomic(path, text)
-    os.chmod(path, mode)
+    if mode is not None:
+        os.chmod(path, mode)
 
 
-def _put_section(path: Path, heading: str, body_of: Callable[[list[str]], list[str]], before: str | None) -> None:
-    text = _read(path)
+def _section_edit(text: str, heading: str, body_of: Callable[[list[str]], list[str]], before: str | None) -> str:
     lines = text.splitlines(keepends=True)
     span = _section_span(lines, heading)
     if span is not None:
@@ -357,34 +366,110 @@ def _put_section(path: Path, heading: str, body_of: Callable[[list[str]], list[s
             if prefix and not prefix.endswith("\n\n"):
                 prefix += "\n"
             new = prefix + _section_text(heading, body_of([]), last=True)
-    _store(path, new)
+    return new
 
 
-def _plan_md(scope: Scope, name: str | None) -> Path:
+def _put_section(path: Path, heading: str, body_of: Callable[[list[str]], list[str]], before: str | None) -> None:
+    _store(path, _section_edit(_read(path), heading, body_of, before))
+
+
+def _plan_md(scope: Scope, name: str | None) -> tuple[str, Path]:
     found_name, _, folder = find_plan(scope, name)
     path = folder / "plan.md"
     if not path.is_file():
         raise PlanError(f"plan {found_name} has no plan.md")
-    return path
+    return found_name, path
 
 
-def cmd_decide(scope: Scope, text: str, name: str | None) -> str:
+def _take_decisions(text: str) -> tuple[list[str] | None, str]:
+    lines = text.splitlines(keepends=True)
+    span = _section_span(lines, "## Decisions")
+    if span is None:
+        return None, text
+    start, end = span
+    entries = [line.rstrip("\r\n") for line in lines[start + 1:end] if line.strip() and not _is_placeholder(line)]
+    return entries, "".join(lines[:start] + lines[end:])
+
+
+def _in_force_anchor(text: str) -> str:
+    lines = text.splitlines(keepends=True)
+    return "## Waves" if _section_span(lines, "## Waves") is not None else "## Resume"
+
+
+def _with_rule(key: str, entry: str) -> Callable[[list[str]], list[str]]:
+    prefix = f"- **{key}**:"
+
+    def body_of(old: list[str]) -> list[str]:
+        if any(line.startswith(prefix) for line in old):
+            return [entry if line.startswith(prefix) else line for line in old]
+        return [*old, entry]
+
+    return body_of
+
+
+def _without_rule(key: str) -> Callable[[list[str]], list[str]]:
+    prefix = f"- **{key}**:"
+
+    def body_of(old: list[str]) -> list[str]:
+        kept = [line for line in old if not line.startswith(prefix)]
+        if len(kept) == len(old):
+            raise PlanError(f"no rule {key} in force")
+        return kept
+
+    return body_of
+
+
+def _log_line(day: str, rule: str | None, drop: str | None, line: str) -> str:
+    if rule is not None:
+        return f"- {day} [{rule}]: {line}"
+    if drop is not None:
+        return f"- {day} [{drop}] dropped: {line}"
+    return f"- {day}: {line}"
+
+
+def _append_log(path: Path, plan_name: str, entries: list[str]) -> None:
+    current = _read(path) if path.exists() else f"# Decisions: {plan_name}\n\n"
+    if current and not current.endswith("\n"):
+        current += "\n"
+    _store(path, current + "".join(f"{entry}\n" for entry in entries))
+
+
+def cmd_decide(scope: Scope, text: str, name: str | None, rule: str | None, drop: str | None) -> str:
     line = text.strip()
     if not line:
         raise PlanError("decision is empty")
     if "\n" in line:
         raise PlanError("decision must be one line")
-    path = _plan_md(scope, name)
-    entry = f"- {today()}: {line}"
-    _put_section(path, "## Decisions", lambda old: [*old, entry], before="## Resume")
-    return f"{path.resolve()}\n"
+    key = rule if rule is not None else drop
+    if key is not None:
+        check_key(key)
+    plan_name, path = _plan_md(scope, name)
+    log = path.parent / "decisions.md"
+    migrated, plan_text = _take_decisions(_read(path))
+    anchor = _in_force_anchor(plan_text)
+    if rule is not None:
+        plan_text = _section_edit(plan_text, "## In force", _with_rule(rule, f"- **{rule}**: {line}"), anchor)
+    elif drop is not None:
+        plan_text = _section_edit(plan_text, "## In force", _without_rule(drop), anchor)
+    entries = [*(migrated or []), _log_line(today(), rule, drop, line)]
+    _append_log(log, plan_name, entries)
+    output = f"{log.resolve()}\n"
+    if migrated is not None or key is not None:
+        _store(path, plan_text)
+        output += f"{path.resolve()}\n"
+    if migrated is not None:
+        output += (
+            f"moved {len(migrated)} decision(s) to decisions.md; plan.md now keeps only In force: "
+            "set each one that still binds the run with bkf plan decide --rule <key>\n"
+        )
+    return output
 
 
 def cmd_resume(scope: Scope, text: str, name: str | None) -> str:
     if not text.strip():
         raise PlanError("resume is empty")
     body = _clean(text.strip().split("\n"))
-    path = _plan_md(scope, name)
+    _, path = _plan_md(scope, name)
     _put_section(path, "## Resume", lambda old: body, before=None)
     return f"{path.resolve()}\n"
 
@@ -426,7 +511,7 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         elif args.command == "list":
             output = cmd_list(scope)
         elif args.command == "decide":
-            output = cmd_decide(scope, args.text, args.plan)
+            output = cmd_decide(scope, args.text, args.plan, args.rule, args.drop)
         elif args.command == "resume":
             output = cmd_resume(scope, args.text, args.plan)
         else:

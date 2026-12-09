@@ -74,12 +74,14 @@ class NewApproveTests(PlanTests):
         self.assertTrue((plan / "units").is_dir())
         lines = (plan / "plan.md").read_text(encoding="utf-8").splitlines()
         self.assertEqual(lines[0], "# Plan: alpha")
-        headings = ["Goal", "Done when", "Decisions", "Waves", "Gate lines", "Resume"]
+        headings = ["Goal", "Done when", "In force", "Waves", "Gate lines", "Resume"]
         for heading in headings:
             with self.subTest(heading=heading):
                 index = lines.index(f"## {heading}")
                 placeholder = lines[index + 2]
                 self.assertTrue(placeholder.startswith("_") and placeholder.endswith("_"))
+        self.assertNotIn("## Decisions", lines)
+        self.assertFalse((plan / "decisions.md").exists())
 
     def test_new_refuses_invalid_names(self) -> None:
         for name in ("Bad", "a_b", "_lead", "has space", "../escape", "dot.name"):
@@ -423,6 +425,7 @@ if __name__ == "__main__":
 
 
 TEMPLATE_HEAD = "# Plan: alpha\n\n## Goal\n\n_What the plan achieves._\n\n"
+MIGRATED = "moved {n} decision(s) to decisions.md; plan.md now keeps only In force: set each one that still binds the run with bkf plan decide --rule <key>\n"
 
 
 class DecideResumeTests(PlanTests):
@@ -436,39 +439,203 @@ class DecideResumeTests(PlanTests):
         with mock.patch.object(bkf_plan, "today", return_value="2026-05-01"):
             return self.run_plan("decide", text, *extra)
 
-    def test_decide_appends_after_existing_entries(self) -> None:
+    def test_decide_logs_to_decisions_file_and_keeps_plan_md(self) -> None:
+        path = self.write_plan("alpha", TEMPLATE_HEAD + "## In force\n\n- **a**: x\n\n## Waves\n\nLater.\n")
+        status, output, error = self.decide("third")
+        self.assertEqual((status, error), (0, ""))
+        log = self.pending_plan("alpha") / "decisions.md"
+        self.assertEqual(output, f"{log.resolve()}\n")
+        self.assertEqual(log.read_text(encoding="utf-8"), "# Decisions: alpha\n\n- 2026-05-01: third\n")
+        self.assertEqual(path.read_text(encoding="utf-8"), TEMPLATE_HEAD + "## In force\n\n- **a**: x\n\n## Waves\n\nLater.\n")
+
+    def test_decide_appends_lines_in_order_without_blank_lines(self) -> None:
+        self.write_plan("alpha", "# Plan: alpha\n")
+        self.decide("one")
+        self.decide("two")
+        log = self.pending_plan("alpha") / "decisions.md"
+        self.assertEqual(log.read_text(encoding="utf-8"), "# Decisions: alpha\n\n- 2026-05-01: one\n- 2026-05-01: two\n")
+
+    def test_decide_adds_missing_newline_before_new_line(self) -> None:
+        self.write_plan("alpha", "# Plan: alpha\n")
+        log = self.pending_plan("alpha") / "decisions.md"
+        log.write_text("# Decisions: alpha\n\n- old", encoding="utf-8")
+        self.assertEqual(self.decide("new")[0], 0)
+        self.assertEqual(log.read_text(encoding="utf-8"), "# Decisions: alpha\n\n- old\n- 2026-05-01: new\n")
+
+    def test_decide_on_fresh_plan_leaves_template_untouched(self) -> None:
+        self.assertEqual(self.run_plan("new", "alpha")[0], 0)
+        path = self.pending_plan("alpha") / "plan.md"
+        before = path.read_bytes()
+        self.assertEqual(self.decide("use plain files")[0], 0)
+        self.assertEqual(path.read_bytes(), before)
+        log = self.pending_plan("alpha") / "decisions.md"
+        self.assertEqual(log.read_text(encoding="utf-8"), "# Decisions: alpha\n\n- 2026-05-01: use plain files\n")
+
+    def test_decide_moves_decisions_section_to_log_in_order(self) -> None:
         path = self.write_plan("alpha", TEMPLATE_HEAD + "## Decisions\n\n- 2026-04-30: first\n- 2026-04-30: second\n\n## Waves\n\nLater.\n")
         status, output, error = self.decide("third")
         self.assertEqual((status, error), (0, ""))
-        self.assertEqual(output, f"{path.resolve()}\n")
+        log = self.pending_plan("alpha") / "decisions.md"
+        self.assertEqual(output, f"{log.resolve()}\n{path.resolve()}\n" + MIGRATED.format(n=2))
         self.assertEqual(
-            path.read_text(encoding="utf-8"),
-            TEMPLATE_HEAD + "## Decisions\n\n- 2026-04-30: first\n- 2026-04-30: second\n- 2026-05-01: third\n\n## Waves\n\nLater.\n",
+            log.read_text(encoding="utf-8"),
+            "# Decisions: alpha\n\n- 2026-04-30: first\n- 2026-04-30: second\n- 2026-05-01: third\n",
+        )
+        self.assertEqual(path.read_text(encoding="utf-8"), TEMPLATE_HEAD + "## Waves\n\nLater.\n")
+
+    def test_migration_skips_placeholder_and_blank_lines(self) -> None:
+        path = self.write_plan("alpha", "# Plan: alpha\n\n## Decisions\n\n_Choices made with the user, and why._\n\n- a\n\n- b\n\n## Waves\n")
+        status, output, error = self.decide("c")
+        self.assertEqual((status, error), (0, ""))
+        log = self.pending_plan("alpha") / "decisions.md"
+        self.assertEqual(output, f"{log.resolve()}\n{path.resolve()}\n" + MIGRATED.format(n=2))
+        self.assertEqual(log.read_text(encoding="utf-8"), "# Decisions: alpha\n\n- a\n- b\n- 2026-05-01: c\n")
+
+    def test_migration_of_placeholder_only_section_reports_zero(self) -> None:
+        path = self.write_plan("alpha", "# Plan: alpha\n\n## Decisions\n\n_Choices made with the user, and why._\n\n## Waves\n")
+        status, output, error = self.decide("c")
+        self.assertEqual((status, error), (0, ""))
+        log = self.pending_plan("alpha") / "decisions.md"
+        self.assertEqual(output, f"{log.resolve()}\n{path.resolve()}\n" + MIGRATED.format(n=0))
+        self.assertEqual(log.read_text(encoding="utf-8"), "# Decisions: alpha\n\n- 2026-05-01: c\n")
+
+    def test_second_decide_moves_nothing(self) -> None:
+        path = self.write_plan("alpha", "# Plan: alpha\n\n## Decisions\n\n- first\n\n## Waves\n")
+        self.assertEqual(self.decide("second")[0], 0)
+        migrated = path.read_bytes()
+        status, output, error = self.decide("third")
+        self.assertEqual((status, error), (0, ""))
+        log = self.pending_plan("alpha") / "decisions.md"
+        self.assertEqual(output, f"{log.resolve()}\n")
+        self.assertEqual(path.read_bytes(), migrated)
+        self.assertEqual(
+            log.read_text(encoding="utf-8"),
+            "# Decisions: alpha\n\n- first\n- 2026-05-01: second\n- 2026-05-01: third\n",
         )
 
-    def test_decide_replaces_placeholder_on_fresh_plan(self) -> None:
+    def test_migration_followed_by_rule(self) -> None:
+        path = self.write_plan("alpha", TEMPLATE_HEAD + "## Decisions\n\n- 2026-04-30: first\n\n## Waves\n\nLater.\n")
+        status, output, error = self.decide("pick A", "--rule", "pick")
+        self.assertEqual((status, error), (0, ""))
+        log = self.pending_plan("alpha") / "decisions.md"
+        self.assertEqual(output, f"{log.resolve()}\n{path.resolve()}\n" + MIGRATED.format(n=1))
+        self.assertEqual(
+            log.read_text(encoding="utf-8"),
+            "# Decisions: alpha\n\n- 2026-04-30: first\n- 2026-05-01 [pick]: pick A\n",
+        )
+        self.assertEqual(
+            path.read_text(encoding="utf-8"),
+            TEMPLATE_HEAD + "## In force\n\n- **pick**: pick A\n\n## Waves\n\nLater.\n",
+        )
+
+    def test_rule_replaces_existing_key_in_place(self) -> None:
+        path = self.write_plan("alpha", TEMPLATE_HEAD + "## In force\n\n- **a**: old\n- **b**: keep\n\n## Waves\n\nLater.\n")
+        status, output, error = self.decide("new", "--rule", "a")
+        self.assertEqual((status, error), (0, ""))
+        log = self.pending_plan("alpha") / "decisions.md"
+        self.assertEqual(output, f"{log.resolve()}\n{path.resolve()}\n")
+        self.assertEqual(log.read_text(encoding="utf-8"), "# Decisions: alpha\n\n- 2026-05-01 [a]: new\n")
+        self.assertEqual(
+            path.read_text(encoding="utf-8"),
+            TEMPLATE_HEAD + "## In force\n\n- **a**: new\n- **b**: keep\n\n## Waves\n\nLater.\n",
+        )
+
+    def test_rule_appends_new_key_after_existing_entries(self) -> None:
+        path = self.write_plan("alpha", "# Plan: alpha\n\n## In force\n\n- **a**: x\n- **b**: y\n\n## Waves\n")
+        self.assertEqual(self.decide("z", "--rule", "c")[0], 0)
+        self.assertEqual(
+            path.read_text(encoding="utf-8"),
+            "# Plan: alpha\n\n## In force\n\n- **a**: x\n- **b**: y\n- **c**: z\n\n## Waves\n",
+        )
+
+    def test_rule_creates_section_before_waves(self) -> None:
+        path = self.write_plan("alpha", "# Plan: alpha\n\n## Goal\n\nG.\n\n## Waves\n\nW.\n")
+        self.assertEqual(self.decide("x", "--rule", "a")[0], 0)
+        self.assertEqual(
+            path.read_text(encoding="utf-8"),
+            "# Plan: alpha\n\n## Goal\n\nG.\n\n## In force\n\n- **a**: x\n\n## Waves\n\nW.\n",
+        )
+
+    def test_rule_creates_section_before_resume_without_waves(self) -> None:
+        path = self.write_plan("alpha", "# Plan: alpha\n\n## Resume\n\nNext step.\n")
+        self.assertEqual(self.decide("x", "--rule", "a")[0], 0)
+        self.assertEqual(
+            path.read_text(encoding="utf-8"),
+            "# Plan: alpha\n\n## In force\n\n- **a**: x\n\n## Resume\n\nNext step.\n",
+        )
+
+    def test_rule_creates_section_at_end_without_waves_or_resume(self) -> None:
+        path = self.write_plan("alpha", "# Plan: alpha\n\n## Goal\n\nSomething.\n")
+        self.assertEqual(self.decide("x", "--rule", "a")[0], 0)
+        self.assertEqual(
+            path.read_text(encoding="utf-8"),
+            "# Plan: alpha\n\n## Goal\n\nSomething.\n\n## In force\n\n- **a**: x\n",
+        )
+
+    def test_rule_on_fresh_plan_replaces_placeholder(self) -> None:
         self.assertEqual(self.run_plan("new", "alpha")[0], 0)
         path = self.pending_plan("alpha") / "plan.md"
-        self.assertEqual(self.decide("use plain files")[0], 0)
+        self.assertEqual(self.decide("use plain files", "--rule", "files")[0], 0)
         text = path.read_text(encoding="utf-8")
-        self.assertIn("## Decisions\n\n- 2026-05-01: use plain files\n\n## Waves\n", text)
-        self.assertNotIn("_Choices made with the user, and why._", text)
+        self.assertIn("## In force\n\n- **files**: use plain files\n\n## Waves\n", text)
+        self.assertNotIn("_Decisions, accepted limits", text)
 
-    def test_decide_creates_section_before_resume(self) -> None:
-        path = self.write_plan("alpha", "# Plan: alpha\n\n## Resume\n\nNext step.\n")
-        self.assertEqual(self.decide("pick A")[0], 0)
+    def test_drop_of_only_entry_leaves_empty_section(self) -> None:
+        path = self.write_plan("alpha", "# Plan: alpha\n\n## In force\n\n- **a**: x\n\n## Waves\n\nW.\n")
+        status, output, error = self.decide("gone", "--drop", "a")
+        self.assertEqual((status, error), (0, ""))
+        log = self.pending_plan("alpha") / "decisions.md"
+        self.assertEqual(output, f"{log.resolve()}\n{path.resolve()}\n")
+        self.assertEqual(log.read_text(encoding="utf-8"), "# Decisions: alpha\n\n- 2026-05-01 [a] dropped: gone\n")
+        self.assertEqual(path.read_text(encoding="utf-8"), "# Plan: alpha\n\n## In force\n\n## Waves\n\nW.\n")
+
+    def test_drop_of_middle_entry_keeps_others(self) -> None:
+        path = self.write_plan("alpha", "# Plan: alpha\n\n## In force\n\n- **a**: 1\n- **b**: 2\n- **c**: 3\n\n## Waves\n")
+        self.assertEqual(self.decide("moved on", "--drop", "b")[0], 0)
         self.assertEqual(
             path.read_text(encoding="utf-8"),
-            "# Plan: alpha\n\n## Decisions\n\n- 2026-05-01: pick A\n\n## Resume\n\nNext step.\n",
+            "# Plan: alpha\n\n## In force\n\n- **a**: 1\n- **c**: 3\n\n## Waves\n",
         )
 
-    def test_decide_creates_section_at_end_when_no_resume(self) -> None:
-        path = self.write_plan("alpha", "# Plan: alpha\n\n## Goal\n\nSomething.")
-        self.assertEqual(self.decide("pick A")[0], 0)
-        self.assertEqual(
-            path.read_text(encoding="utf-8"),
-            "# Plan: alpha\n\n## Goal\n\nSomething.\n\n## Decisions\n\n- 2026-05-01: pick A\n",
-        )
+    def test_drop_of_missing_key_refuses_and_writes_nothing(self) -> None:
+        text = "# Plan: alpha\n\n## Decisions\n\n- old\n\n## In force\n\n- **a**: x\n\n## Waves\n"
+        path = self.write_plan("alpha", text)
+        status, output, error = self.decide("x", "--drop", "zz")
+        self.assertEqual((status, output), (1, ""))
+        self.assertEqual(error, "bkf plan: no rule zz in force\n")
+        self.assertEqual(path.read_text(encoding="utf-8"), text)
+        self.assertFalse((self.pending_plan("alpha") / "decisions.md").exists())
+
+    def test_rule_and_drop_together_exit_with_usage_error(self) -> None:
+        text = "# Plan: alpha\n"
+        path = self.write_plan("alpha", text)
+        status, output, error = self.decide("x", "--rule", "a", "--drop", "b")
+        self.assertEqual((status, output), (2, ""))
+        self.assertIn("not allowed with", error)
+        self.assertEqual(path.read_text(encoding="utf-8"), text)
+        self.assertFalse((self.pending_plan("alpha") / "decisions.md").exists())
+
+    def test_invalid_key_refuses_and_writes_nothing(self) -> None:
+        text = "# Plan: alpha\n\n## Decisions\n\n- old\n"
+        path = self.write_plan("alpha", text)
+        for option in ("--rule", "--drop"):
+            for key in ("Bad", "a_b", "has space", "dot.name"):
+                with self.subTest(option=option, key=key):
+                    status, output, error = self.decide("x", option, key)
+                    self.assertEqual((status, output), (1, ""))
+                    self.assertEqual(error, f"bkf plan: invalid key {key}: use lowercase letters, digits and hyphens\n")
+                    self.assertEqual(path.read_text(encoding="utf-8"), text)
+                    self.assertFalse((self.pending_plan("alpha") / "decisions.md").exists())
+
+    def test_decisions_file_and_plan_md_keep_their_modes(self) -> None:
+        path = self.write_plan("alpha", "# Plan: alpha\n\n## In force\n\n- **a**: x\n")
+        log = self.pending_plan("alpha") / "decisions.md"
+        log.write_text("# Decisions: alpha\n\n", encoding="utf-8")
+        os.chmod(log, 0o640)
+        os.chmod(path, 0o600)
+        self.assertEqual(self.decide("y", "--rule", "a")[0], 0)
+        self.assertEqual(log.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
     def test_decide_refuses_empty_and_multi_line(self) -> None:
         path = self.write_plan("alpha", "# Plan: alpha\n")
@@ -478,12 +645,14 @@ class DecideResumeTests(PlanTests):
                 self.assertEqual((status, output), (1, ""))
                 self.assertTrue(error.startswith("bkf plan: "))
         self.assertEqual(path.read_text(encoding="utf-8"), "# Plan: alpha\n")
+        self.assertFalse((self.pending_plan("alpha") / "decisions.md").exists())
 
     def test_decide_accepts_and_strips_trailing_newline(self) -> None:
-        path = self.write_plan("alpha", "# Plan: alpha\n")
+        self.write_plan("alpha", "# Plan: alpha\n")
         self.assertEqual(self.decide("a\n")[0], 0)
-        self.assertIn("- 2026-05-01: a\n", path.read_text(encoding="utf-8"))
-        self.assertNotIn("- 2026-05-01: a\n\n-", path.read_text(encoding="utf-8"))
+        log = (self.pending_plan("alpha") / "decisions.md").read_text(encoding="utf-8")
+        self.assertIn("- 2026-05-01: a\n", log)
+        self.assertNotIn("- 2026-05-01: a\n\n-", log)
 
     def test_resume_replaces_multi_line_body_and_stops_at_next_heading(self) -> None:
         path = self.write_plan(
@@ -522,29 +691,26 @@ class DecideResumeTests(PlanTests):
     def test_middle_section_without_trailing_newline_keeps_outside_bytes(self) -> None:
         path = self.write_plan("alpha", "# Plan: alpha\n\n## Decisions\n\n- old\n## Resume\n\nend")
         self.assertEqual(self.decide("new")[0], 0)
-        self.assertEqual(
-            path.read_bytes(),
-            b"# Plan: alpha\n\n## Decisions\n\n- old\n- 2026-05-01: new\n\n## Resume\n\nend",
-        )
+        self.assertEqual(path.read_bytes(), b"# Plan: alpha\n\n## Resume\n\nend")
+        log = self.pending_plan("alpha") / "decisions.md"
+        self.assertEqual(log.read_bytes(), b"# Decisions: alpha\n\n- old\n- 2026-05-01: new\n")
 
     def test_file_mode_is_kept(self) -> None:
         path = self.write_plan("alpha", "# Plan: alpha\n")
         os.chmod(path, 0o640)
-        self.assertEqual(self.decide("x")[0], 0)
-        self.assertEqual(path.stat().st_mode & 0o777, 0o640)
         self.assertEqual(self.run_plan("resume", "y")[0], 0)
         self.assertEqual(path.stat().st_mode & 0o777, 0o640)
 
     def test_plan_flag_chooses_one_of_several(self) -> None:
         self.write_plan("alpha", "# Plan: alpha\n")
-        beta = self.write_plan("beta", "# Plan: beta\n")
+        self.write_plan("beta", "# Plan: beta\n")
         self.run_plan("approve", "beta")
-        beta = self.running_plan("beta") / "plan.md"
+        log = self.running_plan("beta") / "decisions.md"
         status, output, error = self.decide("for beta", "--plan", "beta")
         self.assertEqual((status, error), (0, ""))
-        self.assertEqual(output, f"{beta.resolve()}\n")
-        self.assertIn("- 2026-05-01: for beta", beta.read_text(encoding="utf-8"))
-        self.assertNotIn("for beta", self.pending_plan("alpha").joinpath("plan.md").read_text(encoding="utf-8"))
+        self.assertEqual(output, f"{log.resolve()}\n")
+        self.assertIn("- 2026-05-01: for beta", log.read_text(encoding="utf-8"))
+        self.assertFalse((self.pending_plan("alpha") / "decisions.md").exists())
 
     def test_several_plans_without_flag_refuse(self) -> None:
         self.write_plan("alpha", "# Plan: alpha\n")

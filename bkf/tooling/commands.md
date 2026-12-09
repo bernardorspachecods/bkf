@@ -28,7 +28,7 @@ tags: [bkf, tooling, installation, validation, map-inventory]
 | Evaluate search rankings against questions and relevance judgments | [bkf search-eval](#bkf-search-eval) |
 | Prepare a folder with what its repository declares | [bkf prepare](#bkf-prepare) |
 | Open an agent session in tmux with a composed prompt | [bkf launch](#bkf-launch) |
-| Create, approve, list or report agentic-work plans, and write their decisions and Resume | [bkf plan](#bkf-plan) |
+| Create, approve, list or report agentic-work plans, log their decisions, set or drop the rules in force, and write their Resume | [bkf plan](#bkf-plan) |
 | Queue a session's branch to land on the target, one at a time | [bkf merge](#bkf-merge) |
 | Begin, gate, check and record the units of an agentic-work run | [bkf unit](#bkf-unit) |
 | Start Claude Code with the bkfhand harness | [bkf hand](#bkf-hand) |
@@ -1082,14 +1082,14 @@ bkf plan new <name>
 bkf plan approve <name>
 bkf plan list
 bkf plan status [<name>] [--json]
-bkf plan decide <text> [--plan <name>]
+bkf plan decide <text> [--plan <name>] [--rule <key> | --drop <key>]
 bkf plan resume <text> [--plan <name>]
 ```
 
 **new.** `<name>` matches `[a-z0-9][a-z0-9-]*`. It refuses when the name already
 exists for this repository under either root. It creates `briefs/`, `units/` and a
-`plan.md` template with the headings Goal, Done when, Decisions, Waves, Gate lines
-and Resume, and prints the folder's absolute path.
+`plan.md` template with the headings Goal, Done when, In force, Waves, Gate lines
+and Resume, and prints the folder's absolute path. It does not create `decisions.md`.
 
 **approve.** It moves the folder from the pending root to the running root, creating
 `<runs>/<repo>/` when needed, and prints the new path. It refuses when the pending
@@ -1139,24 +1139,49 @@ older, the plain output ends with `warning: plan.md is older than the last unit 
 newest file, and `plan_stale` is `true`. Otherwise, including with no `plan.md` or no
 counted file, `plan_stale` is `false` and nothing is added.
 
-**decide.** Appends one line, `- <YYYY-MM-DD>: <text>` with today's local date, as the
-last non-blank line of the `## Decisions` section. The text is stripped; it refuses
-when the stripped text is empty or still holds a newline. The section ends at the next
-`## ` heading or at the end of the file. When there is no `## Decisions` section, one
-is created before `## Resume`, or at the end of the file when there is no `## Resume`.
+**decide.** Appends one line to `decisions.md` in the plan folder, the dated log of
+every decision. The line is `- <YYYY-MM-DD>: <text>` with today's local date; with
+`--rule <key>` it is `- <YYYY-MM-DD> [<key>]: <text>`, and with `--drop <key>` it is
+`- <YYYY-MM-DD> [<key>] dropped: <text>`. When `decisions.md` does not exist it is
+created with the heading `# Decisions: <name>` and a blank line first. The text is
+stripped; it refuses when the stripped text is empty or still holds a newline.
+
+`--rule` and `--drop` are mutually exclusive, and a usage error exits `2`. `<key>`
+matches `[a-z0-9][a-z0-9-]*`; any other key refuses with `invalid key <key>: use
+lowercase letters, digits and hyphens`.
+
+`--rule <key>` sets the entry `- **<key>**: <text>` in the `## In force` section of
+`plan.md`: the line of that key is replaced in place, or the entry is appended as the
+section's last entry. `--drop <key>` removes the line of that key; when there is none
+it refuses with `no rule <key> in force` and writes nothing. When `plan.md` has no
+`## In force` section, one is created before `## Waves`, or before `## Resume` when
+there is no `## Waves`, or at the end of the file when there is neither.
+
+When `plan.md` still has a `## Decisions` section, `decide` moves it first: each line
+of its body that is not blank and not a template placeholder is appended to
+`decisions.md` in its order, and the whole section, heading and body, is removed from
+`plan.md`. Every other byte of `plan.md` is kept. A later `decide` finds no such section
+and moves nothing.
+
+`decide` prints the absolute path of `decisions.md`, then, when it changed `plan.md`
+(a rule set or dropped, or a migration), the absolute path of `plan.md`. After a
+migration it ends with one more line giving the number of decisions moved (0 for a
+placeholder-only section) and that `plan.md` now keeps only In force, to be set again
+with `--rule <key>`.
 
 **resume.** Replaces the whole body of the `## Resume` section with the text, which may
 span several lines; it is stripped first and refuses when empty. The body ends at the
 next `## ` heading or at the end of the file. When there is no `## Resume` section, one
 is appended at the end of the file.
 
-Both write the section in the same layout: its heading, one blank line, its body, and
-one blank line before the next heading; a last section ends with one newline. Lines
-that are only the template's italic placeholder (stripped, they start and end with
-`_`) are dropped from the written section. Every byte of `plan.md` outside that
-section is kept, and the file keeps its permission bits. `--plan <name>` picks the
+`resume` and the `## In force` writes of `decide` write their section in the same layout:
+its heading, one blank line, its body, and one blank line before the next heading; a
+last section ends with one newline. Lines that are only the template's italic
+placeholder (stripped, they start and end with `_`) are dropped from the written
+section. Every byte of `plan.md` outside that section is kept, and the file keeps its
+permission bits; `decisions.md` keeps its permission bits too. `--plan <name>` picks the
 plan as `status <name>` does, and without it the only plan of this repository is used.
-Both print the absolute path of `plan.md`. A plan without `plan.md` refuses.
+`resume` prints the absolute path of `plan.md`. A plan without `plan.md` refuses.
 
 **Exit statuses.** `0` on success; `1` when a subcommand refuses, with one line on
 standard error starting `bkf plan: `; `2` for a usage error.
