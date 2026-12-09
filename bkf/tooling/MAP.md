@@ -47,6 +47,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [bkf_comments.py](/bkf/tooling/bkf_comments.py) — Implements `bkf comments`: finds code comments with tree-sitter and reports those outside the allowed list.
 - [bkf_upgrade.py](/bkf/tooling/bkf_upgrade.py) — Implements `bkf upgrade`: migrates bundles to format 0.3, removing the `bkf_version` of each former nested folder.
 - [bkf_relink.py](/bkf/tooling/bkf_relink.py) — Implements `bkf relink`: finds moves by git rename detection, applies `--map` moves, reports unresolved links, and sets its exit statuses.
+- [bkf_send.py](/bkf/tooling/bkf_send.py) — Open to change how `bkf send` checks a target pane and delivers a message.
 - [generate_skill_catalog.py](/bkf/tooling/generate_skill_catalog.py) — Writes or prints the generated skill catalog.
 - [validate_skill_catalog.py](/bkf/tooling/validate_skill_catalog.py) — Validates skill metadata and catalog consistency.
 - [bkf_common.py](/bkf/tooling/bkf_common.py) — Shares frontmatter parsing and map-scope logic across BKF tools.
@@ -54,7 +55,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [validate_bundle.py](/bkf/tooling/validate_bundle.py) — Checks BKF bundle structure, metadata, maps, and links.
 - [updates.py](/bkf/tooling/updates.py) — Prints the format update documents needed by one or more BKF bundles.
 - [hook_events.py](/bkf/tooling/hook_events.py) — Handles every `bkf hooks run` event; open it to change what a hook does.
-- [pane_state.py](/bkf/tooling/pane_state.py) — Records per tmux pane that an agent session with the BKF hooks runs there, its process id, and whether it shows a dialog; `bkf send` reads it to refuse unsafe targets.
+- [pane_state.py](/bkf/tooling/pane_state.py) — Open to change what the `pane` hook records per tmux pane (agent pid, dialog open) for `bkf send`.
 - [comments_fix.py](/bkf/tooling/comments_fix.py) — Implements `bkf comments --fix`: removes the reported comments from one source, proves the result unchanged apart from them, and writes only the proven files.
 - [merge_hook.py](/bkf/tooling/merge_hook.py) — Handles the `merge` hook: renews the merge lease on each prompt, stop and tool use; open it when a queued branch's lease lapses.
 - [comments_hook.py](/bkf/tooling/comments_hook.py) — Handles the `comments` hook: after an edit, blocks while the edited files hold comments the rules do not allow, when `bkf comments --enforce on` is set.

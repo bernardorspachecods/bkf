@@ -129,6 +129,12 @@ COMMANDS = {
         "by the agentic-work coordinator, and to see where a plan stands",
         "called by skills and sessions",
     ),
+    "send": (
+        "bkf_send",
+        "Send a message into another agent session's tmux pane, as if the user typed it",
+        "to tell or ask another session something: 'bkf send --to %N -'",
+        "called by skills and sessions",
+    ),
     "unit": (
         "bkf_unit",
         "Begin, gate, check, integrate and record the units of an agentic-work run",

@@ -24,7 +24,7 @@ AUDIT_PREFIX = re.compile(r"^\s*bkf\s*:", re.IGNORECASE)
 REPORT_DIR = Path.home() / ".agent-hooks" / "reports"
 PASTE_TAG = re.compile(r"^[ \t]*</?pasted_content\b[^>\n]*>[ \t]*\n?|</?pasted_content\b[^>\n]*>", re.MULTILINE)
 PATCH_FILE = re.compile(r"^\*\*\* (?:Update|Add|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.MULTILINE)
-EVENTS = {"record", "snapshot", "last", "log", "stop", "guard", "audit", "warnings", "tabname", "context", "comments", "merge", "orient"}
+EVENTS = {"record", "snapshot", "last", "log", "stop", "guard", "audit", "warnings", "tabname", "context", "comments", "merge", "orient", "pane"}
 TITLE_TAIL_BYTES = 2_000_000
 TAB_NAME_LIMIT = 80
 STOP_HEADER = "BKF check failed for files changed in this session. Fix these before finishing:"
@@ -95,6 +95,8 @@ def _probe(event: str) -> None:
         importlib.import_module("merge_hook")
     elif event == "orient":
         importlib.import_module("orient")
+    elif event == "pane":
+        importlib.import_module("pane_state")
     elif event == "stop":
         for module in ("generate_inventory", "validate_bundle", "bkf_common", "navigation_map"):
             importlib.import_module(module)
@@ -693,6 +695,10 @@ def main(argv: list[str]) -> int:
             from context_hook import handle
 
             output = handle(data)
+        elif event == "pane":
+            import pane_state
+
+            pane_state.handle(data)
         elif event == "comments":
             from comments_hook import handle as comments_handle
 

@@ -317,6 +317,18 @@ def window_alive(
     return window_id in result.stdout.split()
 
 
+def pane_of_window(
+    window_id: str,
+    *,
+    environ: Mapping[str, str] = os.environ,
+    runner: Runner | None = None,
+) -> str | None:
+    result = _tmux_status(runner or default_runner, environ, "display-message", "-p", "-t", window_id, "#{pane_id}")
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip() or None
+
+
 PANE_ENV = "TMUX_PANE"
 PANE = re.compile(r"%[0-9]+")
 NOT_IN_WINDOW = "not in a tmux window"

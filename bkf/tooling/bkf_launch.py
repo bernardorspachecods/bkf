@@ -15,6 +15,7 @@ from typing import Any
 
 import bkf_store
 import context_hook
+import pane_state
 import session_prepare
 import session_tmux
 import session_worktree
@@ -133,6 +134,10 @@ def _launch(args: argparse.Namespace) -> int:
         raise Refusal(f"{args.agent} is not installed or not on PATH")
     prompt_text = _read_prompt(args.prompt_file)
     composed = _compose(args, prompt_text) if _composing(args) else None
+    pane = pane_state.current_pane(os.environ)
+    prompt = composed if composed is not None else prompt_text
+    if pane is not None and prompt is not None:
+        prompt = _with_reply_line(prompt, pane[2])
     store = bkf_store.store_dir()
 
     worktree: dict[str, Any] | None = None
@@ -140,7 +145,7 @@ def _launch(args: argparse.Namespace) -> int:
         worktree = _worktree(directory, _title(args, prompt_text))
     session_dir = worktree["path"] if worktree else directory
 
-    prompt_path = _prompt_path(args, composed if composed is not None else prompt_text)
+    prompt_path = _prompt_path(args, prompt, reply=pane is not None)
     prepare = session_prepare.declared(session_dir)
     notice = str(session_prepare.notice_path(store, session_dir)) if prepare else None
     command = _command(args, prompt_path, notice=notice)
@@ -172,6 +177,7 @@ def _launch(args: argparse.Namespace) -> int:
         print(json.dumps({
             "session": window.session,
             "window": window.window_id,
+            "pane": session_tmux.pane_of_window(window.window_id, environ=os.environ),
             "worktree": worktree["path"] if worktree else None,
             "branch": worktree["branch"] if worktree else None,
             "needs_attach": window.needs_attach,
@@ -254,10 +260,15 @@ def _role_line(args: argparse.Namespace) -> str:
     return f"Reviewer: {args.other}, independent of this session."
 
 
-def _prompt_path(args: argparse.Namespace, text: str | None) -> str | None:
+def _with_reply_line(text: str, pane: str) -> str:
+    line = f"Reply to the session that opened this one with: bkf send --to {pane} - (the text on standard input)"
+    return text.rstrip("\n") + "\n\n" + line + "\n"
+
+
+def _prompt_path(args: argparse.Namespace, text: str | None, *, reply: bool) -> str | None:
     if text is None:
         return None
-    if args.prompt_file != "-" and not _composing(args):
+    if args.prompt_file != "-" and not _composing(args) and not reply:
         return os.path.abspath(args.prompt_file)
     descriptor, path = tempfile.mkstemp(prefix="bkf-launch-", suffix=".md")
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:

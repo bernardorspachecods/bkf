@@ -85,10 +85,11 @@ class FakeWindows:
 
 
 class FakeSessions:
-    def __init__(self, *, server: bool = False, listing: str = "") -> None:
+    def __init__(self, *, server: bool = False, listing: str = "", pane: str | None = "%9") -> None:
         self.calls: list[list[str]] = []
         self.server = server
         self.listing = listing
+        self.pane = pane
 
     def __call__(self, args, stdin=None):
         args = list(args)
@@ -98,6 +99,10 @@ class FakeSessions:
         tmux_args = args[3:] if args[1] == "-L" else args[1:]
         if tmux_args[0] == "set-option":
             return session_tmux.Result(0, "", "")
+        if tmux_args[0] == "display-message" and "#{pane_id}" in tmux_args:
+            if self.pane is None:
+                return session_tmux.Result(1, "", "can't find window")
+            return session_tmux.Result(0, self.pane + "\n", "")
         if tmux_args[0] == "has-session" or not self.server:
             return session_tmux.Result(1, "", "no server running")
         return session_tmux.Result(0, self.listing, "")
@@ -491,14 +496,81 @@ class LaunchTests(unittest.TestCase):
                                      "--json")
         self.assertEqual(status, 0)
         result = json.loads(out)
-        self.assertEqual(sorted(result), ["branch", "needs_attach", "session", "window", "worktree"])
-        self.assertEqual((result["session"], result["window"], result["needs_attach"]),
-                         ("fake-session", "@7", False))
+        self.assertEqual(sorted(result), ["branch", "needs_attach", "pane", "session", "window", "worktree"])
+        self.assertEqual((result["session"], result["window"], result["needs_attach"], result["pane"]),
+                         ("fake-session", "@7", False, "%9"))
         self.assertTrue(os.path.isdir(result["worktree"]))
         self.assertTrue(result["branch"].startswith("task/"))
         self.assertEqual(json.loads(self.launch("claude", "--dir", str(self.plain), "--json")[1]),
-                         {"session": "fake-session", "window": "@7", "worktree": None,
+                         {"session": "fake-session", "window": "@7", "pane": "%9", "worktree": None,
                           "branch": None, "needs_attach": False})
+
+    def test_json_pane_is_null_when_the_query_fails_and_the_launch_still_succeeds(self) -> None:
+        self.sessions.pane = None
+        status, out, error = self.launch("claude", "--dir", str(self.plain), "--json")
+        self.assertEqual((status, error), (0, ""))
+        self.assertIsNone(json.loads(out)["pane"])
+        self.assertEqual(len(self.windows.calls), 1)
+
+    def test_plain_output_does_not_query_the_pane(self) -> None:
+        status, out, _ = self.launch("claude", "--dir", str(self.plain))
+        self.assertEqual((status, out), (0, "fake-session:@7\n"))
+        self.assertFalse(any("#{pane_id}" in call for call in self.sessions.calls))
+
+    def test_pane_of_window_reads_the_pane_or_none_on_failure(self) -> None:
+        def runner(answer):
+            def run(args, stdin=None):
+                self.assertEqual(list(args)[-3:], ["-t", "@7", "#{pane_id}"])
+                return answer
+            return run
+        self.assertEqual(session_tmux.pane_of_window("@7", runner=runner(session_tmux.Result(0, "%4\n", ""))),
+                         "%4")
+        self.assertIsNone(session_tmux.pane_of_window("@7", runner=runner(session_tmux.Result(1, "", "no"))))
+        self.assertIsNone(session_tmux.pane_of_window("@7", runner=runner(session_tmux.Result(0, "\n", ""))))
+
+    def test_inside_tmux_the_prompt_gets_the_reply_line_in_a_new_file(self) -> None:
+        prompt = self.write("user.md", "Do the thing\n\n")
+        with patch.dict(os.environ, {"TMUX": "/tmp/s,1,0", "TMUX_PANE": "%7"}):
+            status, _, error = self.launch("claude", "--dir", str(self.plain), "--prompt-file", prompt)
+        self.assertEqual((status, error), (0, ""))
+        path = self.command().split("$(cat ", 1)[1][:-2]
+        self.assertTrue(path.startswith(str(self.tempdir)), path)
+        self.assertEqual(
+            Path(path).read_text(encoding="utf-8"),
+            "Do the thing\n\nReply to the session that opened this one with: "
+            "bkf send --to %7 - (the text on standard input)\n",
+        )
+        self.assertEqual(Path(prompt).read_text(encoding="utf-8"), "Do the thing\n\n")
+
+    def test_inside_tmux_the_reply_line_follows_the_composed_prompt(self) -> None:
+        with patch.dict(os.environ, {"TMUX": "/tmp/s,1,0", "TMUX_PANE": "%7"}):
+            status, _, error = self.launch("claude", "--dir", str(self.plain), "--mode", "implement",
+                                           "--title", "T", "--other", "haiku (low)")
+        self.assertEqual((status, error), (0, ""))
+        path = self.command().split("$(cat ", 1)[1][:-2]
+        self.assertEqual(
+            Path(path).read_text(encoding="utf-8"),
+            "w: Task: T\n\nReviewer: haiku (low), independent of this session.\n\n"
+            "Reply to the session that opened this one with: "
+            "bkf send --to %7 - (the text on standard input)\n",
+        )
+
+    def test_inside_tmux_without_a_prompt_adds_no_line(self) -> None:
+        with patch.dict(os.environ, {"TMUX": "/tmp/s,1,0", "TMUX_PANE": "%7"}):
+            status, _, _ = self.launch("claude", "--dir", str(self.plain))
+        self.assertEqual(status, 0)
+        self.assertEqual(self.command(), HAND)
+
+    def test_inside_tmux_the_title_is_computed_without_the_reply_line(self) -> None:
+        prompt = self.write("titled.md", "Plain title\nsecond line\n")
+        with patch.dict(os.environ, {"TMUX": "/tmp/s,1,0", "TMUX_PANE": "%7"}):
+            status, out, error = self.launch("claude", "--dir", str(self.repo), "--prompt-file", prompt,
+                                             "--worktree", "new", "--json")
+        self.assertEqual((status, error), (0, ""))
+        branch = json.loads(out)["branch"]
+        self.assertIn("plain-title", branch)
+        self.assertNotIn("reply", branch)
+        self.assertEqual(Path(prompt).read_text(encoding="utf-8"), "Plain title\nsecond line\n")
 
     def test_bkf_help_lists_launch(self) -> None:
         stdout = io.StringIO()
@@ -724,6 +796,7 @@ class RealTmuxLaunchTests(unittest.TestCase):
         self.assertEqual(self.prompt_arguments("claude", record), [text.rstrip("\n")])
         self.assertEqual(record["cwd"], result["worktree"])
         self.assertTrue(result["worktree"].startswith(str(self.repo)))
+        self.assertEqual(result["pane"], self.pane_of(result["window"]))
 
         self.record.unlink()
         second = self.launch_json("codex", "--dir", str(self.repo), "--prompt-file", str(prompt))
@@ -731,6 +804,7 @@ class RealTmuxLaunchTests(unittest.TestCase):
         self.assertEqual(record["argv"], [text.rstrip("\n")])
         self.assertEqual(record["cwd"], str(self.repo))
         self.assertIsNone(second["worktree"])
+        self.assertEqual(second["pane"], self.pane_of(second["window"]))
         self.assertEqual(store_files(self.store), [])
 
     def pane_of(self, window_id: str) -> str:

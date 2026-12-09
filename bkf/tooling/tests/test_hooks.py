@@ -124,8 +124,10 @@ class HooksTest(unittest.TestCase):
         for directory, name in ((".claude", "settings.json"), (".codex", "hooks.json")):
             hooks = self.config(directory, name)["hooks"]
             expected_events = {"UserPromptSubmit", "PreToolUse", "SessionStart", "PostToolUse", "Stop"}
+            if directory == ".claude":
+                expected_events |= {"Notification", "SessionEnd"}
             self.assertEqual(set(hooks), expected_events)
-            self.assertEqual(len(hooks["UserPromptSubmit"]), 7 if directory == ".claude" else 6)
+            self.assertEqual(len(hooks["UserPromptSubmit"]), 8 if directory == ".claude" else 6)
             self.assertEqual(hooks["UserPromptSubmit"][5]["hooks"][0]["command"], f"{self.command} hooks run merge")
             self.assertEqual(hooks["UserPromptSubmit"][4]["hooks"][0]["command"], f"{self.command} hooks run tabname")
             self.assertEqual(hooks["UserPromptSubmit"][0]["hooks"][0]["command"], "python3 " + str((self.home / ".agent-hooks" / "mode.py").resolve()))
@@ -136,7 +138,7 @@ class HooksTest(unittest.TestCase):
             self.assertEqual(hooks["PreToolUse"][1]["matcher"], "Read|Bash|Monitor|Agent")
             self.assertEqual(hooks["PreToolUse"][1]["hooks"][0]["command"], f"{self.command} hooks run guard")
             self.assertEqual(hooks["SessionStart"][0]["hooks"][0]["command"], f"{self.command} orient")
-            self.assertEqual(len(hooks["SessionStart"]), 5 if directory == ".claude" else 4)
+            self.assertEqual(len(hooks["SessionStart"]), 6 if directory == ".claude" else 4)
             self.assertEqual(hooks["SessionStart"][3]["hooks"][0]["command"], f"{self.command} hooks run tabname")
             self.assertEqual(hooks["Stop"][2]["hooks"][0]["command"], f"{self.command} hooks run tabname")
             self.assertEqual(hooks["Stop"][3]["hooks"][0]["command"], f"{self.command} hooks run merge")
@@ -284,7 +286,7 @@ class HooksTest(unittest.TestCase):
         config = json.loads(once)
         self.assertEqual(config["theme"], "dark")
         self.assertIn(other, config["hooks"]["SessionStart"][0]["hooks"])
-        self.assertEqual(len(config["hooks"]["SessionStart"]), 6)
+        self.assertEqual(len(config["hooks"]["SessionStart"]), 7)
         code, output = run("install", "--write", "--home", self.home)
         self.assertIn("nothing to do", output)
         self.assertEqual(settings.read_text(), once)
@@ -305,6 +307,28 @@ class HooksTest(unittest.TestCase):
         self.assertEqual(codex["matcher"], bkf_hooks.EDIT_TOOLS)
         self.assertEqual(codex["hooks"][0]["command"], f"{self.command} hooks run comments")
         self.assertEqual(run("status", "--only", "comments", "--home", self.home)[0], 0)
+
+    def test_pane_group_registers_its_own_events_for_claude_and_agy_and_not_codex(self) -> None:
+        self.assertIn("pane", bkf_hooks.HOOK_NAMES)
+        (self.home / ".gemini").mkdir()
+        code, output = run("install", "--write", "--only", "pane", "--home", self.home)
+        self.assertEqual(code, 0, output)
+        claude = self.config(".claude", "settings.json")["hooks"]
+        self.assertEqual(
+            set(claude), {"SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "Notification", "SessionEnd"}
+        )
+        for event in claude:
+            group = claude[event][0]
+            self.assertNotIn("matcher", group)
+            self.assertEqual(group["hooks"][0]["command"], f"{self.command} hooks run pane")
+        agy = self.config(".gemini", "config/hooks.json")["bkf"]
+        self.assertEqual(set(agy), {"SessionStart", "PreInvocation", "PostToolUse", "Stop"})
+        for event in agy:
+            commands = [entry.get("command") or entry["hooks"][0]["command"] for entry in agy[event]]
+            self.assertIn(f"{self.command} hooks run pane", commands)
+        self.assertEqual(agy["PostToolUse"][0]["matcher"], "*")
+        self.assertFalse((self.home / ".codex" / "hooks.json").exists())
+        self.assertEqual(run("status", "--only", "pane", "--home", self.home)[0], 0)
 
     def test_context_is_registered_for_claude_only(self) -> None:
         self.assertIn("context", bkf_hooks.HOOK_NAMES)
@@ -561,6 +585,7 @@ class HooksTest(unittest.TestCase):
                 f"{self.command} hooks run orient",
                 f"{self.command} hooks run rules",
                 f"{self.command} hooks run snapshot",
+                f"{self.command} hooks run pane",
             ],
         )
         self.assertEqual(
@@ -572,6 +597,7 @@ class HooksTest(unittest.TestCase):
                 f"{self.command} hooks run audit",
                 f"{self.command} hooks run merge",
                 f"{self.command} hooks run context",
+                f"{self.command} hooks run pane",
             ],
         )
         self.assertEqual(
@@ -580,6 +606,7 @@ class HooksTest(unittest.TestCase):
                 f"{self.command} hooks run stop",
                 f"{self.command} hooks run last",
                 f"{self.command} hooks run merge",
+                f"{self.command} hooks run pane",
             ],
         )
         self.assertEqual(bkf_cfg["Stop"][0]["timeout"], 60)
@@ -597,6 +624,7 @@ class HooksTest(unittest.TestCase):
                 (bkf_hooks.AGY_EDIT_TOOLS, f"{self.command} hooks run record"),
                 (bkf_hooks.AGY_EDIT_TOOLS, f"{self.command} hooks run comments"),
                 ("*", f"{self.command} hooks run merge"),
+                ("*", f"{self.command} hooks run pane"),
             ],
         )
         all_cmds = [

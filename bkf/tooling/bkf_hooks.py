@@ -18,7 +18,7 @@ import context_hook
 
 
 SCRIPT_NAME = "mode.py"
-HOOK_NAMES = ("modes", "orient", "check", "log", "rules", "guard", "audit", "tabname", "context", "comments", "merge")
+HOOK_NAMES = ("modes", "orient", "check", "log", "rules", "guard", "audit", "tabname", "context", "comments", "merge", "pane")
 EDIT_TOOLS = "Edit|Write|NotebookEdit|MultiEdit|apply_patch"
 AGY_HOOK_NAME = "bkf"
 AGY_GROUPED_EVENTS = frozenset({"PreToolUse", "PostToolUse"})
@@ -121,6 +121,10 @@ def registrations(home: Path, only: str | None) -> list[Registration]:
     context_owner = re.compile(r"(^|/)bkf hooks run context$")
     for event in ("PostToolUse", "UserPromptSubmit", "SessionStart"):
         wanted.append(Registration("context", event, None, context, context_owner, claude_only=True))
+    pane = f"{bkf_command(home)} hooks run pane"
+    pane_owner = re.compile(r"(^|/)bkf hooks run pane$")
+    for event in ("SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "Notification", "SessionEnd"):
+        wanted.append(Registration("pane", event, None, pane, pane_owner, claude_only=True))
 
     bkf = bkf_command(home)
     wanted += [
@@ -141,6 +145,10 @@ def registrations(home: Path, only: str | None) -> list[Registration]:
         Registration("merge", "Stop", None, merge, merge_owner, targets=("agy",)),
         Registration("merge", "PostToolUse", "*", merge, merge_owner, targets=("agy",)),
         Registration("context", "PreInvocation", None, context, context_owner, targets=("agy",)),
+        Registration("pane", "SessionStart", None, f"{bkf} hooks run pane", pane_owner, targets=("agy",)),
+        Registration("pane", "PreInvocation", None, f"{bkf} hooks run pane", pane_owner, targets=("agy",)),
+        Registration("pane", "PostToolUse", "*", f"{bkf} hooks run pane", pane_owner, targets=("agy",)),
+        Registration("pane", "Stop", None, f"{bkf} hooks run pane", pane_owner, targets=("agy",)),
     ]
     return [item for item in wanted if only in (None, item.hook)]
 
@@ -414,7 +422,7 @@ def _probe_command(command: str, registration: Registration, home: Path) -> str 
             message = None
         return str(message or "systemMessage")
 
-    expect_probe_ok = registration.hook in {"check", "log", "guard", "audit", "tabname", "context", "comments"} or (
+    expect_probe_ok = registration.hook in {"check", "log", "guard", "audit", "tabname", "context", "comments", "pane"} or (
         registration.hook == "orient" and is_agy
     )
     if expect_probe_ok:

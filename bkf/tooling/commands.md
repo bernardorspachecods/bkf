@@ -32,6 +32,7 @@ tags: [bkf, tooling, installation, validation, map-inventory]
 | Queue a session's branch to land on the target, one at a time | [bkf merge](#bkf-merge) |
 | Begin, gate, check and record the units of an agentic-work run | [bkf unit](#bkf-unit) |
 | Start Claude Code with the bkfhand harness | [bkf hand](#bkf-hand) |
+| Send a message into another agent session's tmux pane, as if the user typed it | [bkf send](#bkf-send) |
 
 ## Install
 
@@ -588,9 +589,9 @@ the [Codex hooks documentation](https://learn.chatgpt.com/docs/hooks).
 
 ## bkf hooks
 
-`bkf hooks install [--write] [--only modes|orient|check|log|rules|guard|audit|tabname|context|comments|merge] [--context-warn PCT] [--context-compact PCT] [--context-window TOKENS] [--home PATH]` and
-`bkf hooks status [--only modes|orient|check|log|rules|guard|audit|tabname|context|comments|merge] [--home PATH]`
-manage eleven hook groups. Registration targets Claude Code
+`bkf hooks install [--write] [--only modes|orient|check|log|rules|guard|audit|tabname|context|comments|merge|pane] [--context-warn PCT] [--context-compact PCT] [--context-window TOKENS] [--home PATH]` and
+`bkf hooks status [--only modes|orient|check|log|rules|guard|audit|tabname|context|comments|merge|pane] [--home PATH]`
+manage twelve hook groups. Registration targets Claude Code
 (`~/.claude/settings.json`), Codex (`~/.codex/hooks.json`), and Antigravity
 (`~/.gemini/config/hooks.json`, under the `"bkf"` named hook). A tool whose folder is missing is skipped.
 
@@ -626,6 +627,7 @@ manage eleven hook groups. Registration targets Claude Code
   copies `default_rules.txt` to that path only when it does not exist, and never
   overwrites or edits an existing file. On Antigravity, `SessionStart` outputs
   `injectSteps` `systemMessage` JSON (or `{}` when missing or empty).
+- **pane** registers, for Claude Code, `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `Notification` and `SessionEnd` hooks, and for Antigravity `SessionStart`, `PreInvocation`, `PostToolUse` `*` and `Stop` hooks, all running `bkf hooks run pane`. It records, per tmux pane, that an agent session with the BKF hooks runs there, its process id, and whether a dialog is open; `bkf send` reads this record to refuse unsafe targets. Antigravity reports no dialogs. It does nothing outside a tmux pane, and Codex gets no `pane` hook. [pane_state.py](/bkf/tooling/pane_state.py) owns the record.
 - **merge** registers, for Claude Code and Codex, a `UserPromptSubmit`, a `Stop`
   and a `PostToolUse` hook (and `PreInvocation`, `Stop`, and `PostToolUse` `*` on Antigravity), all running `bkf hooks run merge`. It renews the
   merge lease of the queue entry that holds the merge turn when that entry's
@@ -1357,6 +1359,14 @@ and adds that flag to the agent's command. `--dir` is a folder, and `--prompt-fi
 input is saved to a new temporary file that is kept. Without `--prompt-file` the
 session starts with no first message.
 
+When the caller is in tmux (`TMUX` and `TMUX_PANE` set to a pane `bkf send`
+accepts) and there is a prompt, the prompt ends with one more paragraph, written
+to a new temporary file (the `--prompt-file` is never changed; the title is
+computed without the paragraph): `Reply to the session that opened this one
+with: bkf send --to %N - (the text on standard input)`, where `%N` is the
+caller's pane. It applies to the composed prompt too. The session can then answer
+the caller with `bkf send`. Without a prompt nothing is added.
+
 With any of the three, the prompt is composed and always written to a new
 temporary file, which the session reads. The composed text is the format of the
 Agentic app's `TaskPrompt`:
@@ -1419,8 +1429,9 @@ use it and never touch the user's server.
 
 **Output.** Plain: `<session>:<window id>`, then `attach with: tmux attach -t =<session>`
 when no terminal shows the session. With `--json`, one object:
-`{"session", "window", "worktree", "branch", "needs_attach"}`, where `worktree` and
-`branch` are null without `--worktree new`.
+`{"session", "window", "pane", "worktree", "branch", "needs_attach"}`, where `worktree` and
+`branch` are null without `--worktree new`, and `pane` is the new window's pane id
+(such as `%9`, from `session_tmux.pane_of_window`), or null when tmux cannot say it.
 
 **Session name.** `--session-name --dir D` prints the tmux session that the
 placement above uses for `D` (the session holding the repository's windows, else
@@ -1429,6 +1440,45 @@ that session's iTerm2 window forward before a launch.
 
 **Failure.** A refusal, or a failing step (worktree, window), prints one
 `bkf launch: ` line on standard error and exits 1. A worktree already created is kept.
+
+## bkf send
+
+`bkf send` delivers a message into another agent session's tmux pane, as if the user had typed it.
+Skills and sessions use it to tell or ask another session something.
+
+```sh
+bkf send --to TARGET (TEXT | --file F | -)
+```
+
+**Target.** `TARGET` is a pane (`%N`) or a window (`@N`); a window means its active pane. A
+target that is not one of these exits 2.
+
+**Message.** Give exactly one of `TEXT`, `--file F` or `-` (standard input); none or several
+exit 2. Trailing newlines are stripped. A message that is empty after that, or that holds a
+control character other than newline and tab, exits 2. An `ESC` is refused because it could end
+the bracketed paste early and type the rest.
+
+**Refusals.** Checked before anything is pasted; each exits 1 with one `bkf send:` line on
+standard error:
+
+- the target is unknown to tmux;
+- the target is the sender's own pane;
+- the pane is dead or in a tmux mode (copy or choose);
+- no agent session with the BKF hooks runs in the pane;
+- the session is waiting on a dialog.
+
+The pane's state comes from the `pane` hook, which records each tmux pane an agent session runs
+in and whether it shows a dialog. agy reports no dialogs, so a send can land in an agy dialog.
+
+**Delivery.** The text goes to a tmux buffer and is pasted with bracketed paste, then Enter is
+sent after a short delay; it never goes through `send-keys`. A failing tmux step exits 1 with
+`bkf send: tmux <step> failed: ...`. Success prints `sent to %N` and exits 0.
+
+**Reply line.** When the sender runs in tmux, the message ends with a blank line and
+`Reply with: bkf send --to %<sender pane> - (the text on standard input)`, so the target can
+answer. The reply line is added only when the target is on the same tmux server as the sender.
+
+**Exit status.** `0` sent. `1` refused or a tmux step failed. `2` usage: a bad target, a bad message source (none or several, or an unreadable file), or an empty or control-character message.
 
 ## bkf hand
 
