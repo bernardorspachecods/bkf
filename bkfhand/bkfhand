@@ -30,4 +30,4 @@ PY
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
 settings='{"includeGitInstructions": false, "attribution": {"commit": "", "pr": ""}}'
 
-exec claude --system-prompt "$prompt" --tools Bash,Agent,SendMessage --strict-mcp-config --settings "$settings" "$@"
+exec claude --system-prompt "$prompt" --tools Bash --strict-mcp-config --settings "$settings" "$@"
