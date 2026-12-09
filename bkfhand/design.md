@@ -1,6 +1,6 @@
 ---
 bkf: document
-description: "Owns bkfhand, the minimal launcher of Claude Code for BKF work: Bash, Agent and SendMessage, the BKF hooks and an index of the skills, on the user's Claude plan. Holds why it is built this way, what it gives up, and what is still to change in the BKF tools for it."
+description: "Owns bkfhand, the minimal way BKF starts Claude Code, interactive or as a delegated agent: Bash only, the BKF hooks and an index of the skills, on the user's Claude plan. Holds why it is built this way, what it gives up, and what is still to change in the BKF tools for it."
 tags: [bkfhand, claude-code, harness]
 ---
 
@@ -10,9 +10,12 @@ tags: [bkfhand, claude-code, harness]
 sees the BKF harness and little else. It is used like `claude`: every argument
 is passed on.
 
-- [bkfhand](/bkfhand/bkfhand) is the launcher; [system.md](/bkfhand/system.md)
-  is the system prompt it sends, followed by an index of the skills the model
-  may invoke on its own.
+- [system.md](/bkfhand/system.md) is the system prompt, followed by an index
+  of the skills the model may invoke on its own.
+  [claude_harness.py](/bkf/tooling/claude_harness.py) defines what is sent,
+  once, for both uses: `bkf hand` (and the [bkfhand](/bkfhand/bkfhand) script
+  that calls it) for an interactive session, and `bkf unit launch claude` for a
+  delegated agent.
 - [tools/snapshot.sh](/bkfhand/tools/snapshot.sh) writes what `claude` and
   `bkfhand` send before the first reply, side by side, from a local capture
   server, without calling the model. Run it after a Claude Code update to see
@@ -41,16 +44,20 @@ command with flags, settings and environment variables.
   checks the files changed since the session's git snapshot.
 - Automatic updates of Claude Code inside its sessions, and Claude Code's
   feature flags. Plain `claude` still updates the shared binary.
+- The user's Claude Code plugins, which are turned off.
+- Claude Code's subagents: delegated work runs as units through
+  `bkf unit launch`, which resumes the same agent on a back round. `Agent` and
+  `SendMessage` were tried and dropped: their descriptions cost about 11k
+  characters that no flag or hook can trim, and their subagents start with
+  Claude Code's own agent prompt instead of this one. Rewriting the request
+  through a local proxy to trim them was refused for the same reason as
+  Freehand.
 
 Some of Claude Code's own context cannot be removed by any flag: the identity
 line, the environment block and the user's email.
 
-`Agent` and `SendMessage` stay, so subagents are Claude Code's own: the BKF
-hooks know them by their `agent_id`, and `agentic-work` sends an implementer
-back with its context kept. Their descriptions cost about 11k characters that
-no flag or hook can trim. Rewriting the request through a local proxy to trim
-them was refused for the same reason as Freehand, and a subagent run as
-`bkfhand -p` is a separate session the hooks cannot tell from the user's.
+A delegated agent is a separate Claude Code session: the hooks know it by
+`BKF_DELEGATED`, which `bkf unit launch` sets, not by an `agent_id`.
 
 ## Still to build
 

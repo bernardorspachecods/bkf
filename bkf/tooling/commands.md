@@ -716,8 +716,8 @@ manage eleven hook groups. Registration targets Claude Code
   [git_guard.py](/bkf/tooling/git_guard.py) owns the check.
   The same hook denies a subagent's `bkf merge` call that changes the queue: `enter`,
   `wait`, `verify`, `land`, `fail` and `leave`, in any shell form the check reads (a
-  `bash -c` string, a command after `cd x &&`, a full path). The subagent's Bash calls
-  carry an `agent_id`, the main agent's do not (on Antigravity, subagents are identified by
+  `bash -c` string, a command after `cd x &&`, a full path). A subagent's Bash calls
+  carry an `agent_id`, and an agent that `bkf unit launch` started has `BKF_DELEGATED=1`; the main agent has neither (on Antigravity, subagents are identified by
   `rootConversationId` differing from `conversationId`, or `BKF_DELEGATED=1` for delegated workers); `bkf merge status` stays allowed. The
   denial says the main agent merges. [merge_guard.py](/bkf/tooling/merge_guard.py) owns
   the check.

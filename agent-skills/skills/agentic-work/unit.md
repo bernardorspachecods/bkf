@@ -19,12 +19,12 @@ You are the coordinator; a unit's author is its implementer. You may hold any ot
 
    | You are | Implementer | Reviewer |
    | --- | --- | --- |
-   | Claude | a Haiku subagent, effort `medium` | you |
+   | Claude | Haiku, effort `medium`, through `bkf unit launch claude` ([launch](launch.md)) | you |
    | `agy` | Hydrogen, effort `medium`, through `bkf unit launch agy` ([launch](launch.md)) | you |
 
-   A unit that only reads and reports takes the model that [reviews the briefs](plan.md) as its implementer: a Sonnet subagent, effort `high` (Hydrogen, effort `high`, when you are `agy`).
+   A unit that only reads and reports takes the model that [reviews the briefs](plan.md) as its implementer: Sonnet, effort `high`, through `bkf unit launch claude --model sonnet --effort high` (Hydrogen, effort `high`, when you are `agy`).
 
-   As the reviewer, run `bkf unit check <brief> --gate-only`, judge the diff as the [review guide](roles/agentic-work-review.md) says, and record it with `bkf unit verdict`.
+   As the reviewer, run `bkf unit check <brief>`, judge the diff as the [review guide](roles/agentic-work-review.md) says, and record it with `bkf unit verdict`.
 3. **Run it** as [conversation-run.md](conversation-run.md) says: begin, implement, check, act on the result.
 
 ~~~markdown

@@ -20,7 +20,7 @@ Write the goal once, as `align-intent` defines the intent, and have the user con
 
 **Gates** follow the rules in [unit.md](unit.md#gates). Run each gate line once before the first unit, and include the repository's quick check, if it has one.
 
-**Review the briefs before the start checkpoint.** A Sonnet subagent with effort `high` (Hydrogen with effort `high` when you are `agy`), unless the user names another, reads with fresh context the plan and briefs. It answers whether the plan serves the goal, any brief is incomplete, any unit is too large, independent units remain in sequence, and an implementer can build each unit on the first attempt from its brief. Put its findings in the plan; the coordinator itself fixes the briefs from them.
+**Review the briefs before the start checkpoint.** A unit that only reads, on Sonnet with effort `high` (Hydrogen with effort `high` when you are `agy`) unless the user names another, reads with fresh context the plan and briefs. It answers whether the plan serves the goal, any brief is incomplete, any unit is too large, independent units remain in sequence, and an implementer can build each unit on the first attempt from its brief. Put its findings in the plan; the coordinator itself fixes the briefs from them.
 
 ## 2. The full brief
 
