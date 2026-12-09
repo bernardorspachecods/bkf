@@ -1471,7 +1471,7 @@ The pane's state comes from the `pane` hook, which records each tmux pane an age
 in and whether it shows a dialog. agy reports no dialogs, so a send can land in an agy dialog.
 
 **Delivery.** The text goes to a tmux buffer and is pasted with bracketed paste, then Enter is
-sent after a short delay; it never goes through `send-keys`. A failing tmux step exits 1 with
+sent after a short delay; it never goes through `send-keys`. Text already typed in the target's prompt is not cleared: the message joins it and both are submitted together. A failing tmux step exits 1 with
 `bkf send: tmux <step> failed: ...`. Success prints `sent to %N` and exits 0.
 
 **Reply line.** When the sender runs in tmux, the message ends with a blank line and
