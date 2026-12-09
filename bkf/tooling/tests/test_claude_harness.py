@@ -16,7 +16,7 @@ SYSTEM_TEXT = (TOOLING_DIR.parents[1] / "bkfhand" / "system.md").read_text(encod
 FAKE_CLAUDE = """#!{python}
 import json, os, sys
 with open(os.environ['ARG_LOG'], 'w') as output:
-    json.dump({{'argv': sys.argv[1:], 'env': {{name: os.environ.get(name) for name in ('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY')}}}}, output)
+    json.dump({{'argv': sys.argv[1:], 'env': {{name: os.environ.get(name) for name in ('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'DISABLE_AUTOUPDATER', 'DISABLE_ERROR_REPORTING', 'DISABLE_TELEMETRY')}}}}, output)
 """
 
 
@@ -102,12 +102,17 @@ class HarnessTests(unittest.TestCase):
         settings = json.loads(claude_harness.arguments(self.folder)[-1])
         self.assertEqual(settings, {"includeGitInstructions": False, "attribution": {"commit": "", "pr": ""}})
 
-    def test_environment_adds_the_two_variables_to_base(self):
+    def test_environment_adds_the_harness_variables_to_base(self):
         self.assertEqual(claude_harness.environment({"PATH": "/bin"}), {
             "PATH": "/bin",
-            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+            "DISABLE_AUTOUPDATER": "1",
+            "DISABLE_ERROR_REPORTING": "1",
+            "DISABLE_TELEMETRY": "1",
         })
+
+    def test_environment_keeps_feature_flags_on_so_remote_control_stays(self):
+        self.assertNotIn("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", claude_harness.environment({}))
 
     def run_hand(self, *arguments):
         bin_dir = pathlib.Path(self.temp.name) / "bin"
@@ -117,7 +122,8 @@ class HarnessTests(unittest.TestCase):
         fake.chmod(0o755)
         log = pathlib.Path(self.temp.name) / "args.json"
         env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}", ARG_LOG=str(log))
-        env.pop("CLAUDE_CODE_DISABLE_AUTO_MEMORY", None)
+        for name in ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", *claude_harness.HARNESS_ENVIRONMENT):
+            env.pop(name, None)
         code = (
             "import sys; sys.path.insert(0, sys.argv[1]); import bkf_cli; "
             "sys.exit(bkf_cli.main(['hand', *sys.argv[2:]]))"
@@ -134,8 +140,11 @@ class HarnessTests(unittest.TestCase):
         expected = claude_harness.arguments(self.folder)
         self.assertEqual(seen["argv"], expected + ["--model", "haiku", "-p", "hi"])
         self.assertEqual(seen["env"], {
-            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": None,
             "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+            "DISABLE_AUTOUPDATER": "1",
+            "DISABLE_ERROR_REPORTING": "1",
+            "DISABLE_TELEMETRY": "1",
         })
 
     def test_hand_passes_help_to_claude(self):

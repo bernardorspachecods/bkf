@@ -94,7 +94,7 @@ count = len(list(state.glob("claude-args-*.json"))) + 1
 (state / f"claude-env-{count}.json").write_text(json.dumps({
     "BKF_DELEGATED": os.environ.get("BKF_DELEGATED"),
     "TMUX": os.environ.get("TMUX"),
-    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": os.environ.get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"),
+    "DISABLE_TELEMETRY": os.environ.get("DISABLE_TELEMETRY"),
     "CWD": os.getcwd(),
 }), encoding="utf-8")
 if os.environ.get("FAKE_CHECK_MERGE"):
@@ -626,7 +626,7 @@ class BkfUnitTests(unittest.TestCase):
 
         env_seen = json.loads((self.state / "claude-env-1.json").read_text(encoding="utf-8"))
         self.assertEqual(env_seen["BKF_DELEGATED"], "1")
-        self.assertEqual(env_seen["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"], "1")
+        self.assertEqual(env_seen["DISABLE_TELEMETRY"], "1")
         self.assertIsNone(env_seen["TMUX"])
         self.assertEqual(Path(env_seen["CWD"]).resolve(), self.repo.resolve())
 

@@ -1437,8 +1437,9 @@ skills under `~/.claude/skills` and `<cwd>/.claude/skills` (those with
 `disable-model-invocation: true` are left out), `--tools Bash,Read`, `--strict-mcp-config`, and
 settings that turn off git instructions and commit or PR attribution and disable the plugins
 enabled in the user's `settings.json`. Every argument after `hand` goes to `claude` unchanged,
-`--help` included. The harness sets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` and
-`CLAUDE_CODE_DISABLE_AUTO_MEMORY` to `1`. [bkfhand](/bkfhand/bkfhand) runs `bkf hand "$@"`.
+`--help` included. The harness sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY`, `DISABLE_AUTOUPDATER`,
+`DISABLE_ERROR_REPORTING` and `DISABLE_TELEMETRY` to `1`; it leaves Claude Code's feature flags on,
+because Remote Control needs them. [bkfhand](/bkfhand/bkfhand) runs `bkf hand "$@"`.
 The module is [claude_harness.py](/bkf/tooling/claude_harness.py).
 
 **Failure.** Without `claude` on the path it prints `bkf hand: claude is not on PATH` on

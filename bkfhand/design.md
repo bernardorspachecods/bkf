@@ -44,8 +44,10 @@ command with flags, settings and environment variables.
   matched on `Edit|Write` do not fire. `Read` stays, so the model can see
   images. The `stop` hook still
   checks the files changed since the session's git snapshot.
-- Automatic updates of Claude Code inside its sessions, and Claude Code's
-  feature flags. Plain `claude` still updates the shared binary.
+- Automatic updates of Claude Code inside its sessions, telemetry and error
+  reports. Plain `claude` still updates the shared binary. Claude Code's
+  feature flags stay on: Remote Control needs them, and with `--tools` they
+  add nothing to what the model receives (snapshot, 2026-12-09).
 - The user's Claude Code plugins, which are turned off.
 - Claude Code's subagents: delegated work runs as units through
   `bkf unit launch`, which resumes the same agent on a back round. `Agent` and

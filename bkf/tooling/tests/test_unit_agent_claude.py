@@ -5,6 +5,7 @@ import tempfile
 import time
 import unittest
 
+import claude_harness
 import unit_agent as agent
 from unit_agent import AgentRequest
 
@@ -80,7 +81,7 @@ class ClaudeBackendTests(unittest.TestCase):
     def test_the_environment_is_the_harness_environment(self):
         base = {"PATH": "/bin"}
         self.assertEqual(agent.ClaudeBackend().environment(base), {
-            "PATH": "/bin", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+            "PATH": "/bin", **claude_harness.HARNESS_ENVIRONMENT,
         })
         self.assertEqual(agent.CodexBackend().environment(base), base)
         self.assertEqual(agent.AgyBackend().environment(base), base)
