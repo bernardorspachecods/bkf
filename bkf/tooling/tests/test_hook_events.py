@@ -415,14 +415,6 @@ class HookEventsTest(unittest.TestCase):
         (self.root / "guide.md").write_text("---\nbkf: document\ntags: [test]\n---\n\n# Guide\n")
         self.assertEqual(self.stop()["decision"], "block")
 
-    def test_subagent_edits_are_not_recorded(self) -> None:
-        (self.root / "new.md").write_text(DOC.replace("A guide.", "A new guide."))
-        hook_events.record(
-            {"session_id": "s", "cwd": str(self.base), "agent_id": "x", "tool_name": "Edit", "tool_input": {"file_path": str(self.root / "new.md")}},
-            self.state,
-        )
-        self.assertIsNone(self.stop())
-
     def test_edits_in_another_worktree_are_not_checked(self) -> None:
         self.init_git()
         other = self.base.parent / (self.base.name + "-wt")
@@ -749,11 +741,6 @@ class CommentsHookTest(unittest.TestCase):
     def test_on_without_findings_prints_nothing(self) -> None:
         path = self.write("a.py", "x = 1\n")
         self.assertEqual(self.run_hook(self.edit(path)), (0, "", ""))
-
-    def test_a_subagent_edit_is_checked_too(self) -> None:
-        path = self.write("a.py", "x = 1  # note\n")
-        output = comments_hook.handle(self.edit(path, agent_id="agent-1"))
-        self.assertEqual(output["decision"], "block")
 
     def test_two_files_in_one_apply_patch_are_both_named(self) -> None:
         self.write("a.py", "x = 1  # one\n")

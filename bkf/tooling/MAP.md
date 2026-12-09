@@ -60,10 +60,10 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [merge_hook.py](/bkf/tooling/merge_hook.py) — Handles the `merge` hook: renews the merge lease on each prompt, stop and tool use; open it when a queued branch's lease lapses.
 - [comments_hook.py](/bkf/tooling/comments_hook.py) — Handles the `comments` hook: after an edit, blocks while the edited files hold comments the rules do not allow, when `bkf comments --enforce on` is set.
 - [session_number.py](/bkf/tooling/session_number.py) — Chooses the `<repo><N>` name (`bkf1`, `bkf2`) that the `tabname` hook gives an interactive Claude session on its first prompt.
-- [merge_guard.py](/bkf/tooling/merge_guard.py) — Keeps subagents out of the merge queue; open it when a call is wrongly denied or allowed.
+- [merge_guard.py](/bkf/tooling/merge_guard.py) — Keeps delegated agents and Antigravity subagents out of the merge queue; open it when a call is wrongly denied or allowed.
 - [background_limit.py](/bkf/tooling/background_limit.py) — Open it when a background command or a stop is wrongly blocked for lacking a time limit, or wrongly let through.
 - [bkf_hooks.py](/bkf/tooling/bkf_hooks.py) — Previews, installs and reports the hook groups for Claude Code, Codex and Antigravity (`agy`); open it to register a hook.
-- [context_hook.py](/bkf/tooling/context_hook.py) — Warns before context compaction, restores the session continuation note after compaction, and notes when a finished subagent was compacted.
+- [context_hook.py](/bkf/tooling/context_hook.py) — Warns before context compaction and restores the session continuation note after compaction.
 - [mission_hook.py](/bkf/tooling/mission_hook.py) — Marks a `/mission` session and words the reminder the `context` hook sends after compaction.
 - [default_rules.txt](/bkf/tooling/default_rules.txt) — Holds the default standing rules that `bkf hooks install --write` copies to `~/.agent-hooks/rules.md` when that file is missing.
 - [agent_modes.py](/bkf/tooling/agent_modes.py) — Implements the `w:`, `t:` and `g:` prompt-prefix hook and the `git stash` block, copied to the user's home on install.

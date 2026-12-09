@@ -5,7 +5,6 @@ import io
 import json
 import os
 import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -25,6 +24,7 @@ import session_prepare
 import session_tmux
 import session_worktree
 from session_tmux import TmuxError, Window
+from throwaway_tmux import requires_tmux_server
 
 TOOLING = str(Path(__file__).resolve().parents[1])
 
@@ -726,7 +726,7 @@ class LaunchTests(unittest.TestCase):
         )
 
 
-@unittest.skipUnless(shutil.which("tmux"), "tmux is not on PATH")
+@requires_tmux_server
 class RealTmuxLaunchTests(unittest.TestCase):
     def setUp(self) -> None:
         self.socket = f"bkf-launch-test-{uuid.uuid4().hex[:10]}"

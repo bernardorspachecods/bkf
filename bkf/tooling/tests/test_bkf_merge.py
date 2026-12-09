@@ -5,7 +5,6 @@ import fcntl
 import io
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,7 +18,7 @@ import bkf_merge
 import bkf_store
 import merge_store
 import session_tmux
-from throwaway_tmux import ThrowawayTmux
+from throwaway_tmux import ThrowawayTmux, requires_tmux_server
 
 
 TOOLING = Path(__file__).resolve().parents[1]
@@ -660,7 +659,7 @@ class BrokenQueueTests(MergeFixture):
         self.assertEqual(self.git(self.repo, "show", "main:alpha.txt"), "alpha")
 
 
-@unittest.skipUnless(shutil.which("tmux"), "tmux is not on PATH")
+@requires_tmux_server
 class WindowTests(MergeFixture):
     fake_window = False
 

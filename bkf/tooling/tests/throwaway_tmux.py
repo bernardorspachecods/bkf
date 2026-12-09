@@ -1,11 +1,39 @@
 from __future__ import annotations
 
+import functools
+import shutil
 import subprocess
+import unittest
 import uuid
-from typing import Any
+from typing import Any, Callable, TypeVar
 
 
 FORMAT = "#{window_id}\t#{pane_id}"
+T = TypeVar("T", bound=Callable[..., Any])
+
+
+@functools.lru_cache(maxsize=None)
+def skip_reason() -> str | None:
+    if shutil.which("tmux") is None:
+        return "tmux is not on PATH"
+    socket = f"bkf-probe-{uuid.uuid4().hex[:10]}"
+    try:
+        started = subprocess.run(["tmux", "-L", socket, "new-session", "-d", "-s", "probe"],
+                                 capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"tmux cannot start a server here ({error})"
+    finally:
+        subprocess.run(["tmux", "-L", socket, "kill-server"], capture_output=True, check=False)
+    if started.returncode != 0:
+        detail = (started.stderr or started.stdout).strip() or f"exit {started.returncode}"
+        return (f"tmux cannot start a server here ({detail}; for example a sandbox that denies Unix "
+                "sockets); the gate runs these tests outside it")
+    return None
+
+
+def requires_tmux_server(test: T) -> T:
+    reason = skip_reason()
+    return unittest.skipIf(reason is not None, reason or "")(test)
 
 
 class ThrowawayTmux:

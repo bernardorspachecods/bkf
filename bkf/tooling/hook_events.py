@@ -213,8 +213,6 @@ def edited_paths(data: dict) -> list[str]:
 
 
 def record(data: dict, state_dir: Path | None = None) -> None:
-    if data.get("agent_id"):
-        return
     cwd = Path(data.get("cwd") or ".")
     resolved = [str((cwd / path).resolve()) for path in edited_paths(data)]
     if not resolved:

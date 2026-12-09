@@ -10,7 +10,7 @@ CHANGING_CALL = re.compile(
     r"(?<![\w.-])(?:[\w.~-]*/)*bkf\s+merge\s+(?:" + "|".join(CHANGING) + r")(?![\w-])"
 )
 REASON = (
-    "A subagent does not merge: bkf merge enter, wait, verify, land, fail and leave belong to the main agent, "
+    "A delegated agent or subagent does not merge: bkf merge enter, wait, verify, land, fail and leave belong to the main agent, "
     "which runs the merge flow of its own window. Finish the work, and tell the main agent it is ready."
 )
 
@@ -24,7 +24,7 @@ def _is_agy_subagent(data: dict) -> bool:
 def check(data: dict) -> dict | None:
     agy = is_agy(data)
     if agy:
-        if data.get("agent_id") is None and not os.environ.get("BKF_DELEGATED") and not _is_agy_subagent(data):
+        if not os.environ.get("BKF_DELEGATED") and not _is_agy_subagent(data):
             return None
         call = agy_tool_call(data)
         if call is None or call[0] != "run_command":
@@ -33,7 +33,7 @@ def check(data: dict) -> dict | None:
     else:
         if data.get("tool_name") != "Bash":
             return None
-        if data.get("agent_id") is None and not os.environ.get("BKF_DELEGATED"):
+        if not os.environ.get("BKF_DELEGATED"):
             return None
         tool_input = data.get("tool_input")
         command = tool_input.get("command") if isinstance(tool_input, dict) else None

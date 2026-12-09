@@ -62,10 +62,8 @@ class ContextHookTest(unittest.TestCase):
         self.assertNotIn("bkf plan", message)
         self.assertIsNone(self.warning())
 
-    def test_usage_adds_cache_tokens_and_subagent_is_ignored(self) -> None:
+    def test_usage_adds_cache_tokens(self) -> None:
         self.write_transcript(self.assistant(350_000, cache_creation_input_tokens=50_000, cache_read_input_tokens=50_000))
-        self.assertIsNone(self.warning(agent_id="subagent"))
-        self.assertFalse((self.home / ".agent-hooks" / "state").exists())
         output = self.warning()
         self.assertIn("45%", output["hookSpecificOutput"]["additionalContext"])
 
@@ -165,7 +163,6 @@ class ContextHookTest(unittest.TestCase):
     def test_only_the_mission_command_typed_by_the_user_starts_mission_mode(self) -> None:
         self.prompt("/missionary work")
         self.prompt("please /mission")
-        self.prompt("/mission", agent_id="sub")
         self.assertIsNone(self.compact())
         self.prompt("/mission")
         self.assertIsNotNone(self.compact())
@@ -188,96 +185,6 @@ class ContextHookTest(unittest.TestCase):
         self.assertIsNone(context_hook.handle({"hook_event_name": "SessionStart", "source": "startup", "session_id": "s"}, self.home))
         self.transcript.write_text('{"type":"assistant"}\nnot json\n')
         self.assertIsNone(self.warning())
-
-    def subagent_file(self, agent_id: str, *entries: dict) -> None:
-        path = self.home / "transcript" / "subagents" / f"agent-{agent_id}.jsonl"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("".join(json.dumps(item) + "\n" for item in entries), encoding="utf-8")
-
-    def agent_call(self, tool_response: object = {"agentId": "a1b2c3"}, tool_name: str = "Agent", **extra) -> dict | None:
-        data = {
-            "hook_event_name": "PostToolUse",
-            "session_id": "session/one",
-            "transcript_path": str(self.transcript),
-            "tool_name": tool_name,
-            "tool_response": tool_response,
-        }
-        data.update(extra)
-        return context_hook.handle(data, self.home)
-
-    @staticmethod
-    def compact_line(pre_tokens: object = 600_000) -> dict:
-        line = {"type": "system", "subtype": "compact_boundary"}
-        if pre_tokens is not None:
-            line["compactMetadata"] = {"preTokens": pre_tokens, "postTokens": 20_000, "trigger": "auto"}
-        return line
-
-    @staticmethod
-    def notice_text(agent_id: str, count: int, detail: str) -> str:
-        return (
-            f"BKF context hook: subagent {agent_id} was compacted {count} time(s) before it handed back{detail}. "
-            'Unit was probably too big, learn from it for the next units. "Keep units small"'
-        )
-
-    def test_compacted_subagent_gives_notice_with_count_and_largest_pre(self) -> None:
-        self.write_transcript(self.assistant(10_000))
-        self.subagent_file("a1b2c3", self.compact_line(600_000), {"type": "assistant"}, self.compact_line(700_000))
-        output = self.agent_call()
-        self.assertEqual(output["hookSpecificOutput"]["hookEventName"], "PostToolUse")
-        self.assertEqual(
-            output["hookSpecificOutput"]["additionalContext"],
-            self.notice_text("a1b2c3", 2, " (largest context before compaction: 700000 tokens)"),
-        )
-
-    def test_task_tool_gives_notice_too(self) -> None:
-        self.write_transcript(self.assistant(10_000))
-        self.subagent_file("a1b2c3", self.compact_line(600_000))
-        output = self.agent_call(tool_name="Task")
-        self.assertEqual(
-            output["hookSpecificOutput"]["additionalContext"],
-            self.notice_text("a1b2c3", 1, " (largest context before compaction: 600000 tokens)"),
-        )
-
-    def test_missing_pre_tokens_drops_the_detail(self) -> None:
-        self.write_transcript(self.assistant(10_000))
-        self.subagent_file("a1b2c3", self.compact_line(None), self.compact_line("big"))
-        output = self.agent_call()
-        self.assertEqual(output["hookSpecificOutput"]["additionalContext"], self.notice_text("a1b2c3", 2, ""))
-
-    def test_uncompacted_subagent_gives_nothing(self) -> None:
-        self.write_transcript(self.assistant(10_000))
-        self.subagent_file("a1b2c3", {"type": "assistant", "message": {}})
-        self.assertIsNone(self.agent_call())
-
-    def test_other_tools_bad_ids_and_subagent_calls_give_nothing(self) -> None:
-        self.write_transcript(self.assistant(10_000))
-        self.subagent_file("a1b2c3", self.compact_line(600_000))
-        self.assertIsNone(self.agent_call(tool_name="Bash"))
-        for response in ({"agentId": "../a1b2c3"}, {"agentId": "a1b2c3\n"}, {"agentId": None}, {"agentId": 12}, {}, "a1b2c3"):
-            with self.subTest(response=response):
-                self.assertIsNone(self.agent_call(tool_response=response))
-        self.assertIsNone(self.agent_call(agent_id="parent"))
-
-    def test_missing_subagent_file_gives_nothing(self) -> None:
-        self.write_transcript(self.assistant(10_000))
-        self.assertIsNone(self.agent_call())
-
-    def test_notice_and_warning_on_one_call_are_joined(self) -> None:
-        self.write_transcript(self.assistant(450_000))
-        self.subagent_file("a1b2c3", self.compact_line(600_000))
-        message = self.agent_call()["hookSpecificOutput"]["additionalContext"]
-        notice, warning = message.split("\n\n", 1)
-        self.assertEqual(notice, self.notice_text("a1b2c3", 1, " (largest context before compaction: 600000 tokens)"))
-        self.assertIn("BKF context hook: context is at 45% of the window.", warning)
-        self.assertTrue((self.home / ".agent-hooks" / "state" / "session_one.context-warned").exists())
-
-    def test_notice_alone_leaves_warning_state_untouched(self) -> None:
-        self.write_transcript(self.assistant(10_000))
-        self.subagent_file("a1b2c3", self.compact_line(600_000))
-        self.assertIsNotNone(self.agent_call())
-        state = self.home / ".agent-hooks" / "state"
-        self.assertFalse((state / "session_one.context-warned").exists())
-        self.assertFalse((state / "session_one.context-final").exists())
 
     def test_dispatch_routes_context_event_and_probe_imports(self) -> None:
         self.assertIn("context", hook_events.EVENTS)

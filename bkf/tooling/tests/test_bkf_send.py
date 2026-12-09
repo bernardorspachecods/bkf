@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import io
 import os
-import shutil
 import sys
 import tempfile
 import time
@@ -18,7 +17,7 @@ import bkf_send
 import pane_state
 import session_tmux
 from session_tmux import Result
-from throwaway_tmux import ThrowawayTmux
+from throwaway_tmux import ThrowawayTmux, requires_tmux_server
 
 FORMAT = "#{window_id}\t#{pane_id}"
 ENTER_BYTES = "\n"
@@ -95,7 +94,7 @@ class ArgumentTests(StateDirMixin, unittest.TestCase):
         self.assertTrue(err.getvalue().startswith("bkf send: "))
 
 
-@unittest.skipUnless(shutil.which("tmux"), "tmux is not on PATH")
+@requires_tmux_server
 class TmuxSendTests(StateDirMixin, unittest.TestCase):
     def setUp(self) -> None:
         super().setUp()

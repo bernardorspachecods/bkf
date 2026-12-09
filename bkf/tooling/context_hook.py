@@ -2,15 +2,12 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from datetime import datetime, timezone
 from pathlib import Path
 
 import hook_events
 import mission_hook
 
-SUBAGENT_TOOLS = ("Agent", "Task")
-AGENT_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 DEFAULT_WARN_PERCENT = 45
 DEFAULT_COMPACT_PERCENT = 55
 DEFAULT_WINDOW_TOKENS = 1_000_000
@@ -122,16 +119,14 @@ def handle(data: dict, home: Path | None = None) -> dict | None:
         hook_events._prune(state_dir)
         return output or None
 
-    if event not in {"PostToolUse", "UserPromptSubmit"} or data.get("agent_id"):
+    if event not in {"PostToolUse", "UserPromptSubmit"}:
         return None
     if event == "UserPromptSubmit":
         mission_hook.mark(data.get("prompt"), mission)
-    notice = _compaction_notice(data) if event == "PostToolUse" else None
     warning = _context_warning(data, home)
-    texts = [text for text in (notice, warning) if text]
-    if not texts:
+    if warning is None:
         return None
-    return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": "\n\n".join(texts)}}
+    return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": warning}}
 
 
 def _restore_continuation(home: Path, session_id: str) -> str | None:
@@ -173,49 +168,6 @@ def _final_warning_message(percent: float, compact_percent: int, continuation: P
         "If you coordinate an agentic-work plan, first update it with bkf plan decide and bkf plan resume, and make the "
         "message say to resume with bkf plan status <name>."
     )
-
-
-def _compaction_notice(data: dict) -> str | None:
-    if data.get("tool_name") not in SUBAGENT_TOOLS:
-        return None
-    response = data.get("tool_response")
-    agent_id = response.get("agentId") if isinstance(response, dict) else None
-    if not isinstance(agent_id, str) or not AGENT_ID_PATTERN.fullmatch(agent_id):
-        return None
-    transcript = data.get("transcript_path")
-    if not isinstance(transcript, str) or not transcript:
-        return None
-    subagent = Path(transcript).with_suffix("") / "subagents" / f"agent-{agent_id}.jsonl"
-    compactions = _subagent_compactions(subagent)
-    if not compactions:
-        return None
-    pre_tokens = [pre for pre in compactions if pre is not None]
-    detail = f" (largest context before compaction: {max(pre_tokens)} tokens)" if pre_tokens else ""
-    return (
-        f"BKF context hook: subagent {agent_id} was compacted {len(compactions)} time(s) before it handed back{detail}. "
-        'Unit was probably too big, learn from it for the next units. "Keep units small"'
-    )
-
-
-def _subagent_compactions(path: Path) -> list[int | None]:
-    found: list[int | None] = []
-    try:
-        with path.open("r", encoding="utf-8") as handle:
-            for line in handle:
-                if "compact_boundary" not in line:
-                    continue
-                try:
-                    entry = json.loads(line)
-                except ValueError:
-                    continue
-                if not isinstance(entry, dict) or entry.get("type") != "system" or entry.get("subtype") != "compact_boundary":
-                    continue
-                metadata = entry.get("compactMetadata")
-                pre = metadata.get("preTokens") if isinstance(metadata, dict) else None
-                found.append(pre if type(pre) is int else None)
-    except (OSError, UnicodeError):
-        return []
-    return found
 
 
 def _context_warning(data: dict, home: Path) -> str | None:

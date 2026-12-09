@@ -661,7 +661,7 @@ manage twelve hook groups. Registration targets Claude Code
   block, the warnings that name a file changed in the session are saved for the
   session; `bkf hooks run warnings`, a `UserPromptSubmit` hook of this group,
   gives them to the agent once as context with the next prompt (via `PreInvocation` on Antigravity), and shows the
-  same warnings to the user as a `systemMessage` (without the map guidance). The recorder ignores edits made by subagents (payloads with `agent_id`), and the check ignores
+  same warnings to the user as a `systemMessage` (without the map guidance). The check ignores
   recorded paths that belong to another worktree than the session's working directory. The hook blocks at most
   once per session so an error the agent cannot fix cannot trap it, and a
   passing or abandoned check clears the record and refreshes the snapshot. The
@@ -724,12 +724,12 @@ manage twelve hook groups. Registration targets Claude Code
   and a forced `push`. Approving is the user's request to discard; `branch -d` and
   `worktree remove` without force pass, because git refuses what is not merged or is dirty.
   [git_guard.py](/bkf/tooling/git_guard.py) owns the check.
-  The same hook denies a subagent's `bkf merge` call that changes the queue: `enter`,
+  The same hook denies a delegated agent's `bkf merge` call that changes the queue: `enter`,
   `wait`, `verify`, `land`, `fail` and `leave`, in any shell form the check reads (a
-  `bash -c` string, a command after `cd x &&`, a full path). A subagent's Bash calls
-  carry an `agent_id`, and an agent that `bkf unit launch` started has `BKF_DELEGATED=1`; the main agent has neither (on Antigravity, subagents are identified by
-  `rootConversationId` differing from `conversationId`, or `BKF_DELEGATED=1` for delegated workers); `bkf merge status` stays allowed. The
-  denial says the main agent merges. [merge_guard.py](/bkf/tooling/merge_guard.py) owns
+  `bash -c` string, a command after `cd x &&`, a full path). An agent that `bkf unit launch`
+  started has `BKF_DELEGATED=1`; the main agent does not (on Antigravity, a subagent is
+  identified by `rootConversationId` differing from `conversationId`, or by `BKF_DELEGATED=1`);
+  `bkf merge status` stays allowed. The denial says the main agent merges. [merge_guard.py](/bkf/tooling/merge_guard.py) owns
   the check.
   The same hook denies a `Bash` call with `run_in_background: true`, from any agent, whose command has no time
   limit of its own: no `timeout` (or `gtimeout`) followed by a duration, and no `bkf unit`, whose commands bound
@@ -774,11 +774,7 @@ manage twelve hook groups. Registration targets Claude Code
   the `continue/used/` archive. If the note is missing after a warning, it
   sends a `systemMessage`. A prompt that starts with `/mission` marks the
   session, and every compaction after it also reminds the agent to keep
-  following the `mission` skill. When a subagent that
-  an `Agent` or `Task` call launched was compacted during its run, that call's
-  result carries a notice with the number of compactions and the largest context
-  before compaction, and says the unit was probably too big, so the coordinator
-  can size the next units (Claude Code only). `--context-warn PCT`,
+  following the `mission` skill. `--context-warn PCT`,
   `--context-compact PCT` and `--context-window TOKENS` set the warning and
   compaction percentages and the context window; defaults are 45, 55 and
   1000000 (the 1M window of Opus and Sonnet). Percentages must be 1–99, warn must be below compact, and the window
@@ -807,7 +803,7 @@ manage twelve hook groups. Registration targets Claude Code
   answers with a `decision` of `block` when one has a comment that is not
   allowed: the edit stands, and the agent is told. The reason names each repository-relative file with its total,
   at most 10 of its comments, and the fix line, and says the repository does not
-  land while a comment remains. Subagent edits are checked too. A file in no
+  land while a comment remains. A file in no
   repository, one that git ignores, a file skipped by [`bkf.json`](/bkf/tooling/bkf-json.md), a
   deleted or symlinked file and a file that is not code are passed over. An
   error never fails the host: the hook reports it as a hook failure.

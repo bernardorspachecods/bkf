@@ -4,7 +4,6 @@ import contextlib
 import hashlib
 import io
 import os
-import shutil
 import subprocess
 import tempfile
 import time
@@ -14,6 +13,8 @@ import uuid
 import session_tmux
 from session_tmux import Result, TmuxError, default_runner, open_window, repo_session_name
 from unittest.mock import patch
+
+from throwaway_tmux import requires_tmux_server
 
 
 ENV = {"TERM_PROGRAM": "other"}
@@ -431,7 +432,7 @@ class RepositoryNameTests(unittest.TestCase):
         self.assertEqual(session_tmux._repo_key("/work/plain", FakeTmux()), plain)
 
 
-@unittest.skipUnless(shutil.which("tmux"), "tmux is not on PATH")
+@requires_tmux_server
 class RealTmuxTests(unittest.TestCase):
     def setUp(self):
         self.sock = f"bkf-tmux-test-{uuid.uuid4().hex[:10]}"
