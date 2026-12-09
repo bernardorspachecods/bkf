@@ -38,6 +38,13 @@ class MergeGuardTest(unittest.TestCase):
         self.assertFalse(self.denied("bkf merges land"))
         self.assertFalse(self.denied("xbkf merge land"))
 
+    def test_a_delegated_session_without_agent_id_is_denied_changing_calls(self) -> None:
+        with patch.dict(os.environ, {"BKF_DELEGATED": "1"}, clear=False):
+            for name in merge_guard.CHANGING:
+                with self.subTest(name):
+                    self.assertTrue(self.denied(f"bkf merge {name} --task t1", agent_id=None))
+            self.assertFalse(self.denied("bkf merge status --json", agent_id=None))
+
     def test_the_main_agent_is_allowed(self) -> None:
         for name in merge_guard.CHANGING:
             with self.subTest(name):

@@ -73,14 +73,14 @@ def _merge(base: dict, extra: dict) -> dict:
     return base
 
 
-def arguments(extra_settings: dict | None = None) -> list[str]:
+def arguments(cwd, extra_settings: dict | None = None) -> list[str]:
     settings = copy.deepcopy(BASE_SETTINGS)
     plugins = user_plugins()
     if plugins:
         settings["enabledPlugins"] = {name: False for name in plugins}
     _merge(settings, extra_settings or {})
     return [
-        "--system-prompt", system_prompt(pathlib.Path.cwd()),
+        "--system-prompt", system_prompt(cwd),
         "--tools", "Bash",
         "--strict-mcp-config",
         "--settings", json.dumps(settings),
@@ -93,7 +93,7 @@ def environment(base) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     extra = list(sys.argv[1:] if argv is None else argv)
-    command = ["claude", *arguments(), *extra]
+    command = ["claude", *arguments(pathlib.Path.cwd()), *extra]
     try:
         os.execvpe("claude", command, environment(os.environ))
     except FileNotFoundError:

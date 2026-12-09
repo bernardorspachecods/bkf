@@ -33,42 +33,57 @@ class ClaudeBackendTests(unittest.TestCase):
         (self.config / "settings.json").write_text(json.dumps({"enabledPlugins": {
             "vercel@official": True, "off@official": False,
         }}), encoding="utf-8")
-        for sandbox in ("workspace-write", "read-only"):
-            arguments = agent.ClaudeBackend().command(claude_request(sandbox))[0][1:]
-            self.assertIn("--strict-mcp-config", arguments)
-            settings = json.loads(arguments[arguments.index("--settings") + 1])
-            self.assertEqual(settings["enabledPlugins"], {"vercel@official": False})
-            self.assertEqual("sandbox" in settings, sandbox == "workspace-write")
+        arguments = agent.ClaudeBackend().command(claude_request("workspace-write"))[0][1:]
+        self.assertIn("--strict-mcp-config", arguments)
+        settings = json.loads(arguments[arguments.index("--settings") + 1])
+        self.assertEqual(settings["enabledPlugins"], {"vercel@official": False})
 
     def test_unreadable_user_settings_disable_no_plugin(self):
         (self.config / "settings.json").write_text("{not json", encoding="utf-8")
-        arguments = agent.ClaudeBackend().command(claude_request("read-only"))[0][1:]
-        self.assertNotIn("--settings", arguments)
+        arguments = agent.ClaudeBackend().command(claude_request("workspace-write"))[0][1:]
+        settings = json.loads(arguments[arguments.index("--settings") + 1])
+        self.assertNotIn("enabledPlugins", settings)
         self.assertIn("--strict-mcp-config", arguments)
 
-    def test_workspace_write_allows_writes_under_the_directory_and_a_sandboxed_bash(self):
-        arguments = agent.ClaudeBackend().command(claude_request("workspace-write"))[0][1:]
-        self.assertEqual(arguments[:3], ["-p", "--output-format", "stream-json"])
-        self.assertIn("--no-session-persistence", arguments)
-        self.assertEqual(arguments[arguments.index("--permission-mode") + 1], "dontAsk")
-        allowed = arguments[arguments.index("--allowedTools") + 1].split(",")
-        self.assertIn("Write(./**)", allowed)
-        self.assertIn("Edit(./**)", allowed)
-        self.assertIn("Bash", allowed)
-        self.assertNotIn("Write", allowed)
-        sandbox = json.loads(arguments[arguments.index("--settings") + 1])["sandbox"]
+    def test_the_launch_arguments_are_the_harness_arguments_plus_the_sandbox(self):
+        import claude_harness
+
+        argv, uses_stdin = agent.ClaudeBackend().command(claude_request("workspace-write"))
+        self.assertTrue(uses_stdin)
+        self.assertEqual(argv[:5], ["claude", "-p", "--output-format", "stream-json", "--verbose"])
+        self.assertEqual(argv[5:13], [
+            "--model", "haiku", "--effort", "high", "--permission-mode", "dontAsk", "--allowedTools", "Bash",
+        ])
+        harness = claude_harness.arguments("/d", extra_settings=agent._CLAUDE_SANDBOX)
+        self.assertEqual(argv[13:], harness)
+        self.assertIn("--system-prompt", harness)
+        self.assertIn("--tools", harness)
+        self.assertNotIn("--resume", argv)
+        self.assertNotIn("--no-session-persistence", argv)
+        self.assertEqual(argv.count("--settings"), 1)
+        sandbox = json.loads(argv[argv.index("--settings") + 1])["sandbox"]
         self.assertTrue(sandbox["enabled"])
+        self.assertTrue(sandbox["autoAllowBashIfSandboxed"])
         self.assertFalse(sandbox["allowUnsandboxedCommands"])
 
-    def test_persist_keeps_the_session_instead_of_no_session_persistence(self):
-        arguments = agent.ClaudeBackend().command(claude_request("workspace-write", persist=True))[0][1:]
-        self.assertNotIn("--no-session-persistence", arguments)
-        self.assertNotIn("--resume", arguments)
+    def test_a_resume_id_resumes_the_session_and_keeps_the_others(self):
+        argv, _ = agent.ClaudeBackend().command(claude_request("workspace-write", resume_id="sess-1"))
+        self.assertEqual(argv[argv.index("--resume") + 1], "sess-1")
+        self.assertNotIn("--no-session-persistence", argv)
+        self.assertEqual(argv[argv.index("--permission-mode") + 1], "dontAsk")
 
-    def test_read_only_allows_no_write_and_no_bash(self):
-        arguments = agent.ClaudeBackend().command(claude_request("read-only"))[0][1:]
-        self.assertEqual(arguments[arguments.index("--allowedTools") + 1], "Read,Glob,Grep")
-        self.assertNotIn("--settings", arguments)
+    def test_the_defaults_are_haiku_and_medium(self):
+        self.assertEqual(agent.ClaudeBackend.default_model, "haiku")
+        self.assertEqual(agent.ClaudeBackend.default_effort, "medium")
+        self.assertTrue(agent.ClaudeBackend.host_launch)
+
+    def test_the_environment_is_the_harness_environment(self):
+        base = {"PATH": "/bin"}
+        self.assertEqual(agent.ClaudeBackend().environment(base), {
+            "PATH": "/bin", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+        })
+        self.assertEqual(agent.CodexBackend().environment(base), base)
+        self.assertEqual(agent.AgyBackend().environment(base), base)
 
     def test_quota_text_reads_a_rate_limit_event_that_is_not_allowed(self):
         events = self.root / "events.jsonl"

@@ -80,6 +80,35 @@ if not (resuming and os.environ.get("FAKE_SILENT_RESUME")):
 sys.exit(int(os.environ.get("FAKE_EXIT_CODE", "0")))
 """
 
+
+_FAKE_CLAUDE = """#!/usr/bin/env python3
+import json, os, pathlib, sys
+
+args = sys.argv[1:]
+state = pathlib.Path(os.environ["FAKE_STATE"])
+count = len(list(state.glob("claude-args-*.json"))) + 1
+(state / f"claude-args-{count}.json").write_text(json.dumps(args), encoding="utf-8")
+(state / f"claude-stdin-{count}.md").write_text(sys.stdin.read(), encoding="utf-8")
+(state / f"claude-env-{count}.json").write_text(json.dumps({
+    "BKF_DELEGATED": os.environ.get("BKF_DELEGATED"),
+    "TMUX": os.environ.get("TMUX"),
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": os.environ.get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"),
+    "CWD": os.getcwd(),
+}), encoding="utf-8")
+if os.environ.get("FAKE_CHECK_MERGE"):
+    sys.path.insert(0, os.environ["FAKE_CHECK_MERGE"])
+    import merge_guard
+    decision = merge_guard.check({"tool_name": "Bash", "tool_input": {"command": "bkf merge land"}})
+    (state / f"claude-guard-{count}.json").write_text(json.dumps(decision), encoding="utf-8")
+if os.environ.get("FAKE_CREATE_FILE"):
+    pathlib.Path(os.environ["FAKE_CREATE_FILE"]).write_text("created\\n", encoding="utf-8")
+session = os.environ.get("FAKE_SESSION_ID", "claude-1")
+print(json.dumps({"type": "system", "subtype": "init", "session_id": session}))
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "claude done\\n", "session_id": session}))
+sys.exit(int(os.environ.get("FAKE_EXIT_CODE", "0")))
+"""
+
+
 _FAKE_STALLED_AGY = """#!/usr/bin/env python3
 import json, os, pathlib, subprocess, sys, time
 
@@ -409,6 +438,7 @@ class BkfUnitTests(unittest.TestCase):
     def _start_unit(self, agent: str) -> None:
         self.install_fake("agy", _FAKE_AGY)
         self.install_fake("codex", _FAKE_CODEX)
+        self.install_fake("claude", _FAKE_CLAUDE)
         self.brief.write_text("## Result\nDo work.\n", encoding="utf-8")
         self.assertEqual(self.run_bkf_unit("begin").returncode, 0)
         result = self.run_bkf_unit("launch", agent)
@@ -560,17 +590,73 @@ class BkfUnitTests(unittest.TestCase):
                 else:
                     self.assertNotIn("## Command bridge", brief_out)
 
-    def test_launch_refuses_claude_backend(self) -> None:
-        import unit_launch
-        from unit_errors import RunError
+    def _claude_args(self, count: int) -> list[str]:
+        return json.loads((self.state / f"claude-args-{count}.json").read_text(encoding="utf-8"))
 
-        self.write_brief("test -f seed.txt")
+    def test_launch_claude_with_the_harness_arguments_sandbox_and_session(self) -> None:
+        self.install_fake("claude", _FAKE_CLAUDE)
+        self.brief.write_text("## Result\nDo work.\n", encoding="utf-8")
+        self.env["FAKE_CREATE_FILE"] = "new_file.txt"
         self.assertEqual(self.run_bkf_unit("begin").returncode, 0)
-        with self.assertRaises(RunError) as error:
-            unit_launch._launch("claude", self.brief, self.out / "unit", str(self.repo), None, None, None)
-        self.assertEqual(str(error.exception), "backend not implemented: claude")
-        cli_result = self.run_bkf_unit("launch", "claude")
-        self.assertNotEqual(cli_result.returncode, 0)
+        result = self.run_bkf_unit("launch", "claude")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("exit: 0", result.stdout)
+
+        launch_dir = self.out / "unit" / "launches" / "1"
+        self.assertEqual((launch_dir / "last-message.md").read_text(encoding="utf-8"), "claude done\n")
+        self.assertIn("new_file.txt", (launch_dir / "diffstat.txt").read_text(encoding="utf-8"))
+        args = self._claude_args(1)
+        self.assertEqual(args[:5], ["-p", "--output-format", "stream-json", "--verbose", "--model"])
+        self.assertEqual(args[args.index("--model") + 1], "haiku")
+        self.assertEqual(args[args.index("--effort") + 1], "medium")
+        self.assertEqual(args[args.index("--permission-mode") + 1], "dontAsk")
+        self.assertEqual(args[args.index("--allowedTools") + 1], "Bash")
+        self.assertIn("--system-prompt", args)
+        self.assertIn("--strict-mcp-config", args)
+        self.assertNotIn("--resume", args)
+        self.assertNotIn("--no-session-persistence", args)
+        settings = json.loads(args[args.index("--settings") + 1])
+        self.assertTrue(settings["sandbox"]["enabled"])
+        self.assertTrue(settings["sandbox"]["autoAllowBashIfSandboxed"])
+        self.assertFalse(settings["sandbox"]["allowUnsandboxedCommands"])
+        self.assertEqual((self.state / "claude-stdin-1.md").read_text(encoding="utf-8"),
+                         (launch_dir / "brief.md").read_text(encoding="utf-8"))
+
+        env_seen = json.loads((self.state / "claude-env-1.json").read_text(encoding="utf-8"))
+        self.assertEqual(env_seen["BKF_DELEGATED"], "1")
+        self.assertEqual(env_seen["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"], "1")
+        self.assertIsNone(env_seen["TMUX"])
+        self.assertEqual(Path(env_seen["CWD"]).resolve(), self.repo.resolve())
+
+        session = json.loads((launch_dir / "session.json").read_text(encoding="utf-8"))
+        self.assertEqual((session["backend"], session["id"]), ("claude", "claude-1"))
+
+    def test_back_round_resumes_claude_with_the_continuation(self) -> None:
+        self._start_unit("claude")
+        self._review_back()
+        result = self.run_bkf_unit("launch", "claude")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        args = self._claude_args(2)
+        self.assertEqual(args[args.index("--resume") + 1], "claude-1")
+        launch2 = self.out / "unit" / "launches" / "2"
+        continuation = (launch2 / "continuation.md").read_text(encoding="utf-8")
+        self.assertEqual((self.state / "claude-stdin-2.md").read_text(encoding="utf-8"), continuation)
+        self.assertIn("was sent back with the notes below", continuation)
+        self.assertIn("The brief and the role guide still apply", continuation)
+        self.assertIn("fix the thing", continuation)
+        self.assertNotIn("Do work.", continuation)
+        self.assertTrue(self._status_last().endswith("exit=0 resumed claude-1"), self._status_last())
+
+    def test_delegated_claude_session_is_denied_bkf_merge_by_the_guard(self) -> None:
+        self.install_fake("claude", _FAKE_CLAUDE)
+        self.brief.write_text("## Result\nDo work.\n", encoding="utf-8")
+        self.assertEqual(self.run_bkf_unit("begin").returncode, 0)
+        self.env["FAKE_CHECK_MERGE"] = str(TOOLING)
+        result = self.run_bkf_unit("launch", "claude")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        decision = json.loads((self.state / "claude-guard-1.json").read_text(encoding="utf-8"))
+        self.assertEqual(decision["hookSpecificOutput"]["permissionDecision"], "deny")
 
 
 if __name__ == "__main__":

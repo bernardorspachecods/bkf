@@ -31,7 +31,9 @@ def check(data: dict) -> dict | None:
             return None
         command = call[1].get("CommandLine")
     else:
-        if data.get("tool_name") != "Bash" or data.get("agent_id") is None:
+        if data.get("tool_name") != "Bash":
+            return None
+        if data.get("agent_id") is None and not os.environ.get("BKF_DELEGATED"):
             return None
         tool_input = data.get("tool_input")
         command = tool_input.get("command") if isinstance(tool_input, dict) else None

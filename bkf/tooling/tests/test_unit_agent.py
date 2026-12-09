@@ -30,9 +30,11 @@ class BackendRegistryTests(unittest.TestCase):
         self.assertEqual(
             (
                 agent.ClaudeBackend.executable,
+                agent.ClaudeBackend.default_model,
+                agent.ClaudeBackend.default_effort,
                 agent.ClaudeBackend.host_launch,
             ),
-            ("claude", False),
+            ("claude", "haiku", "medium", True),
         )
 
     def test_launch_commands(self):
@@ -92,7 +94,7 @@ class BackendRegistryTests(unittest.TestCase):
     def test_agy_resume_puts_the_conversation_before_the_prompt(self):
         argv, stdin = agent.AgyBackend().command(AgentRequest(
             "/work", "m-agy", "low", "workspace-write", None, "/tmp/last.md", "go on",
-            resume_id="d3ae87fc-1111", persist=True,
+            resume_id="d3ae87fc-1111",
         ))
         self.assertFalse(stdin)
         self.assertEqual(

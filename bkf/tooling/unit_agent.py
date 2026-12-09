@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from claude_harness import user_plugins
+import claude_harness
 
 
 STALLED_EXIT = 124
@@ -33,7 +33,6 @@ class AgentRequest:
     last_message: str
     prompt_text: str
     resume_id: str | None = None
-    persist: bool = False
 
 
 class Backend:
@@ -44,6 +43,9 @@ class Backend:
 
     def command(self, request: AgentRequest) -> tuple[list[str], bool]:
         raise NotImplementedError
+
+    def environment(self, base) -> dict:
+        return base
 
     def session_id(self, events_path) -> Optional[str]:
         return None
@@ -232,27 +234,25 @@ _CLAUDE_SANDBOX = {"sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True
 
 class ClaudeBackend(Backend):
     executable = "claude"
+    default_model = "haiku"
+    default_effort = "medium"
+    host_launch = True
 
     def command(self, request: AgentRequest) -> tuple[list[str], bool]:
         argv = [self.executable, "-p", "--output-format", "stream-json", "--verbose"]
         if request.resume_id:
             argv.extend(["--resume", request.resume_id])
-        elif not request.persist:
-            argv.append("--no-session-persistence")
-        argv.extend(["--model", request.model, "--effort", request.effort, "--permission-mode", "dontAsk", "--strict-mcp-config"])
-        settings = {}
-        plugins = user_plugins()
-        if plugins:
-            settings["enabledPlugins"] = {name: False for name in plugins}
-        if request.sandbox == "workspace-write":
-            settings.update(_CLAUDE_SANDBOX)
-            tools = "Read,Glob,Grep,Write(./**),Edit(./**),Bash"
-        else:
-            tools = "Read,Glob,Grep"
-        if settings:
-            argv.extend(["--settings", json.dumps(settings)])
-        argv.extend(["--allowedTools", tools])
+        argv.extend([
+            "--model", request.model,
+            "--effort", request.effort,
+            "--permission-mode", "dontAsk",
+            "--allowedTools", "Bash",
+        ])
+        argv.extend(claude_harness.arguments(request.directory, extra_settings=_CLAUDE_SANDBOX))
         return argv, True
+
+    def environment(self, base) -> dict:
+        return claude_harness.environment(base)
 
     def session_id(self, events_path) -> Optional[str]:
         try:

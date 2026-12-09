@@ -242,8 +242,7 @@ def _build_prompt(
 
 def _build_continuation(unit_dir: Path, launch_dir: Path, has_gate: bool, has_bridge: bool) -> Path:
     text = (
-        "The reviewer sent the work back. The brief and the role guide still apply, "
-        "and the problems the reviewer found are below."
+        "The work was sent back with the notes below. The brief and the role guide still apply."
     )
     text = _append_review_sections(text, unit_dir, has_gate, has_bridge)
     path = launch_dir / "continuation.md"
@@ -400,6 +399,7 @@ def _launch(
     env["BKF_DELEGATED"] = "1"
     env.pop("TMUX", None)
     env.pop("TMUX_PANE", None)
+    env = backend.environment(env)
 
     bridge_ctx = (
         porteiro(

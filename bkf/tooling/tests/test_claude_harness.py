@@ -82,7 +82,7 @@ class HarnessTests(unittest.TestCase):
 
     def test_arguments_hold_one_settings_flag_with_plugins_disabled_and_extras_merged(self):
         (self.config / "settings.json").write_text(json.dumps({"enabledPlugins": {"on@x": True, "off@x": False}}), encoding="utf-8")
-        arguments = claude_harness.arguments({"model": "haiku", "attribution": {"pr": "kept"}})
+        arguments = claude_harness.arguments(self.folder, {"model": "haiku", "attribution": {"pr": "kept"}})
         self.assertEqual(arguments[0], "--system-prompt")
         self.assertEqual(arguments[1], claude_harness.system_prompt(self.folder))
         self.assertEqual(arguments[2:], [
@@ -99,7 +99,7 @@ class HarnessTests(unittest.TestCase):
         })
 
     def test_arguments_without_plugins_or_extras_hold_base_settings(self):
-        settings = json.loads(claude_harness.arguments()[-1])
+        settings = json.loads(claude_harness.arguments(self.folder)[-1])
         self.assertEqual(settings, {"includeGitInstructions": False, "attribution": {"commit": "", "pr": ""}})
 
     def test_environment_adds_the_two_variables_to_base(self):
@@ -131,7 +131,7 @@ class HarnessTests(unittest.TestCase):
     def test_hand_runs_claude_with_harness_arguments_then_given_ones(self):
         result, seen = self.run_hand("--model", "haiku", "-p", "hi")
         self.assertEqual(result.returncode, 0, result.stderr)
-        expected = claude_harness.arguments()
+        expected = claude_harness.arguments(self.folder)
         self.assertEqual(seen["argv"], expected + ["--model", "haiku", "-p", "hi"])
         self.assertEqual(seen["env"], {
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
