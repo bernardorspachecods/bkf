@@ -16,7 +16,7 @@ bash agent-skills/skills/disk-report/scripts/disk-report.sh [min_mb]
 The script is [scripts/disk-report.sh](scripts/disk-report.sh).
 
 - `min_mb` (default 100) hides items smaller than that.
-- It takes about two minutes on a full disk. Run it in the background and wait for it; do not start a second copy.
+- It takes about two minutes on a full disk. Run it in the background under `timeout 600` and wait for it; do not start a second copy.
 - It only reads. Its output is the table, a free-space line and an unclassified detail per area.
 
 ## What you give the user

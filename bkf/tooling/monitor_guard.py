@@ -8,8 +8,8 @@ NULL_FILE = re.compile(r"\s/dev/null(?![\w/-])")
 SLEEP = re.compile(r"(?<![\w.-])sleep(?![\w-])")
 REASON = (
     "Monitor does not block: waiting with it costs one request every few seconds. To wait for a command that takes "
-    "more than 3 minutes, run it with run_in_background: true and end it with `; echo $? > FILE`, with FILE a new "
-    "path. Then run this in the foreground, with timeout 180000, and repeat it while it prints `waiting`: "
+    "more than 3 minutes, run it with run_in_background: true under `timeout <seconds>` and end it with `; echo $? > FILE`, "
+    "with FILE a new path. Then run this in the foreground, with timeout 180000, and repeat it while it prints `waiting`: "
     "`for i in {1..85}; do [ -f FILE ] && break; sleep 2; done; cat FILE 2>/dev/null || echo waiting`. "
     "Do not poll in any other way."
 )
