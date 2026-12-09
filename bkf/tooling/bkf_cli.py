@@ -137,7 +137,7 @@ COMMANDS = {
     ),
     "unit": (
         "bkf_unit",
-        "Begin, gate, check, integrate and record the units of an agentic-work run",
+        "Begin, gate, check and record the units of an agentic-work run; the wave integrates them",
         "called by the agentic-work coordinator and its implementers",
         "called by skills and sessions",
     ),

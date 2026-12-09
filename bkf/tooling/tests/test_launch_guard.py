@@ -107,7 +107,7 @@ class LaunchGuardTests(unittest.TestCase):
             "bkf unit check brief.md --dir units",
             "bkf unit gate brief.md --dir units",
             "bkf unit worktree brief.md --dir units",
-            "bkf unit integrate brief.md --dir units",
+            "bkf unit wave brief.md --dir units",
             "bkf unit discard brief.md --dir units",
             "bkf unit verdict brief.md --dir units pass",
             "xargs bkf validate < files",

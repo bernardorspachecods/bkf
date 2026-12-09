@@ -30,7 +30,7 @@ tags: [bkf, tooling, installation, validation, map-inventory]
 | Open an agent session in tmux with a composed prompt | [bkf launch](#bkf-launch) |
 | Create, approve, list or report agentic-work plans, log their decisions, set or drop the rules in force, and write their Resume | [bkf plan](#bkf-plan) |
 | Queue a session's branch to land on the target, one at a time | [bkf merge](#bkf-merge) |
-| Begin, gate, check and record the units of an agentic-work run | [bkf unit](#bkf-unit) |
+| Begin, gate, check and record the units of an agentic-work run; a wave integrates them | [bkf unit](#bkf-unit) |
 | Start Claude Code with the bkfhand harness | [bkf hand](#bkf-hand) |
 | Send a message into another agent session's tmux pane, as if the user typed it | [bkf send](#bkf-send) |
 
@@ -694,7 +694,7 @@ manage twelve hook groups. Registration targets Claude Code
   failure is reported to the user through `systemMessage` and does not block
   the session; a failed `i:` or `f:` entry still stops the prompt so the entry
   is not lost.
-- **guard** registers a `PreToolUse` hook for `Read`, `Bash`, `Monitor` and `Agent` (or `read_file`, `view_file` and `run_command` on Antigravity). On the first
+- **guard** registers a `PreToolUse` hook for `Read` and `Bash` (or `read_file`, `view_file` and `run_command` on Antigravity). On the first
   whole-file read or single-file `cat` of a Markdown file with a `## Navigation
   map` whose body (after the frontmatter) exceeds 350 lines or 2,000 words, the
   same size test and the same `## Navigation map` table that `bkf validate`
@@ -731,16 +731,6 @@ manage twelve hook groups. Registration targets Claude Code
   `rootConversationId` differing from `conversationId`, or `BKF_DELEGATED=1` for delegated workers); `bkf merge status` stays allowed. The
   denial says the main agent merges. [merge_guard.py](/bkf/tooling/merge_guard.py) owns
   the check.
-  The same hook denies a subagent's `Monitor` call that waits instead of following a log: a `command` with
-  `sleep`, a `tail -f` on `/dev/null`, or anything without a `tail -f` or `-F`. The denial gives the
-  form to use: the command in the background and a bounded loop in the foreground. A `tail -f` or `-F` of a log, and a call with no `command`
-  (a web socket), are allowed; the main agent's Monitor is never checked (not registered on Antigravity). [monitor_guard.py](/bkf/tooling/monitor_guard.py)
-  owns the check.
-  The same hook rewrites an `Agent` call, from the main agent or a subagent, whose input does not have
-  `run_in_background: false` (a missing flag or `true` is changed) so that it runs in the foreground: it
-  returns the input with `run_in_background: false` set and every other field kept. A call with
-  `isolation: "remote"` is left alone; it always runs in the background (not registered on Antigravity).
-  [agent_guard.py](/bkf/tooling/agent_guard.py) owns the check.
   The same hook denies a `Bash` call with `run_in_background: true`, from any agent, whose command has no time
   limit of its own: no `timeout` (or `gtimeout`) followed by a duration, and no `bkf unit`, whose commands bound
   themselves. Claude Code's Bash `timeout` does not stop such a command and only its exit wakes the agent, so a
@@ -1201,8 +1191,8 @@ standard error starting `bkf plan: `; `2` for a usage error.
 ## bkf unit
 
 `bkf unit` is the agentic-work unit driver ([bkf_unit.py](/bkf/tooling/bkf_unit.py) and [unit_launch.py](/bkf/tooling/unit_launch.py)),
-with subcommands `begin`, `gate`, `check`,
-`worktree`, `integrate`, `discard`, `verdict` and `launch`. Each subcommand does what its one
+with subcommands `begin`, `check`, `gate`,
+`worktree`, `discard`, `verdict`, `launch` and `wave`. Each subcommand does what its one
 line of `bkf unit --help` says. Exit codes: `0` pass, `1` back, `2` escalate, `3` error.
 `--dir` defaults to `<plan>/units` for a brief in `<plan>/briefs/`. `verdict` records the
 coordinator's decision on the latest round. `check` writes the round's diff, then uses a green gate receipt or runs the brief's gate, and stops: no reviewer process is started. Each subcommand's last output line is `next:`, the step to take. `bkf unit launch <agy|codex|claude> <brief>... [--dir DIR] [--unit NAME] [--model MODEL] [--effort EFFORT] [--fresh]`

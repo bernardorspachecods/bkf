@@ -1,4 +1,4 @@
-"""Check one unit of a plan that the conversation agent implements itself.
+"""Drive the units of an agentic-work plan, implemented in the checkout or in a worktree of their own.
 
 `begin` saves the checkout as the unit's base. After the agent implements, `check` writes the round's diff, then uses
 the gate receipt when it is green and still matches the checkout, or runs the brief's `gate` commands, and stops. A
@@ -9,13 +9,14 @@ and run `check` again), 3 the check itself failed.
 `check` skips the gate when the receipt is green and still matches the checkout and the brief's gate commands.
 
 `worktree` begins a unit in a prepared, detached worktree based on the main checkout's current files. `gate` and
-`check` use that worktree from any directory. `integrate` three-way merges its changes into the main checkout's
-working files, saving the prior tree in `pre-integration`, joined paths in `joined.txt`, any remaining conflicting
-paths in `conflicts.txt`, and the marked merge tree in `marked` when conflicts remain. It exits 0 for a clean merge,
-1 for conflicts, or 3 on error.
-`discard` removes the worktree and keeps the unit's evidence.
+`check` use that worktree from any directory.
 `verdict` records the coordinator's own decision (pass, back or escalate) on the unit's latest round, for a round
 that `check` created and no failed gate decided.
+`wave` integrates a passed wave of units into the main checkout's working files: each unit's worktree is three-way
+merged in the order given, saving the prior tree in `pre-integration`, joined paths in `joined.txt`, any remaining
+conflicting paths in `conflicts.txt`, and the marked merge tree in `marked` when conflicts remain. It exits 0 when
+every unit merges cleanly, 1 at the first conflict, or 3 when refused or on error.
+`discard` removes the worktree and keeps the unit's evidence.
 """
 import argparse
 import fcntl
@@ -371,7 +372,7 @@ def _integrate(checkout, unit_dir):
     if not owner.is_file():
         raise RunError("no worktree for unit {0}".format(unit_dir.name))
     if Path(owner.read_text(encoding="utf-8").rstrip("\n")).resolve() != checkout:
-        raise RunError("run integrate from the checkout that created the unit")
+        raise RunError("run wave from the checkout that created the unit")
     tree = _unit_checkout(unit_dir)
     base = (unit_dir / "base").read_text(encoding="utf-8").strip()
     ours = snapshot_commit(checkout)
@@ -436,18 +437,6 @@ def _integration_lock(checkout):
         lock.close()
         raise
     return lock
-
-
-def integrate(args):
-    checkout = Path(_checkout()).resolve()
-    with _integration_lock(checkout):
-        code = _integrate(checkout, _unit_dir(args).resolve())
-    if code == PASS:
-        _next("integrate the next unit, then bkf unit check <wave brief>")
-    else:
-        _next("resolve the markers keeping what both briefs ask, and send the resolution diff to a reviewer "
-              "who is not you")
-    return code
 
 
 def discard(args):
@@ -738,20 +727,13 @@ def _parser(prog):
         "check": "write the diff and run the gate, or use its green receipt",
         "gate": "run the gate and save a receipt",
         "worktree": "snapshot the main checkout and begin a unit in a prepared, detached worktree",
-        "integrate": "three-way merge a unit's worktree into the main checkout's working files",
         "discard": "remove a unit's worktree and keep its evidence",
         "verdict": "record the coordinator's verdict on the unit's latest round",
-        "launch": "launch an agy or codex implementation agent for the unit",
+        "launch": "launch an implementation agent for the unit",
         "wave": "integrate a passed wave of units into this checkout",
     }
     for name, description in descriptions.items():
         sub = commands.add_parser(name, help=description, description=description)
-        if name == "integrate":
-            sub.epilog = ("Saves the main checkout's prior tree in pre-integration. "
-                          "Saves the marked merge tree in marked when conflicts remain. "
-                          "Lists joined insertions in joined.txt. "
-                          "Exits 0 for a clean merge, 1 with paths in conflicts.txt for conflicts, "
-                          "or 3 on error. Run from the checkout that created the unit.")
         if name == "launch":
             sub.add_argument(
                 "agent",
@@ -786,7 +768,7 @@ def _parser(prog):
 def main(argv=None, prog="bkf unit"):
     args = _parser(prog).parse_args(argv)
     handlers = {"begin": begin, "gate": gate, "check": check, "verdict": verdict,
-                "worktree": worktree, "integrate": integrate, "discard": discard, "launch": launch,
+                "worktree": worktree, "discard": discard, "launch": launch,
                 "wave": wave}
     try:
         args.dir_given = args.dir is not None

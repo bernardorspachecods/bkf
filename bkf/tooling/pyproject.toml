@@ -32,7 +32,6 @@ bkf = "bkf_cli:main"
 
 [tool.setuptools]
 py-modules = [
-    "agent_guard",
     "agent_modes",
     "audit",
     "background_limit",
@@ -62,7 +61,6 @@ py-modules = [
     "merge_hook",
     "merge_store",
     "mission_hook",
-    "monitor_guard",
     "navigation_map",
     "orient",
     "pane_state",
