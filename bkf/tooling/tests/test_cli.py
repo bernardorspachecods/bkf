@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import io
 import unittest
+from unittest import mock
 from pathlib import Path
 
 import bkf_cli
@@ -52,11 +53,20 @@ class CliTests(unittest.TestCase):
                 )
 
     def test_help_for_each_command_shows_bkf_usage(self) -> None:
-        for name in bkf_cli.COMMANDS:
+        for name in bkf_cli.COMMANDS.keys() - bkf_cli.PASSTHROUGH:
             with self.subTest(command=name):
                 status, output, error = self.run_cli("help", name)
                 self.assertEqual(status, 0)
                 self.assertIn(f"usage: bkf {name}", output)
+                self.assertEqual(error, "")
+
+    def test_help_for_a_passthrough_command_is_bkfs_and_starts_nothing(self) -> None:
+        for name in bkf_cli.PASSTHROUGH:
+            with self.subTest(command=name), mock.patch("os.execvpe", side_effect=AssertionError("exec")), \
+                    mock.patch("os.execvp", side_effect=AssertionError("exec")):
+                status, output, error = self.run_cli("help", name)
+                self.assertEqual(status, 0)
+                self.assertIn(f"bkf {name}: {bkf_cli.COMMANDS[name][1]}", output)
                 self.assertEqual(error, "")
 
     def test_unknown_help_and_commands_exit_two(self) -> None:

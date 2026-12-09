@@ -12,6 +12,8 @@ HELP_GROUPS = (
     "called by skills and sessions",
 )
 
+PASSTHROUGH = frozenset({"hand"})
+
 COMMANDS = {
     "inventory": (
         "generate_inventory",
@@ -175,6 +177,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"bkf: no help for {' '.join(arguments[1:])!r}\n", file=sys.stderr)
             sys.stderr.write(_usage())
             return 2
+        if arguments[1] in PASSTHROUGH:
+            _, description, when, _ = COMMANDS[arguments[1]]
+            sys.stdout.write(f"bkf {arguments[1]}: {description}\nuse: {when}\nEvery argument goes on unchanged, --help included.\n")
+            return 0
         arguments = [arguments[1], "--help"]
 
     command = arguments.pop(0)
