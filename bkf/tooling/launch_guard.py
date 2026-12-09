@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
@@ -32,10 +33,11 @@ AGY_REASON = (
 )
 LAUNCH_WINDOW = 3.0
 SPLIT_REASON = (
-    "Another `bkf unit launch` of this session started seconds ago and is already running. "
-    "A wave is one call with every brief (`bkf unit launch agy <brief> <brief> ...`), "
-    "so put the briefs not in that call together in one new call."
+    "Another `bkf unit launch` with the same agent, model and effort started seconds ago and is already running. "
+    "Put the briefs not in that call together in one new call, or launch with another model or effort."
 )
+LAUNCH_VALUE_OPTIONS = {"--model", "--effort", "--dir", "--unit"}
+LAUNCH_FLAGS = {"--fresh"}
 
 
 def is_agy(data: dict) -> bool:
@@ -155,6 +157,33 @@ def _launch(words: list[str]) -> str | None:
     return None
 
 
+def _launch_words(words: list[str]) -> list[str]:
+    return _program(words)[1][2:]
+
+
+def _launch_signature(words: list[str]) -> list[str | None]:
+    values: dict[str, str | None] = {"--model": None, "--effort": None}
+    positional: list[str] = []
+    rest = _launch_words(words)
+    index = 0
+    while index < len(rest):
+        word = rest[index]
+        index += 1
+        name, equals, inline = word.partition("=")
+        if name in LAUNCH_VALUE_OPTIONS:
+            if equals:
+                value = inline
+            else:
+                value = rest[index] if index < len(rest) else None
+                index += 1
+            if name in values:
+                values[name] = value
+        elif word not in LAUNCH_FLAGS:
+            positional.append(word)
+    agent = positional[0] if positional else None
+    return [agent, values["--model"], values["--effort"]]
+
+
 def _deny(reason: str, agy: bool) -> dict:
     if agy:
         return {"decision": "deny", "reason": reason}
@@ -165,25 +194,41 @@ def _deny(reason: str, agy: bool) -> dict:
     }}
 
 
-def _check_window(data: dict, agy: bool, state_dir: Path | None) -> dict | None:
+def _previous_launch(state_path: Path) -> tuple[float, list | None] | None:
+    try:
+        if not state_path.exists():
+            return None
+        value = json.loads(state_path.read_text(encoding="utf-8"))
+        if type(value) in (int, float):
+            return float(value), None
+        if isinstance(value, dict):
+            when, signature = value.get("time"), value.get("signature")
+            if type(when) in (int, float) and isinstance(signature, list) and len(signature) == 3:
+                return float(when), signature
+    except (OSError, UnicodeError, ValueError, OverflowError):
+        return None
+    return None
+
+
+def _check_window(data: dict, agy: bool, state_dir: Path | None, signature: list) -> dict | None:
     session_id = data.get("conversationId" if agy else "session_id", "")
     if not isinstance(session_id, str) or not session_id.strip():
         return None
     state_path = _state(session_id, "launch", state_dir)
     now = time.time()
-    previous: float | None = None
-    try:
-        if state_path.exists():
-            previous = float(state_path.read_text(encoding="utf-8").strip())
-    except (OSError, UnicodeError, ValueError):
-        previous = None
+    previous = _previous_launch(state_path)
     try:
         state_path.parent.mkdir(parents=True, exist_ok=True)
-        state_path.write_text(f"{now}\n", encoding="utf-8")
+        state_path.write_text(json.dumps({"time": now, "signature": signature}), encoding="utf-8")
         _prune(state_path.parent)
     except OSError:
         return None
-    if previous is not None and now - previous < LAUNCH_WINDOW:
+    if (
+        previous is not None
+        and previous[1] is not None
+        and previous[1] == signature
+        and now - previous[0] < LAUNCH_WINDOW
+    ):
         return _deny(SPLIT_REASON, agy)
     return None
 
@@ -232,4 +277,5 @@ def check(data: dict, state_dir: Path | None = None) -> dict | None:
             return _deny(REASON, False)
     if launches[0][1] != "bkf":
         return None
-    return _check_window(data, agy, state_dir)
+    signature = _launch_signature(segments[launches[0][0]][0])
+    return _check_window(data, agy, state_dir, signature)

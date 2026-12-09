@@ -63,6 +63,7 @@ py-modules = [
     "monitor_guard",
     "navigation_map",
     "orient",
+    "pane_state",
     "read_guard",
     "relink",
     "session_number",

@@ -304,6 +304,80 @@ class LaunchGuardTests(unittest.TestCase):
             with unittest.mock.patch("launch_guard.time.time", return_value=100.0):
                 self.assertIsNone(self._session_call("bkf unit launch agy a.md", state_dir))
 
+    def assertSignatureRefused(self, first, second):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            with unittest.mock.patch("launch_guard.time.time", return_value=100.0) as clock:
+                self.assertIsNone(self._session_call(first, state_dir))
+                clock.return_value = 100.5
+                self.assertSplitBlocked(self._session_call(second, state_dir))
+
+    def assertSignatureAllowed(self, first, second):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            with unittest.mock.patch("launch_guard.time.time", return_value=100.0) as clock:
+                self.assertIsNone(self._session_call(first, state_dir))
+                clock.return_value = 100.5
+                self.assertIsNone(self._session_call(second, state_dir))
+
+    def test_same_agent_model_and_effort_within_window_is_refused(self):
+        self.assertSignatureRefused("bkf unit launch claude a.md", "bkf unit launch claude b.md")
+        self.assertSignatureRefused(
+            "bkf unit launch claude --model sonnet --effort high a.md",
+            "bkf unit launch claude --model sonnet --effort high b.md",
+        )
+
+    def test_another_model_effort_or_agent_within_window_is_allowed(self):
+        self.assertSignatureAllowed(
+            "bkf unit launch claude --model opus a.md",
+            "bkf unit launch claude --model sonnet b.md",
+        )
+        self.assertSignatureAllowed(
+            "bkf unit launch claude --effort low a.md",
+            "bkf unit launch claude --effort high b.md",
+        )
+        self.assertSignatureAllowed("bkf unit launch claude a.md", "bkf unit launch codex b.md")
+        self.assertSignatureAllowed(
+            "bkf unit launch claude a.md b.md",
+            "bkf unit launch claude --model sonnet --effort high c.md",
+        )
+
+    def test_model_before_the_agent_is_read_as_an_option(self):
+        self.assertSignatureRefused(
+            "bkf unit launch --model sonnet claude a.md",
+            "bkf unit launch claude --model sonnet b.md",
+        )
+        self.assertSignatureAllowed(
+            "bkf unit launch --model sonnet claude a.md",
+            "bkf unit launch --model opus claude b.md",
+        )
+
+    def test_equals_form_is_the_same_as_the_separate_form(self):
+        self.assertSignatureRefused("bkf unit launch claude --model=x a.md", "bkf unit launch claude --model x b.md")
+        self.assertSignatureRefused("bkf unit launch claude --model x a.md", "bkf unit launch claude --model=x b.md")
+        self.assertSignatureAllowed("bkf unit launch claude --model=x a.md", "bkf unit launch claude --model=y b.md")
+
+    def test_dir_unit_and_fresh_do_not_change_the_signature(self):
+        self.assertSignatureRefused(
+            "bkf unit launch claude --dir units --fresh a.md",
+            "bkf unit launch claude --unit=u1 b.md",
+        )
+
+    def test_old_numeric_state_file_is_no_previous_call(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            (state_dir / "s1.launch").write_text("100.0\n", encoding="utf-8")
+            with unittest.mock.patch("launch_guard.time.time", return_value=100.5):
+                self.assertIsNone(self._session_call("bkf unit launch claude a.md", state_dir))
+
+    def test_state_file_records_time_and_signature(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            with unittest.mock.patch("launch_guard.time.time", return_value=100.0):
+                self.assertIsNone(self._session_call("bkf unit launch claude --model=sonnet a.md", state_dir))
+            state = json.loads((state_dir / "s1.launch").read_text(encoding="utf-8"))
+            self.assertEqual(state, {"time": 100.0, "signature": ["claude", "sonnet", None]})
+
     def test_non_launch_call_never_touches_state_dir(self):
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = Path(tmp)

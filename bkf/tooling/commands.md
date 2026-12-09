@@ -706,8 +706,9 @@ manage eleven hook groups. Registration targets Claude Code
   Compound openers (`do`, `then`, `{`, `(`) are looked through, and `bash -c`/`eval`
   strings are judged as if written out. Commands that only mention a name (`grep`, `cat`, `echo`)
   and a launcher asked for its help (`-h`, `--help`) are allowed. A second `bkf unit launch`
-  in the same session within 3 seconds of the previous one is also denied, because that is a
-  wave split into several calls of one response; the first call is not stopped.
+  in the same session within 3 seconds of the previous one is also denied when both have the same
+  agent, model and effort, because that is a wave split into several calls of one response; the first
+  call is not stopped. A call with another agent, model or effort within the window is allowed.
   [launch_guard.py](/bkf/tooling/launch_guard.py) owns the check.
   The same hook asks the user (`permissionDecision: ask`) before a `git` command that
   discards work: `branch -D` (or `-d -f`), `worktree remove --force`, `clean`, `reset --hard`
