@@ -17,6 +17,9 @@ from unittest.mock import patch
 
 import bkf_cli
 import bkf_launch
+import claude_harness
+
+HAND = bkf_launch.bkf_command("hand")
 import bkf_store
 import session_prepare
 import session_tmux
@@ -175,19 +178,19 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual((status, error), (0, ""))
         self.assertEqual(
             self.command(),
-            f'claude --name n --permission-mode plan --model opus --effort high "$(cat {shlex.quote(prompt)})"',
+            f'{HAND} --name n --permission-mode plan --model opus --effort high "$(cat {shlex.quote(prompt)})"',
         )
         self.assertEqual(store_files(self.store), [])
 
     def test_claude_command_without_a_prompt(self) -> None:
         self.assertEqual(self.launch("claude", "--dir", str(self.plain))[0], 0)
-        self.assertEqual(self.command(), "claude")
+        self.assertEqual(self.command(), HAND)
 
     def test_remote_control_is_placed_before_model(self) -> None:
         status, _, error = self.launch("claude", "--dir", str(self.plain),
                                        "--permission-mode", "plan", "--remote-control", "--model", "opus")
         self.assertEqual((status, error), (0, ""))
-        self.assertEqual(self.command(), "claude --permission-mode plan --remote-control --model opus")
+        self.assertEqual(self.command(), f"{HAND} --permission-mode plan --remote-control --model opus")
 
     def test_codex_command(self) -> None:
         prompt = self.write("p.md", "Hello\n")
@@ -235,7 +238,7 @@ class LaunchTests(unittest.TestCase):
 
     def test_values_are_shell_quoted(self) -> None:
         self.launch("claude", "--dir", str(self.plain), "--model", "a b;rm", "--name", "x'y")
-        self.assertEqual(self.command(), "claude --name 'x'\"'\"'y' --model 'a b;rm'")
+        self.assertEqual(self.command(), f"{HAND} --name 'x'\"'\"'y' --model 'a b;rm'")
 
     def test_relative_prompt_path_becomes_absolute(self) -> None:
         self.write("rel.md", "Hi\n")
@@ -417,7 +420,7 @@ class LaunchTests(unittest.TestCase):
     def test_the_prompt_file_is_used_by_its_path(self) -> None:
         prompt = self.write("first.md", "Do the thing\n")
         self.launch("claude", "--dir", str(self.plain), "--prompt-file", prompt)
-        self.assertEqual(self.command(), f'claude "$(cat {shlex.quote(prompt)})"')
+        self.assertEqual(self.command(), f'{HAND} "$(cat {shlex.quote(prompt)})"')
 
     def test_composed_prompt_joins_the_task_text_and_roles_in_a_temporary_file(self) -> None:
         prompt = self.write("c.md", "T\n  body line\n")
@@ -445,7 +448,7 @@ class LaunchTests(unittest.TestCase):
     def test_no_composition_flags_leave_the_prompt_untouched(self) -> None:
         prompt = self.write("plain.md", "  Keep me  \n")
         self.launch("claude", "--dir", str(self.plain), "--prompt-file", prompt)
-        self.assertEqual(self.command(), f'claude "$(cat {shlex.quote(prompt)})"')
+        self.assertEqual(self.command(), f'{HAND} "$(cat {shlex.quote(prompt)})"')
 
     def test_composition_usage_errors_write_nothing(self) -> None:
         cases = [
@@ -525,8 +528,8 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(
             self.command(),
             f"trap : INT; {prepare}; "
-            f'if [ -f {notice} ]; then claude "$(cat {copy})\n\n$(cat {notice})"; '
-            f'else claude "$(cat {copy})"; fi',
+            f'if [ -f {notice} ]; then {HAND} "$(cat {copy})\n\n$(cat {notice})"; '
+            f'else {HAND} "$(cat {copy})"; fi',
         )
         self.assertEqual(store_files(self.store), [session_prepare.notice_path(self.store, repo)])
 
@@ -585,13 +588,13 @@ class LaunchTests(unittest.TestCase):
                 status, _, error = self.launch("claude", "--dir", str(directory), "--prompt-file", prompt,
                                                *options)
                 self.assertEqual((status, error), (0, ""))
-                self.assertEqual(self.command(), f'claude "$(cat {shlex.quote(prompt)})"')
+                self.assertEqual(self.command(), f'{HAND} "$(cat {shlex.quote(prompt)})"')
                 self.assertEqual(store_files(self.store), [])
 
     def test_no_prepare_without_a_prompt_or_declaration_writes_nothing(self) -> None:
         status, _, error = self.launch("claude", "--dir", str(self.repo))
         self.assertEqual((status, error), (0, ""))
-        self.assertEqual(self.command(), "claude")
+        self.assertEqual(self.command(), HAND)
         self.assertEqual(store_files(self.store), [])
 
     def test_a_worktree_of_a_declared_repository_prepares_in_the_worktree(self) -> None:
@@ -636,8 +639,8 @@ class LaunchTests(unittest.TestCase):
         )
         self.assertEqual(
             command("claude", "--dir", "/d"),
-            'if [ -f /s/prepare-notice.md ]; then claude "$(cat /s/prepare-notice.md)"; '
-            "else claude; fi",
+            f'if [ -f /s/prepare-notice.md ]; then {HAND} "$(cat /s/prepare-notice.md)"; '
+            f"else {HAND}; fi",
         )
         self.assertEqual(
             command("agy", "--dir", "/d", prompt="/s/p.md"),
@@ -702,6 +705,14 @@ class RealTmuxLaunchTests(unittest.TestCase):
             time.sleep(0.1)
         self.fail("the fake agent did not run")
 
+    def prompt_arguments(self, agent: str, record: dict) -> list[str]:
+        argv = record["argv"]
+        if agent != "claude":
+            return argv
+        harness = claude_harness.arguments(Path(record["cwd"]))
+        self.assertEqual(argv[:len(harness)], harness)
+        return argv[len(harness):]
+
     def test_worktree_new_runs_in_its_worktree_and_plain_runs_in_dir(self) -> None:
         prompt = self.root / "prompt.md"
         text = "line one\n'quoted' $HOME `tick` \"double\"\nlast line\n"
@@ -710,7 +721,7 @@ class RealTmuxLaunchTests(unittest.TestCase):
         result = self.launch_json("claude", "--dir", str(self.repo), "--prompt-file", str(prompt),
                                   "--worktree", "new", "--title", "Real run")
         record = self.wait_for_record()
-        self.assertEqual(record["argv"], [text.rstrip("\n")])
+        self.assertEqual(self.prompt_arguments("claude", record), [text.rstrip("\n")])
         self.assertEqual(record["cwd"], result["worktree"])
         self.assertTrue(result["worktree"].startswith(str(self.repo)))
 
@@ -774,7 +785,7 @@ class RealTmuxLaunchTests(unittest.TestCase):
                            check=True, capture_output=True)
         record = self.wait_for_record()
         notice = session_prepare.notice_path(self.store, repo)
-        argv = record["argv"]
+        argv = self.prompt_arguments(agent, record)
         parts = [] if prompt is None else [prompt.rstrip("\n")]
         if outcome == "success":
             self.assertFalse(notice.exists())

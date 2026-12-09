@@ -11,6 +11,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import claude_harness
+
 
 TOOLING = Path(__file__).resolve().parents[1]
 CLI = TOOLING / "bkf_cli.py"
@@ -610,7 +612,7 @@ class BkfUnitTests(unittest.TestCase):
         self.assertEqual(args[args.index("--model") + 1], "haiku")
         self.assertEqual(args[args.index("--effort") + 1], "medium")
         self.assertEqual(args[args.index("--permission-mode") + 1], "dontAsk")
-        self.assertEqual(args[args.index("--allowedTools") + 1], "Bash")
+        self.assertEqual(args[args.index("--allowedTools") + 1], ",".join(claude_harness.TOOLS))
         self.assertIn("--system-prompt", args)
         self.assertIn("--strict-mcp-config", args)
         self.assertNotIn("--resume", args)

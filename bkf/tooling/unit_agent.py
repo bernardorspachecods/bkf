@@ -246,7 +246,7 @@ class ClaudeBackend(Backend):
             "--model", request.model,
             "--effort", request.effort,
             "--permission-mode", "dontAsk",
-            "--allowedTools", "Bash",
+            "--allowedTools", ",".join(claude_harness.TOOLS),
         ])
         argv.extend(claude_harness.arguments(request.directory, extra_settings=_CLAUDE_SANDBOX))
         return argv, True

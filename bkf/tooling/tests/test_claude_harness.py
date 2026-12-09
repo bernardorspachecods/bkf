@@ -86,7 +86,7 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(arguments[0], "--system-prompt")
         self.assertEqual(arguments[1], claude_harness.system_prompt(self.folder))
         self.assertEqual(arguments[2:], [
-            "--tools", "Bash", "--strict-mcp-config", "--settings",
+            "--tools", "Bash,Read", "--strict-mcp-config", "--settings",
             arguments[-1],
         ])
         self.assertEqual(arguments.count("--settings"), 1)

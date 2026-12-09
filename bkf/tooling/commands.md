@@ -1393,7 +1393,7 @@ prompt and a blank line, or alone without a prompt. The shell reads the file, so
 the notice text is never evaluated. Text typed into the window while the
 preparation runs reaches the agent only when it opens, or is lost.
 
-**Command.** Claude: `claude [--name N] [--permission-mode P] [--remote-control] [--model M] [--effort E] "$(cat '<prompt>')"`.
+**Command.** Claude: `bkf hand [--name N] [--permission-mode P] [--remote-control] [--model M] [--effort E] "$(cat '<prompt>')"`.
 Codex: `codex [-m M] [-c 'model_reasoning_effort="E"'] "$(cat '<prompt>')"`.
 agy: `agy [--remote-control] [--model M] [--effort E] -i="$(cat '<prompt>')"`.
 Each value is shell-quoted. The prompt is expanded by the window's shell, because a
@@ -1434,7 +1434,7 @@ that session's iTerm2 window forward before a launch.
 `bkf hand [claude arguments...]` replaces the process with `claude`, started with the bkfhand
 harness: the system prompt in [system.md](/bkfhand/system.md) followed by an index of the
 skills under `~/.claude/skills` and `<cwd>/.claude/skills` (those with
-`disable-model-invocation: true` are left out), `--tools Bash`, `--strict-mcp-config`, and
+`disable-model-invocation: true` are left out), `--tools Bash,Read`, `--strict-mcp-config`, and
 settings that turn off git instructions and commit or PR attribution and disable the plugins
 enabled in the user's `settings.json`. Every argument after `hand` goes to `claude` unchanged,
 `--help` included. The harness sets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` and

@@ -265,16 +265,19 @@ def _prompt_path(args: argparse.Namespace, text: str | None) -> str | None:
     return path
 
 
-def _prepare_command(directory: str) -> str:
+def bkf_command(*arguments: str) -> str:
     cli = str(Path(__file__).resolve().with_name("bkf_cli.py"))
-    words = (sys.executable, cli, "prepare", "--dir", directory)
-    return " ".join(shlex.quote(word) for word in words)
+    return " ".join(shlex.quote(word) for word in (sys.executable, cli, *arguments))
+
+
+def _prepare_command(directory: str) -> str:
+    return bkf_command("prepare", "--dir", directory)
 
 
 def _command(args: argparse.Namespace, prompt_path: str | None, notice: str | None = None) -> str:
     quote = shlex.quote
     if args.agent == "claude":
-        parts = ["claude"]
+        parts = [bkf_command("hand")]
         if args.name is not None:
             parts += ["--name", quote(args.name)]
         if args.permission_mode is not None:

@@ -52,7 +52,7 @@ class ClaudeBackendTests(unittest.TestCase):
         self.assertTrue(uses_stdin)
         self.assertEqual(argv[:5], ["claude", "-p", "--output-format", "stream-json", "--verbose"])
         self.assertEqual(argv[5:13], [
-            "--model", "haiku", "--effort", "high", "--permission-mode", "dontAsk", "--allowedTools", "Bash",
+            "--model", "haiku", "--effort", "high", "--permission-mode", "dontAsk", "--allowedTools", "Bash,Read",
         ])
         harness = claude_harness.arguments("/d", extra_settings=agent._CLAUDE_SANDBOX)
         self.assertEqual(argv[13:], harness)

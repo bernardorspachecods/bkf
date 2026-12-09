@@ -10,6 +10,7 @@ REPOSITORY = pathlib.Path(__file__).resolve().parents[2]
 SYSTEM_PROMPT_PATH = REPOSITORY / "bkfhand" / "system.md"
 INDEX_HEADING = "<skills>\nInstructions kept for particular kinds of task, one file each. Read the file when your task matches its description."
 BASE_SETTINGS = {"includeGitInstructions": False, "attribution": {"commit": "", "pr": ""}}
+TOOLS = ("Bash", "Read")
 HARNESS_ENVIRONMENT = {"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
 
 
@@ -81,7 +82,7 @@ def arguments(cwd, extra_settings: dict | None = None) -> list[str]:
     _merge(settings, extra_settings or {})
     return [
         "--system-prompt", system_prompt(cwd),
-        "--tools", "Bash",
+        "--tools", ",".join(TOOLS),
         "--strict-mcp-config",
         "--settings", json.dumps(settings),
     ]

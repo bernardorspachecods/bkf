@@ -1,6 +1,6 @@
 ---
 bkf: document
-description: "Owns bkfhand, the minimal way BKF starts Claude Code, interactive or as a delegated agent: Bash only, the BKF hooks and an index of the skills, on the user's Claude plan. Holds why it is built this way, what it gives up, and what is still to change in the BKF tools for it."
+description: "Owns bkfhand, the minimal way BKF starts Claude Code, interactive or as a delegated agent: Bash and Read only, the BKF hooks and an index of the skills, on the user's Claude plan. Holds why it is built this way, what it gives up, and what is still to change in the BKF tools for it."
 tags: [bkfhand, claude-code, harness]
 ---
 
@@ -14,7 +14,8 @@ is passed on.
   of the skills the model may invoke on its own.
   [claude_harness.py](/bkf/tooling/claude_harness.py) defines what is sent,
   once, for both uses: `bkf hand` (and the [bkfhand](/bkfhand/bkfhand) script
-  that calls it) for an interactive session, and `bkf unit launch claude` for a
+  that calls it, and `bkf launch claude`, which opens sessions such as a
+  handoff) for an interactive session, and `bkf unit launch claude` for a
   delegated agent.
 - [tools/snapshot.sh](/bkfhand/tools/snapshot.sh) writes what `claude` and
   `bkfhand` send before the first reply, side by side, from a local capture
@@ -39,8 +40,9 @@ command with flags, settings and environment variables.
 
 - Claude Code's git and pull request instructions, and the co-author line in
   commits.
-- The `Read`, `Edit` and `Write` tools: no diffs in the terminal, no images,
-  and the hooks matched on `Edit|Write` do not fire. The `stop` hook still
+- The `Edit` and `Write` tools: no diffs in the terminal, and the hooks
+  matched on `Edit|Write` do not fire. `Read` stays, so the model can see
+  images. The `stop` hook still
   checks the files changed since the session's git snapshot.
 - Automatic updates of Claude Code inside its sessions, and Claude Code's
   feature flags. Plain `claude` still updates the shared binary.
