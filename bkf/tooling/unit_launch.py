@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import unit_review
+import unit_session
 from bkf_common import DECLARATION_NAME
 from unit_agent import STALLED_EXIT, AgentRequest, get_backend, stall_seconds
 from unit_bridge import porteiro
@@ -130,6 +131,25 @@ def _previous_problems(unit_dir: Path) -> str | None:
     return text if text.strip() else None
 
 
+def _resume_id(unit_dir: Path, number: int, agent: str, checkout: str) -> str | None:
+    if _previous_problems(unit_dir) is None:
+        return None
+    launches = unit_dir / "launches"
+    earlier = sorted(
+        (
+            int(path.name)
+            for path in launches.iterdir()
+            if path.is_dir() and path.name.isdigit() and int(path.name) < number
+        ),
+        reverse=True,
+    )
+    for earlier_number in earlier:
+        session = launches / str(earlier_number) / "session.json"
+        if session.is_file():
+            return unit_session.load(session, agent, checkout)
+    return None
+
+
 def _has_bridge(checkout: str, base_file: Path) -> bool:
     base_sha = base_file.read_text(encoding="utf-8").strip()
     if not base_sha:
@@ -155,6 +175,46 @@ def _append_section(text: str, section: str) -> str:
     return text + section
 
 
+def _problems_section(unit_dir: Path) -> str | None:
+    problems = _previous_problems(unit_dir)
+    if problems is None:
+        return None
+    if not problems.endswith("\n"):
+        problems += "\n"
+    return f"\n## Previous review problems\n\n{problems}"
+
+
+def _gate_section() -> str:
+    return (
+        "\n## Gate receipt\n\n"
+        "Run the unit's whole gate with `.plan-porteiro/ponte gate` as your last step, after your final edit.\n"
+        "It runs outside your sandbox and writes the proof the reviewer uses instead of running the gate again.\n"
+        "Any edit after it makes that proof stale, so run it again then.\n"
+    )
+
+
+def _bridge_section() -> str:
+    return (
+        "\n## Command bridge\n\n"
+        "Some commands cannot run in your sandbox, such as those that need a local database or the network.\n"
+        "Ask for them with `.plan-porteiro/ponte pnpm <script> [args...]`; it runs outside the sandbox and returns output and exit code.\n"
+        "Only pnpm scripts listed in the repository's `bkf.json` are allowed, and a script you changed is refused.\n"
+        "Pass arguments, not shell syntax.\n"
+        "Run the checks named in the brief this way before you finish, and fix what fails.\n"
+    )
+
+
+def _append_review_sections(text: str, unit_dir: Path, has_gate: bool, has_bridge: bool) -> str:
+    problems = _problems_section(unit_dir)
+    if problems is not None:
+        text = _append_section(text, problems)
+    if has_gate:
+        text = _append_section(text, _gate_section())
+    if has_bridge:
+        text = _append_section(text, _bridge_section())
+    return text
+
+
 def _build_prompt(
     brief_path: Path,
     unit_dir: Path,
@@ -170,29 +230,7 @@ def _build_prompt(
         "It says how to work inside the brief and what to verify before you hand over.\n"
     )
     text = _append_section(text, role)
-    problems = _previous_problems(unit_dir)
-    if problems is not None:
-        if not problems.endswith("\n"):
-            problems += "\n"
-        text = _append_section(text, f"\n## Previous review problems\n\n{problems}")
-    if has_gate:
-        text = _append_section(
-            text,
-            "\n## Gate receipt\n\n"
-            "Run the unit's whole gate with `.plan-porteiro/ponte gate` as your last step, after your final edit.\n"
-            "It runs outside your sandbox and writes the proof the reviewer uses instead of running the gate again.\n"
-            "Any edit after it makes that proof stale, so run it again then.\n",
-        )
-    if has_bridge:
-        text = _append_section(
-            text,
-            "\n## Command bridge\n\n"
-            "Some commands cannot run in your sandbox, such as those that need a local database or the network.\n"
-            "Ask for them with `.plan-porteiro/ponte pnpm <script> [args...]`; it runs outside the sandbox and returns output and exit code.\n"
-            "Only pnpm scripts listed in the repository's `bkf.json` are allowed, and a script you changed is refused.\n"
-            "Pass arguments, not shell syntax.\n"
-            "Run the checks named in the brief this way before you finish, and fix what fails.\n",
-        )
+    text = _append_review_sections(text, unit_dir, has_gate, has_bridge)
     prompt_path = launch_dir / "brief.md"
     prompt_path.write_text(text, encoding="utf-8")
     try:
@@ -200,6 +238,17 @@ def _build_prompt(
     except (InjectionError, OSError) as error:
         raise RunError(str(error)) from error
     return prompt_path
+
+
+def _build_continuation(unit_dir: Path, launch_dir: Path, has_gate: bool, has_bridge: bool) -> Path:
+    text = (
+        "The reviewer sent the work back. The brief and the role guide still apply, "
+        "and the problems the reviewer found are below."
+    )
+    text = _append_review_sections(text, unit_dir, has_gate, has_bridge)
+    path = launch_dir / "continuation.md"
+    path.write_text(text, encoding="utf-8")
+    return path
 
 
 def _write_diffstat(checkout: str, base_file: Path, diffstat_path: Path) -> None:
@@ -227,6 +276,7 @@ def _run_agent(
     launch_dir: Path,
     env: dict[str, str],
     busy: Callable[[], bool] | None = None,
+    resume_id: str | None = None,
 ) -> tuple[int, bool]:
     events_path = launch_dir / "events.jsonl"
     stderr_path = launch_dir / "stderr.log"
@@ -242,6 +292,7 @@ def _run_agent(
         tier=unit_review.codex_tier(),
         last_message=str(last_message_path),
         prompt_text=prompt_text,
+        resume_id=resume_id,
     ))
 
     stdin_ctx = prompt_path.open("rb") if uses_stdin else contextlib.nullcontext(subprocess.DEVNULL)
@@ -276,18 +327,19 @@ def run_launch(
     notes,
     model: str | None = None,
     effort: str | None = None,
+    fresh: bool = False,
 ) -> int:
-    code, launch_dir = _launch(agent, brief, unit_dir, checkout, notes, model, effort)
+    code, launch_dir = _launch(agent, brief, unit_dir, checkout, notes, model, effort, fresh)
     print(f"launch: {launch_dir}")
     print(f"exit: {code}")
     return code
 
 
 def run_wave(agent: str, units: list[tuple[str | Path, Path, str, object]], model: str | None = None,
-             effort: str | None = None) -> int:
+             effort: str | None = None, fresh: bool = False) -> int:
     with ThreadPoolExecutor(max_workers=len(units)) as pool:
         futures = [
-            pool.submit(_launch, agent, brief, unit_dir, checkout, notes, model, effort)
+            pool.submit(_launch, agent, brief, unit_dir, checkout, notes, model, effort, fresh)
             for brief, unit_dir, checkout, notes in units
         ]
     failed = False
@@ -312,6 +364,7 @@ def _launch(
     notes,
     model: str | None,
     effort: str | None,
+    fresh: bool = False,
 ) -> tuple[int, Path]:
     brief_path = Path(brief)
     if not brief_path.is_file():
@@ -336,6 +389,12 @@ def _launch(
         has_gate=bool(commands),
         has_bridge=has_bridge,
     )
+    identifier = None if fresh else _resume_id(unit_dir, number, agent, checkout)
+    continuation_path = (
+        _build_continuation(unit_dir, launch_dir, has_gate=bool(commands), has_bridge=has_bridge)
+        if identifier
+        else None
+    )
 
     env = os.environ.copy()
     env["BKF_DELEGATED"] = "1"
@@ -356,11 +415,30 @@ def _launch(
     )
 
     busy = _bridge_busy(checkout) if (commands or has_bridge) else None
-    with bridge_ctx:
-        code, stalled = _run_agent(agent, model, effort, checkout, prompt_path, launch_dir, env, busy)
+    events_path = launch_dir / "events.jsonl"
+    outcome = {"stalled": False}
 
+    def run(resume_id: str | None) -> int:
+        code, outcome["stalled"] = _run_agent(
+            agent, model, effort, checkout,
+            continuation_path if resume_id else prompt_path,
+            launch_dir, env, busy, resume_id,
+        )
+        return code
+
+    with bridge_ctx:
+        code, resumed = unit_session.resume_or_start(
+            run, identifier, backend_class, events_path, notes.note, f"launch {number}",
+        )
+
+    unit_session.save(
+        launch_dir / "session.json", agent, checkout,
+        backend.session_id(events_path) or (identifier if resumed else None),
+    )
     (launch_dir / "exit").write_text(f"{code}\n", encoding="utf-8")
     _write_diffstat(checkout, unit_dir / "base", launch_dir / "diffstat.txt")
     note = f"launch {number}: {agent} {model} {effort} exit={code}"
-    notes.note(note + (" stalled" if stalled else ""))
+    if resumed:
+        note += f" resumed {identifier}"
+    notes.note(note + (" stalled" if outcome["stalled"] else ""))
     return code, launch_dir

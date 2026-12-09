@@ -82,7 +82,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [bkf_unit.py](/bkf/tooling/bkf_unit.py) — Implements the `bkf unit` driver; the `unit_*` modules hold its gate, receipt, worktree, bridge, prepare, and agent parts.
 - [unit_launch.py](/bkf/tooling/unit_launch.py) — Implements `bkf unit launch`: builds the launch prompt, runs `agy` or `codex` with bridge support, and records launch artifacts.
 - [unit_agent.py](/bkf/tooling/unit_agent.py) — Open it to add an agent or change one's defaults or commands: `BACKENDS` is the one registry of agents.
-- [unit_session.py](/bkf/tooling/unit_session.py) — Holds the agent session record and the resume policy: loads and saves the session id per backend and directory, and retries a lost resume before starting a new session.
+- [unit_session.py](/bkf/tooling/unit_session.py) — Open it when an agent is not resumed, or resumed when it should start anew.
 - [session_tmux.py](/bkf/tooling/session_tmux.py) — Opens a window in tmux, iTerm2 or Terminal.app, grouped by repository, and names each repository's session; open it when a window lands in the wrong place.
 - [session_worktree.py](/bkf/tooling/session_worktree.py) — Creates or reuses the git worktree of a task under the main checkout's `.claude/worktrees` and records it on the task.
 - [session_prepare.py](/bkf/tooling/session_prepare.py) — Implements `bkf prepare`; open it when a folder is not prepared, is prepared again, or leaves a notice.

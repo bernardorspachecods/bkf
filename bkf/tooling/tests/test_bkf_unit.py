@@ -54,6 +54,9 @@ if os.environ.get("FAKE_BARRIER"):
         time.sleep(0.1)
     else:
         sys.exit(9)
+resuming = "--conversation" in args
+if not (resuming and os.environ.get("FAKE_SILENT_RESUME")):
+    print(json.dumps({"event": "init", "conversation_id": os.environ.get("FAKE_SESSION_ID", "conv-1")}))
 print(json.dumps({"event": "step", "data": "working"}))
 print(json.dumps({"event": "result", "result": {"status": "ERROR", "response": "ignored"}}))
 print(json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "agy done\\n"}}))
@@ -70,7 +73,10 @@ count = len(list(state.glob("codex-args-*.json"))) + 1
 (state / f"codex-stdin-{count}.md").write_text(sys.stdin.read(), encoding="utf-8")
 out_path = pathlib.Path(args[args.index("-o") + 1])
 out_path.write_text("codex done\\n", encoding="utf-8")
-print(json.dumps({"type": "thread.started", "thread_id": "t-1"}))
+resuming = "resume" in args
+if not (resuming and os.environ.get("FAKE_SILENT_RESUME")):
+    print(json.dumps({"type": "thread.started", "thread_id": os.environ.get("FAKE_SESSION_ID", "t-1")}))
+    print(json.dumps({"type": "turn.started"}))
 sys.exit(int(os.environ.get("FAKE_EXIT_CODE", "0")))
 """
 
@@ -380,6 +386,152 @@ class BkfUnitTests(unittest.TestCase):
         self.assertIn("fix it", brief2)
         ponte_res2 = json.loads((self.state / "ponte-gate-2.json").read_text(encoding="utf-8"))
         self.assertEqual(ponte_res2["returncode"], 0, ponte_res2)
+
+    def _review_back(self, verdict: str = "back") -> None:
+        self.assertEqual(self.run_bkf_unit("check", "--gate-only").returncode, 0)
+        result = subprocess.run(
+            [sys.executable, str(CLI), "unit", "verdict", str(self.brief), verdict, "--dir", str(self.out)]
+            + (["--note", "fix the thing"] if verdict == "back" else []),
+            cwd=self.repo, capture_output=True, text=True, env=self.env, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def _print_arg(self, count: int) -> str:
+        args = json.loads((self.state / f"agy-args-{count}.json").read_text(encoding="utf-8"))
+        return [a for a in args if a.startswith("--print=")][0]
+
+    def _codex_args(self, count: int) -> list[str]:
+        return json.loads((self.state / f"codex-args-{count}.json").read_text(encoding="utf-8"))
+
+    def _status_last(self) -> str:
+        return (self.out / "unit" / "status.log").read_text(encoding="utf-8").splitlines()[-1]
+
+    def _start_unit(self, agent: str) -> None:
+        self.install_fake("agy", _FAKE_AGY)
+        self.install_fake("codex", _FAKE_CODEX)
+        self.brief.write_text("## Result\nDo work.\n", encoding="utf-8")
+        self.assertEqual(self.run_bkf_unit("begin").returncode, 0)
+        result = self.run_bkf_unit("launch", agent)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_first_launch_writes_session_json(self) -> None:
+        self._start_unit("agy")
+        session = json.loads((self.out / "unit" / "launches" / "1" / "session.json").read_text(encoding="utf-8"))
+        self.assertEqual(session["backend"], "agy")
+        self.assertEqual(session["id"], "conv-1")
+
+        self.env["FAKE_SESSION_ID"] = "t-9"
+        shutil.rmtree(self.out)
+        self.assertEqual(self.run_bkf_unit("begin").returncode, 0)
+        self.assertEqual(self.run_bkf_unit("launch", "codex").returncode, 0)
+        session = json.loads((self.out / "unit" / "launches" / "1" / "session.json").read_text(encoding="utf-8"))
+        self.assertEqual((session["backend"], session["id"]), ("codex", "t-9"))
+
+    def test_back_round_resumes_agy_with_the_continuation(self) -> None:
+        self._start_unit("agy")
+        self._review_back()
+        result = self.run_bkf_unit("launch", "agy")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        agy_args = json.loads((self.state / "agy-args-2.json").read_text(encoding="utf-8"))
+        self.assertEqual(agy_args[agy_args.index("--conversation") + 1], "conv-1")
+        launch2 = self.out / "unit" / "launches" / "2"
+        continuation = (launch2 / "continuation.md").read_text(encoding="utf-8")
+        self.assertEqual(self._print_arg(2), "--print=" + continuation)
+        self.assertIn("## Previous review problems", continuation)
+        self.assertIn("fix the thing", continuation)
+        self.assertNotIn("Do work.", continuation)
+        self.assertNotIn("Do work.", self._print_arg(2))
+        self.assertTrue(self._status_last().endswith(
+            "launch 2: agy gemini-4-hydrogen-medium medium exit=0 resumed conv-1"), self._status_last())
+        session = json.loads((launch2 / "session.json").read_text(encoding="utf-8"))
+        self.assertEqual(session["id"], "conv-1")
+
+    def test_back_round_resumes_codex_with_the_continuation_on_stdin(self) -> None:
+        self._start_unit("codex")
+        self._review_back()
+        result = self.run_bkf_unit("launch", "codex")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        args = self._codex_args(2)
+        self.assertEqual(args[args.index("resume") + 1:][-2:], ["t-1", "-"])
+        launch2 = self.out / "unit" / "launches" / "2"
+        continuation = (launch2 / "continuation.md").read_text(encoding="utf-8")
+        self.assertEqual((self.state / "codex-stdin-2.md").read_text(encoding="utf-8"), continuation)
+        self.assertNotIn("Do work.", continuation)
+        self.assertTrue(self._status_last().endswith("exit=0 resumed t-1"), self._status_last())
+
+    def test_fresh_flag_back_round_starts_a_new_session(self) -> None:
+        self._start_unit("agy")
+        self._review_back()
+        result = self.run_bkf_unit("launch", "agy", "--fresh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        args = json.loads((self.state / "agy-args-2.json").read_text(encoding="utf-8"))
+        self.assertNotIn("--conversation", args)
+        brief2 = (self.out / "unit" / "launches" / "2" / "brief.md").read_text(encoding="utf-8")
+        self.assertEqual(self._print_arg(2), "--print=" + brief2)
+        self.assertFalse((self.out / "unit" / "launches" / "2" / "continuation.md").exists())
+        self.assertNotIn("resumed", self._status_last())
+
+    def test_other_backend_back_round_starts_a_new_session(self) -> None:
+        self._start_unit("agy")
+        self._review_back()
+        result = self.run_bkf_unit("launch", "codex")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        self.assertNotIn("resume", self._codex_args(1))
+        brief2 = (self.out / "unit" / "launches" / "2" / "brief.md").read_text(encoding="utf-8")
+        self.assertEqual((self.state / "codex-stdin-1.md").read_text(encoding="utf-8"), brief2)
+        self.assertNotIn("resumed", self._status_last())
+
+    def test_pass_verdict_starts_a_new_session(self) -> None:
+        self._start_unit("agy")
+        self._review_back("pass")
+        result = self.run_bkf_unit("launch", "agy")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        args = json.loads((self.state / "agy-args-2.json").read_text(encoding="utf-8"))
+        self.assertNotIn("--conversation", args)
+        self.assertFalse((self.out / "unit" / "launches" / "2" / "continuation.md").exists())
+
+    def test_resume_that_fails_before_starting_falls_back_to_a_new_session(self) -> None:
+        self._start_unit("agy")
+        self._review_back()
+        self.env["FAKE_EXIT_CODE"] = "7"
+        self.env["FAKE_SILENT_RESUME"] = "1"
+        result = self.run_bkf_unit("launch", "agy")
+        self.assertEqual(result.returncode, 7, result.stderr)
+
+        for count in (2, 3):
+            args = json.loads((self.state / f"agy-args-{count}.json").read_text(encoding="utf-8"))
+            self.assertEqual(args[args.index("--conversation") + 1], "conv-1")
+        fallback = json.loads((self.state / "agy-args-4.json").read_text(encoding="utf-8"))
+        self.assertNotIn("--conversation", fallback)
+        brief2 = (self.out / "unit" / "launches" / "2" / "brief.md").read_text(encoding="utf-8")
+        self.assertEqual(self._print_arg(4), "--print=" + brief2)
+
+        status = (self.out / "unit" / "status.log").read_text(encoding="utf-8")
+        self.assertIn("launch 2: resuming the conversation conv-1 failed (attempt 1 of 2); trying again", status)
+        self.assertIn("launch 2: the conversation conv-1 could not be resumed; starting a new one", status)
+        self.assertTrue(self._status_last().endswith("launch 2: agy gemini-4-hydrogen-medium medium exit=7"),
+                        self._status_last())
+
+    def test_codex_resume_that_fails_before_starting_falls_back(self) -> None:
+        self._start_unit("codex")
+        self._review_back()
+        self.env["FAKE_EXIT_CODE"] = "7"
+        self.env["FAKE_SILENT_RESUME"] = "1"
+        result = self.run_bkf_unit("launch", "codex")
+        self.assertEqual(result.returncode, 7, result.stderr)
+
+        for count in (2, 3):
+            self.assertIn("resume", self._codex_args(count))
+        self.assertNotIn("resume", self._codex_args(4))
+        brief2 = (self.out / "unit" / "launches" / "2" / "brief.md").read_text(encoding="utf-8")
+        self.assertEqual((self.state / "codex-stdin-4.md").read_text(encoding="utf-8"), brief2)
+        status = (self.out / "unit" / "status.log").read_text(encoding="utf-8")
+        self.assertIn("launch 2: the conversation t-1 could not be resumed; starting a new one", status)
 
     def test_launch_bridge_detection_requires_bkf_json(self) -> None:
         self.install_fake("agy", _FAKE_AGY)

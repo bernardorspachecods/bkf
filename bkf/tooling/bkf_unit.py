@@ -645,9 +645,10 @@ def launch(args):
 
     if len(units) == 1:
         brief, unit_dir, checkout, notes = units[0]
-        code = unit_launch.run_launch(args.agent, brief, unit_dir, checkout, notes, model=args.model, effort=args.effort)
+        code = unit_launch.run_launch(args.agent, brief, unit_dir, checkout, notes, model=args.model,
+                                      effort=args.effort, fresh=args.fresh)
     else:
-        code = unit_launch.run_wave(args.agent, units, model=args.model, effort=args.effort)
+        code = unit_launch.run_wave(args.agent, units, model=args.model, effort=args.effort, fresh=args.fresh)
     _next(" ; ".join("bkf unit check {0} --gate-only".format(Path(brief).resolve()) for brief in args.brief))
     return code
 
@@ -839,6 +840,8 @@ def _parser(prog):
         elif name == "launch":
             sub.add_argument("--model", help="model for the implementation agent")
             sub.add_argument("--effort", help="reasoning effort for the implementation agent")
+            sub.add_argument("--fresh", action="store_true",
+                             help="start a new agent session even on a back round")
         elif name == "wave":
             sub.add_argument("--name", help="name of the wave unit and its brief (default: wave-N, one more than the "
                                             "highest wave-N.md beside the first brief)")

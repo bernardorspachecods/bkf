@@ -1164,11 +1164,12 @@ with subcommands `begin`, `gate`, `check`,
 `worktree`, `integrate`, `discard`, `verdict` and `launch`. Each subcommand does what its one
 line of `bkf unit --help` says. Exit codes: `0` pass, `1` back, `2` escalate, `3` error.
 `--dir` defaults to `<plan>/units` for a brief in `<plan>/briefs/`. `verdict` records the
-coordinator's decision on the latest round. Each subcommand's last output line is `next:`, the step to take. `bkf unit launch <agy|codex> <brief>... [--dir DIR] [--unit NAME] [--model MODEL] [--effort EFFORT]`
+coordinator's decision on the latest round. Each subcommand's last output line is `next:`, the step to take. `bkf unit launch <agy|codex> <brief>... [--dir DIR] [--unit NAME] [--model MODEL] [--effort EFFORT] [--fresh]`
 launches a delegated `agy` or `codex` implementer after `begin` or `worktree`; given several
 briefs, it runs their agents in parallel, each in its own worktree, ends when all have, prints
 `<unit>: exit <code>, launch <folder>` per unit and exits 1 when any agent failed (3 on an error). It records runs
-under `<unit>/launches/<N>/`, appends prior `problems.md` on `back` retries, ends an agent that writes nothing for `BKF_AGENT_STALL_TIMEOUT` seconds (default 1200, while no bridge request runs) with exit 124 noted `stalled`, and sets up
+under `<unit>/launches/<N>/`. A `back` round resumes the agent session of the unit's previous launch and sends only a short continuation with the
+problems, the gate receipt and the command bridge notes. It starts a new session with the brief instead when no earlier launch recorded a session for the same backend and checkout, when the resume fails before starting, or with `--fresh` (start a new agent session even on a back round). It appends prior `problems.md` on `back` retries, ends an agent that writes nothing for `BKF_AGENT_STALL_TIMEOUT` seconds (default 1200, while no bridge request runs) with exit 124 noted `stalled`, and sets up
 `.plan-porteiro/ponte` for gates and the `bkf.json` bridge. Give brief paths as absolute paths, because
 implementers run `gate` from their worktree. The flow itself is in the skill's
 `conversation-run.md`. `bkf unit wave <brief>... [--dir DIR] [--name NAME]` integrates a passed wave of units into the current checkout in one call, writes the wave's brief and unit folder, and exits 0 when every unit integrated cleanly, 1 at the first unit with conflicts, or 3 when refused (a unit has no worktree from this checkout or its latest verdict is not `pass`) or on error. After a conflict stop, resolve the markers and rerun the `next:` command: the rerun reuses the same wave unit and integrates the rest without rewriting the brief.
