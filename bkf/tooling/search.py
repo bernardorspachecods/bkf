@@ -1070,29 +1070,6 @@ def _render(hits: list[DocumentHit], *, full: bool = False, max_chars: int = OUT
     return "\n".join(blocks) + ("\n" if blocks else "")
 
 
-def search_bundle(
-    root: Path, question: str, *, limit: int, scope: Path | None = None, heading: str | None = None,
-    tags: list[str] | None = None, unique_paths: bool = False,
-    on_document_error: Callable[[str], None] | None = None,
-) -> list[tuple[Section, float]]:
-    if limit < 1:
-        return []
-    ranked = rank_passages(root, question, scope=scope, heading=heading, tags=tags,
-                           on_document_error=on_document_error)
-    selected: list[RankedPassage] = []
-    seen: set[str] = set()
-    for hit in ranked:
-        if unique_paths and hit.section.path in seen:
-            continue
-        seen.add(hit.section.path)
-        selected.append(hit)
-        if len(selected) >= limit:
-            break
-    phrases = _expansions(question, _vocabularies(root))
-    sections = _preview_sections([hit.section for hit in selected], question, phrases)
-    return [(section, -hit.score) for section, hit in zip(sections, selected)]
-
-
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.limit < 1:

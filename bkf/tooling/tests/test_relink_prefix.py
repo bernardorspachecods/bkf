@@ -1,13 +1,13 @@
 import unittest
 
-from relink import prefix_markdown_links
+from relink import prefix_markdown_links_counted
 
 EXISTS_NONE = lambda path: False  # noqa: E731
 EXISTS_ALL = lambda path: True  # noqa: E731
 
 
 def prefixed(text: str, exists=EXISTS_NONE, prefix: str = "bkf") -> str:
-    return prefix_markdown_links(text, prefix, exists)
+    return prefix_markdown_links_counted(text, prefix, exists)[0]
 
 
 class PrefixMarkdownLinksTests(unittest.TestCase):

@@ -576,7 +576,7 @@ class PersistentIndexTests(unittest.TestCase):
             root = self.make_root(Path(directory))
             (root / "untracked.md").write_text("plain text", encoding="utf-8")
             (root / "feedback.md").write_text(document("Feedback", "plain", profile="feedback"), encoding="utf-8")
-            self.assertTrue(any(hit.path == "/guide.md" for hit, _ in search.search_bundle(root, "oldneedle", limit=5)))
+            self.assertTrue(any(hit.section.path == "/guide.md" for hit in search.rank_passages(root, "oldneedle")))
             from bkf_common import parse_markdown
             parsed_paths = []
 
@@ -585,18 +585,18 @@ class PersistentIndexTests(unittest.TestCase):
                 return parse_markdown(path)
 
             with patch("bkf_common.parse_markdown", side_effect=record_parse):
-                self.assertTrue(any(hit.path == "/guide.md" for hit, _ in search.search_bundle(root, "oldneedle", limit=5)))
+                self.assertTrue(any(hit.section.path == "/guide.md" for hit in search.rank_passages(root, "oldneedle")))
             self.assertTrue(all(path.name == "MAP.md" for path in parsed_paths), parsed_paths)
 
     def test_changed_documents_are_indexed_after_one_membership_walk(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = self.make_root(Path(directory))
-            search.search_bundle(root, "oldneedle", limit=5)
+            search.rank_passages(root, "oldneedle")
             (root / "guide.md").write_text(document("Guide", "changedneedle"), encoding="utf-8")
             with patch.object(search, "_candidate_documents", wraps=search._candidate_documents) as candidates:
-                hits = search.search_bundle(root, "changedneedle", limit=5)
+                hits = search.rank_passages(root, "changedneedle")
             self.assertEqual(candidates.call_count, 1)
-            self.assertTrue(any(hit.path == "/guide.md" for hit, _ in hits))
+            self.assertTrue(any(hit.section.path == "/guide.md" for hit in hits))
 
     def test_corrupt_cache_is_rebuilt_and_unavailable_cache_falls_back(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

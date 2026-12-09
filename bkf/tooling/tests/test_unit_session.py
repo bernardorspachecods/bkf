@@ -6,7 +6,6 @@ from unittest import mock
 
 import unit_agent as agent
 import unit_session as session
-from unit_hermetic import pin_backend
 
 
 class FakeBackend:
@@ -26,7 +25,6 @@ class FakeBackend:
 
 class SessionTests(unittest.TestCase):
     def setUp(self):
-        pin_backend(self)
         self.temp = tempfile.TemporaryDirectory()
         self.root = pathlib.Path(self.temp.name)
         self.path = str(self.root / "session.json")

@@ -15,7 +15,7 @@ def load(path, backend_name, directory):
         return None
     if not isinstance(data, dict) or not isinstance(data.get("id"), str) or not data["id"]:
         return None
-    if data.get("backend") != agent.resolve_backend(backend_name) or data.get("directory") != os.fspath(directory):
+    if data.get("backend") != backend_name or data.get("directory") != os.fspath(directory):
         return None
     return data["id"]
 
@@ -25,7 +25,7 @@ def save(path, backend_name, directory, identifier):
         return
     try:
         with open(path, "w", encoding="utf-8", newline="") as output:
-            json.dump({"backend": agent.resolve_backend(backend_name), "id": identifier,
+            json.dump({"backend": backend_name, "id": identifier,
                        "directory": os.fspath(directory)}, output)
             output.write("\n")
     except OSError:

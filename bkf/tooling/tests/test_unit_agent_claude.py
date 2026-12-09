@@ -102,18 +102,6 @@ class ClaudeBackendTests(unittest.TestCase):
         events.write_text(json.dumps({"type": "result", "is_error": True, "result": "bad model"}) + "\n", encoding="utf-8")
         self.assertIsNone(agent.ClaudeBackend().quota_text(str(events)))
 
-    def test_the_backend_comes_from_the_name_then_the_environment_then_codex(self):
-        saved = os.environ.pop("BKF_UNIT_BACKEND", None)
-        try:
-            self.assertIs(agent.get_backend(None), agent.CodexBackend)
-            os.environ["BKF_UNIT_BACKEND"] = "claude"
-            self.assertIs(agent.get_backend(None), agent.ClaudeBackend)
-            self.assertIs(agent.get_backend("codex"), agent.CodexBackend)
-        finally:
-            os.environ.pop("BKF_UNIT_BACKEND", None)
-            if saved is not None:
-                os.environ["BKF_UNIT_BACKEND"] = saved
-
     def test_claude_is_a_registered_backend(self):
         self.assertIs(agent.get_backend("claude"), agent.ClaudeBackend)
 

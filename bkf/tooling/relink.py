@@ -52,10 +52,6 @@ def rewrite_markdown(text: str, moves: dict[str, str]) -> str:
     return _transform_destinations(text, lambda dest: _retarget(dest, moves))[0]
 
 
-def prefix_markdown_links(text: str, prefix: str, exists: Callable[[str], bool]) -> str:
-    return prefix_markdown_links_counted(text, prefix, exists)[0]
-
-
 def prefix_markdown_links_counted(
     text: str, prefix: str, exists: Callable[[str], bool]
 ) -> tuple[str, int]:

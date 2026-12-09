@@ -323,9 +323,5 @@ class ClaudeBackend(Backend):
 BACKENDS = {"agy": AgyBackend, "codex": CodexBackend, "claude": ClaudeBackend}
 
 
-def resolve_backend(name):
-    return name or os.environ.get("BKF_UNIT_BACKEND") or "codex"
-
-
 def get_backend(name):
-    return BACKENDS.get(resolve_backend(name))
+    return BACKENDS.get(name)

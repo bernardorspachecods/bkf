@@ -43,7 +43,7 @@ class PlanUnitTests(unittest.TestCase):
         codex.chmod(0o755)
         self.env = os.environ.copy()
         self.env.update({
-            "PATH": str(bin_dir) + os.pathsep + self.env["PATH"], "BKF_UNIT_BACKEND": "codex",
+            "PATH": str(bin_dir) + os.pathsep + self.env["PATH"],
         })
         self.brief = root / "unit.md"
 
