@@ -250,6 +250,17 @@ def _build_continuation(unit_dir: Path, launch_dir: Path, has_gate: bool, has_br
     return path
 
 
+def compaction_notice(compactions: list[int | None]) -> str | None:
+    if not compactions:
+        return None
+    sizes = [size for size in compactions if size is not None]
+    largest = f" (largest context before compaction: {max(sizes)} tokens)" if sizes else ""
+    return (
+        f"compacted {len(compactions)} time(s){largest}: the unit was probably too big; "
+        "keep the next units small"
+    )
+
+
 def _write_diffstat(checkout: str, base_file: Path, diffstat_path: Path) -> None:
     try:
         base_sha = base_file.read_text(encoding="utf-8").strip()
@@ -328,9 +339,11 @@ def run_launch(
     effort: str | None = None,
     fresh: bool = False,
 ) -> int:
-    code, launch_dir = _launch(agent, brief, unit_dir, checkout, notes, model, effort, fresh)
+    code, launch_dir, notice = _launch(agent, brief, unit_dir, checkout, notes, model, effort, fresh)
     print(f"launch: {launch_dir}")
     print(f"exit: {code}")
+    if notice:
+        print(notice)
     return code
 
 
@@ -345,13 +358,13 @@ def run_wave(agent: str, units: list[tuple[str | Path, Path, str, object]], mode
     errored = False
     for (_, unit_dir, _, _), future in zip(units, futures):
         try:
-            code, launch_dir = future.result()
+            code, launch_dir, notice = future.result()
         except (OSError, RunError) as error:
             errored = True
             print(f"{unit_dir.name}: error: {error}")
             continue
         failed = failed or code != 0
-        print(f"{unit_dir.name}: exit {code}, launch {launch_dir}")
+        print(f"{unit_dir.name}: exit {code}, launch {launch_dir}" + (f", {notice}" if notice else ""))
     return WAVE_ERROR if errored else int(failed)
 
 
@@ -364,7 +377,7 @@ def _launch(
     model: str | None,
     effort: str | None,
     fresh: bool = False,
-) -> tuple[int, Path]:
+) -> tuple[int, Path, str | None]:
     brief_path = Path(brief)
     if not brief_path.is_file():
         raise RunError(f"missing brief: {brief}")
@@ -441,4 +454,7 @@ def _launch(
     if resumed:
         note += f" resumed {identifier}"
     notes.note(note + (" stalled" if outcome["stalled"] else ""))
-    return code, launch_dir
+    notice = compaction_notice(backend.compactions(events_path))
+    if notice:
+        notes.note(f"launch {number}: {notice}")
+    return code, launch_dir, notice

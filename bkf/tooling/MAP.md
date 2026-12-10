@@ -61,7 +61,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [comments_hook.py](/bkf/tooling/comments_hook.py) — Handles the `comments` hook: after an edit, blocks while the edited files hold comments the rules do not allow, when `bkf comments --enforce on` is set.
 - [session_number.py](/bkf/tooling/session_number.py) — Chooses the `<repo><N>` name (`bkf1`, `bkf2`) that the `tabname` hook gives an interactive Claude session on its first prompt.
 - [merge_guard.py](/bkf/tooling/merge_guard.py) — Keeps delegated agents and Antigravity subagents out of the merge queue; open it when a call is wrongly denied or allowed.
-- [background_limit.py](/bkf/tooling/background_limit.py) — Open it when a background command or a stop is wrongly blocked for lacking a time limit, or wrongly let through.
+- [background_limit.py](/bkf/tooling/background_limit.py) — Open it when a command is wrongly denied or let through for lacking a time limit or for backgrounding with `&`, or a stop is wrongly blocked.
 - [bkf_hooks.py](/bkf/tooling/bkf_hooks.py) — Previews, installs and reports the hook groups for Claude Code, Codex and Antigravity (`agy`); open it to register a hook.
 - [context_hook.py](/bkf/tooling/context_hook.py) — Warns before context compaction and restores the session continuation note after compaction.
 - [mission_hook.py](/bkf/tooling/mission_hook.py) — Marks a `/mission` session and words the reminder the `context` hook sends after compaction.

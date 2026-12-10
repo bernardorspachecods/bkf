@@ -140,6 +140,26 @@ class BackendRegistryTests(unittest.TestCase):
             self.assertIsNone(backend.session_id(events))
             self.assertFalse(backend.started(events))
 
+    def test_agy_compactions_count_each_checkpoint_step_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            events = pathlib.Path(directory) / "events.jsonl"
+            backend = agent.AgyBackend()
+            self.assertEqual(backend.compactions(events), [])
+
+            def step(index, step_type, state):
+                return json.dumps({"event": "step_update", "step_update": {
+                    "step_index": index, "state": state, "step_type": step_type}})
+
+            events.write_text("\n".join([
+                step(5, "tool", "DONE"),
+                step(6, "checkpoint", "ACTIVE"),
+                step(6, "checkpoint", "DONE"),
+                step(9, "checkpoint", "DONE"),
+                json.dumps({"event": "result", "result": {"response": "the word checkpoint"}}),
+            ]) + "\n", encoding="utf-8")
+            self.assertEqual(backend.compactions(events), [None, None])
+            self.assertEqual(agent.CodexBackend().compactions(events), [])
+
     def test_agy_finish_extracts_last_success_response(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)

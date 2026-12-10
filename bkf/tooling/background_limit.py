@@ -4,6 +4,8 @@ import json
 import re
 from pathlib import Path
 
+from launch_guard import _deny, _program, agy_tool_call, command_segments, is_agy
+
 STARTED = re.compile(r"^Command (?:running in background with ID: |was manually backgrounded by user with ID: |did not complete within its \S+ timeout and was moved to the background \(ID: )([A-Za-z0-9]+)")
 FINISHED = re.compile(r"<task-id>([A-Za-z0-9]+)</task-id>")
 BOUNDED = re.compile(r"(?<![\w.-])(?:g?timeout\s+(?:-\S+\s+(?:\d\S*\s+)?)*\d|bkf\s+unit\s)")
@@ -19,18 +21,51 @@ GUARD_REASON = (
 )
 
 
+BY_HAND_REASON = (
+    "Do not background a command by hand with `&` and then wait for it in a loop or leave it running: the shell "
+    "job is invisible to the session, nothing wakes you when it ends, and it outlives the call. Run the long part "
+    "with run_in_background: true under `timeout <seconds>` (for a test suite or a gate, 1800) and you are woken "
+    "when it exits, or run it in the foreground under `timeout <seconds>`. Commands run in parallel with `&` in one "
+    "call are fine when the same call ends with `wait`."
+)
+AGY_BY_HAND_REASON = (
+    "Do not background a command by hand with `&` and then wait for it in a loop or leave it running: the shell "
+    "job is invisible to the session and outlives the call. Run the long part under `timeout <seconds>` with "
+    "WaitMsBeforeAsync so the command continues asynchronously, or in the foreground under `timeout <seconds>`. "
+    "Commands run in parallel with `&` in one call are fine when the same call ends with `wait`."
+)
+
+
+def backgrounded_by_hand(command: str) -> bool:
+    segments = command_segments(command)
+    if not any(separator == "&" for _, separator in segments):
+        return False
+    programs = [_program(words) for words, _ in segments]
+    return not any(found is not None and found[0].rstrip(")}") == "wait" for found in programs)
+
+
 def bounded(command: str) -> bool:
     return BOUNDED.search(command) is not None
 
 
 def guard(data: dict) -> dict | None:
+    if is_agy(data):
+        call = agy_tool_call(data)
+        if call is None or call[0] != "run_command":
+            return None
+        command = call[1].get("CommandLine")
+        if isinstance(command, str) and backgrounded_by_hand(command):
+            return _deny(AGY_BY_HAND_REASON, True)
+        return None
     if data.get("tool_name") != "Bash":
         return None
     tool_input = data.get("tool_input")
-    if not isinstance(tool_input, dict) or tool_input.get("run_in_background") is not True:
+    if not isinstance(tool_input, dict) or not isinstance(tool_input.get("command"), str):
         return None
-    command = tool_input.get("command")
-    if not isinstance(command, str) or bounded(command):
+    command = tool_input["command"]
+    if backgrounded_by_hand(command):
+        return _deny(BY_HAND_REASON, False)
+    if tool_input.get("run_in_background") is not True or bounded(command):
         return None
     return {"hookSpecificOutput": {
         "hookEventName": "PreToolUse",

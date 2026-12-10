@@ -103,6 +103,20 @@ class ClaudeBackendTests(unittest.TestCase):
         events.write_text(json.dumps({"type": "result", "is_error": True, "result": "bad model"}) + "\n", encoding="utf-8")
         self.assertIsNone(agent.ClaudeBackend().quota_text(str(events)))
 
+    def test_compactions_read_each_compact_boundary_with_its_size(self):
+        events = self.root / "events.jsonl"
+        backend = agent.ClaudeBackend()
+        self.assertEqual(backend.compactions(events), [])
+        boundary = {"type": "system", "subtype": "compact_boundary", "session_id": "s",
+                    "compact_metadata": {"trigger": "auto", "pre_tokens": 182000, "post_tokens": 9000}}
+        events.write_text("\n".join([
+            json.dumps({"type": "system", "subtype": "status", "status": "compacting"}),
+            json.dumps(boundary),
+            json.dumps({**boundary, "compact_metadata": {"trigger": "auto"}}),
+            json.dumps({"type": "assistant", "message": {"content": "compact_boundary"}}),
+        ]) + "\n", encoding="utf-8")
+        self.assertEqual(backend.compactions(events), [182000, None])
+
     def test_claude_is_a_registered_backend(self):
         self.assertIs(agent.get_backend("claude"), agent.ClaudeBackend)
 

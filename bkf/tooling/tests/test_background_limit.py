@@ -75,6 +75,43 @@ class BackgroundLimitTest(unittest.TestCase):
             with self.subTest(command):
                 self.assertIsNone(background_limit.guard(bash(command)))
 
+    def test_a_command_backgrounded_by_hand_is_denied_in_the_foreground_and_the_background(self) -> None:
+        for command in (
+            "cd /w; F=$TMPDIR/g.done; rm -f $F; (timeout 1800 .plan-porteiro/ponte gate > $TMPDIR/g.log 2>&1; "
+            "echo $? > $F) & \nfor i in {1..85}; do [ -f $F ] && break; sleep 2; done; cat $F",
+            "npm run dev > /tmp/dev.log 2>&1 &",
+            "nohup python3 server.py &>/dev/null & echo started",
+            "bash -c 'make build & sleep 60'",
+        ):
+            for background in (False, True):
+                with self.subTest(command=command, background=background):
+                    decision = background_limit.guard(bash(command, background))["hookSpecificOutput"]
+                    self.assertEqual(decision["permissionDecision"], "deny")
+                    self.assertIn("run_in_background: true", decision["permissionDecisionReason"])
+
+    def test_parallel_commands_joined_by_wait_and_ampersands_that_do_not_background_are_allowed(self) -> None:
+        for command in (
+            "timeout 600 pytest a & timeout 600 pytest b & wait",
+            "(npm run lint & npm run types & wait)",
+            "make 2>&1 | tail; ls &>/dev/null; echo done >&2",
+            "git commit -m 'a & b' && echo \"x & y\"",
+            "node -e 'spawnSync(\"sh\", [\"-c\", \"sleep 5 & sleep 5\"])'",
+            "cat <<'EOF' > notes.md\nrun a & b\nEOF",
+            "perl -0pi -e '\ns/x/$&\\n/ or die;\n' f && echo ok",
+            "for q in 'a=1' 'b=2&m=3'; do shot --out=m-${q%%&*}.png; done",
+        ):
+            with self.subTest(command):
+                self.assertIsNone(background_limit.guard(bash(command, background=False)))
+
+    def test_an_antigravity_command_backgrounded_by_hand_is_denied(self) -> None:
+        def agy(command: str) -> dict:
+            return {"conversationId": "c", "toolCall": {"name": "run_command", "args": {"CommandLine": command}}}
+
+        decision = background_limit.guard(agy("(make gate; echo $? > done) & while [ ! -f done ]; do sleep 2; done"))
+        self.assertEqual(decision["decision"], "deny")
+        self.assertIn("WaitMsBeforeAsync", decision["reason"])
+        self.assertIsNone(background_limit.guard(agy("timeout 600 make gate")))
+
     def test_foreground_commands_and_other_tools_are_left_alone(self) -> None:
         self.assertIsNone(background_limit.guard(bash(HUNG, background=False)))
         self.assertIsNone(background_limit.guard({"tool_name": "Read", "tool_input": {"file_path": "/x"}}))

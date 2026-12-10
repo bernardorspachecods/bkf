@@ -59,6 +59,25 @@ class Backend:
     def finish(self, events_path, last_message_path):
         pass
 
+    def compactions(self, events_path) -> list[Optional[int]]:
+        return []
+
+
+def _events(events_path, marker):
+    try:
+        with open(events_path, "r", encoding="utf-8", errors="replace") as events:
+            for line in events:
+                if marker not in line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(event, dict):
+                    yield event
+    except OSError:
+        return
+
 
 def _is_error_event(line):
     try:
@@ -111,6 +130,14 @@ class AgyBackend(Backend):
 
     def started(self, events_path) -> bool:
         return self.session_id(events_path) is not None
+
+    def compactions(self, events_path) -> list[Optional[int]]:
+        steps = set()
+        for event in _events(events_path, '"checkpoint"'):
+            step = event.get("step_update")
+            if event.get("event") == "step_update" and isinstance(step, dict) and step.get("step_type") == "checkpoint":
+                steps.add(step.get("step_index"))
+        return [None] * len(steps)
 
     def finish(self, events_path, last_message_path):
         events_file = Path(events_path)
@@ -293,6 +320,16 @@ class ClaudeBackend(Backend):
                     message.write(text)
         except (OSError, UnicodeError):
             return
+
+    def compactions(self, events_path) -> list[Optional[int]]:
+        found = []
+        for event in _events(events_path, '"compact_boundary"'):
+            if event.get("type") != "system" or event.get("subtype") != "compact_boundary":
+                continue
+            metadata = event.get("compact_metadata")
+            before = metadata.get("pre_tokens") if isinstance(metadata, dict) else None
+            found.append(before if type(before) is int else None)
+        return found
 
     def quota_text(self, events_path) -> Optional[str]:
         try:

@@ -77,22 +77,48 @@ FD_DUPLICATION = re.compile(r"\d*[<>]&(?:\d+-?|-)")
 OUTPUT_TO_FILE = re.compile(r"&>>?|>&(?=\s*[^\s\d-])")
 
 
+PARAMETER_EXPANSION = re.compile(r"\$\{[^{}]*\}")
+
+
 def _without_redirections(command: str) -> str:
-    return OUTPUT_TO_FILE.sub(">", FD_DUPLICATION.sub(" ", command))
+    return OUTPUT_TO_FILE.sub(">", FD_DUPLICATION.sub(" ", PARAMETER_EXPANSION.sub("$_", command)))
+
+
+def _words(command: str) -> list[str]:
+    lexer = shlex.shlex(_without_redirections(command), posix=True, punctuation_chars=";&|\n")
+    lexer.whitespace = " \t\r"
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    words: list[str] = []
+    for word in lexer:
+        if "\n" in word and set(word) <= set(";&|\n"):
+            words.extend(part for part in (word.replace("\n", ""), "\n") if part)
+        else:
+            words.append(word)
+    return words
 
 
 def _segments(command: str) -> list[tuple[list[str], str]]:
+    command = command.replace("\\\n", " ")
     try:
-        lexer = shlex.shlex(_without_redirections(command), posix=True, punctuation_chars=";&|")
-        lexer.whitespace_split = True
-        lexer.commenters = ""
-        words = list(lexer)
+        words = _words(command)
+    except ValueError:
+        return [segment for line in command.split("\n") for segment in _line_segments(line)]
+    return _split(words)
+
+
+def _line_segments(line: str) -> list[tuple[list[str], str]]:
+    try:
+        return _split(_words(line))
     except ValueError:
         return []
+
+
+def _split(words: list[str]) -> list[tuple[list[str], str]]:
     segments: list[tuple[list[str], str]] = []
     current: list[str] = []
     for word in words:
-        if word and set(word) <= set(";&|") and word in SEPARATORS | {";;", "|&"}:
+        if word and set(word) <= set(";&|\n") and word in SEPARATORS | {";;", "|&"}:
             segments.append((current, word))
             current = []
         else:
@@ -131,12 +157,15 @@ def _expand_shell_strings(segments: list[tuple[list[str], str]]) -> list[tuple[l
             elif word == "eval" and position + 1 < len(words):
                 code = " ".join(words[position + 1:])
             if code:
-                for line in code.replace("\\\n", " ").split("\n"):
-                    inner = _segments(line)
-                    if outer == "&" and inner:
-                        inner[-1] = (inner[-1][0], "&")
-                    expanded.extend(inner)
+                inner = _segments(code)
+                if outer == "&" and inner:
+                    inner[-1] = (inner[-1][0], "&")
+                expanded.extend(inner)
     return expanded
+
+
+def command_segments(command: str) -> list[tuple[list[str], str]]:
+    return _expand_shell_strings(_segments(_without_heredoc_bodies(command)))
 
 
 def _fanout_launch(args: list[str]) -> bool:
@@ -258,10 +287,7 @@ def check(data: dict, state_dir: Path | None = None) -> dict | None:
         command = tool_input.get("command")
     if not isinstance(command, str) or not command.strip():
         return None
-    segments: list[tuple[list[str], str]] = []
-    for line in _without_heredoc_bodies(command).replace("\\\n", " ").split("\n"):
-        segments.extend(_segments(line))
-    segments = _expand_shell_strings(segments)
+    segments = command_segments(command)
     launches = [(index, kind) for index, (words, _) in enumerate(segments) if (kind := _launch(words)) is not None]
     if not launches:
         return None

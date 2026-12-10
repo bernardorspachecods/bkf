@@ -56,6 +56,8 @@ if os.environ.get("FAKE_BARRIER"):
         time.sleep(0.1)
     else:
         sys.exit(9)
+if os.environ.get("FAKE_CHECKPOINT"):
+    print(json.dumps({"event": "step_update", "step_update": {"step_index": 3, "state": "DONE", "step_type": "checkpoint"}}))
 resuming = "--conversation" in args
 if not (resuming and os.environ.get("FAKE_SILENT_RESUME")):
     print(json.dumps({"event": "init", "conversation_id": os.environ.get("FAKE_SESSION_ID", "conv-1")}))
@@ -106,6 +108,9 @@ if os.environ.get("FAKE_CREATE_FILE"):
     pathlib.Path(os.environ["FAKE_CREATE_FILE"]).write_text("created\\n", encoding="utf-8")
 session = os.environ.get("FAKE_SESSION_ID", "claude-1")
 print(json.dumps({"type": "system", "subtype": "init", "session_id": session}))
+for before in os.environ.get("FAKE_COMPACTIONS", "").split():
+    print(json.dumps({"type": "system", "subtype": "compact_boundary", "session_id": session,
+                      "compact_metadata": {"trigger": "auto", "pre_tokens": int(before)}}))
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "claude done\\n", "session_id": session}))
 sys.exit(int(os.environ.get("FAKE_EXIT_CODE", "0")))
 """
@@ -268,6 +273,12 @@ class BkfUnitTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("unit: exit 7", result.stdout)
         self.assertIn("other: exit 7", result.stdout)
+
+        self.env["FAKE_CHECKPOINT"] = "1"
+        result = self.run_wave("launch", "agy", str(self.brief), str(second))
+        launch_dir = (self.out / "unit" / "launches" / "3").resolve()
+        self.assertIn(f"unit: exit 7, launch {launch_dir}, compacted 1 time(s): the unit was probably too big; "
+                      "keep the next units small", result.stdout)
 
     def test_wave_launch_refuses_unit_name_and_a_shared_checkout(self) -> None:
         second = self.brief.with_name("other.md")
@@ -632,6 +643,22 @@ class BkfUnitTests(unittest.TestCase):
 
         session = json.loads((launch_dir / "session.json").read_text(encoding="utf-8"))
         self.assertEqual((session["backend"], session["id"]), ("claude", "claude-1"))
+
+    def test_launch_reports_a_compacted_agent_as_a_unit_too_big(self) -> None:
+        self.install_fake("claude", _FAKE_CLAUDE)
+        self.brief.write_text("## Result\nDo work.\n", encoding="utf-8")
+        self.assertEqual(self.run_bkf_unit("begin").returncode, 0)
+        result = self.run_bkf_unit("launch", "claude")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("compacted", result.stdout)
+
+        self.env["FAKE_COMPACTIONS"] = "150000 182000"
+        result = self.run_bkf_unit("launch", "claude", "--fresh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        notice = ("compacted 2 time(s) (largest context before compaction: 182000 tokens): "
+                  "the unit was probably too big; keep the next units small")
+        self.assertIn(notice, result.stdout)
+        self.assertTrue(self._status_last().endswith(f"launch 2: {notice}"), self._status_last())
 
     def test_back_round_resumes_claude_with_the_continuation(self) -> None:
         self._start_unit("claude")

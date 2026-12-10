@@ -735,7 +735,13 @@ manage twelve hook groups. Registration targets Claude Code
   limit of its own: no `timeout` (or `gtimeout`) followed by a duration, and no `bkf unit`, whose commands bound
   themselves. Claude Code's Bash `timeout` does not stop such a command and only its exit wakes the agent, so a
   hang left the session idle until the user returned. The denial says to put `timeout <seconds>` before the long
-  part (not on Antigravity). [background_limit.py](/bkf/tooling/background_limit.py) owns the rule.
+  part (not on Antigravity). The same hook denies, from any agent and with or without `run_in_background` (on
+  Antigravity a `run_command`), a command that backgrounds a part by hand with `&` and does not end with `wait` in
+  the same call, such as `(gate; echo $? > done) &` followed by a loop that polls `done`: the job is invisible to
+  the session, nothing wakes the agent when it ends, and it outlives the call. A `&` inside quotes, a heredoc body, a
+  redirection (`2>&1`, `&>`) or a `${...}` expansion is not backgrounding. The denial says to run the long part
+  with `run_in_background: true` (on Antigravity, `WaitMsBeforeAsync`) under `timeout <seconds>`.
+  [background_limit.py](/bkf/tooling/background_limit.py) owns the rule.
 - **audit** registers a `UserPromptSubmit` hook (or `PreInvocation` on Antigravity), `bkf hooks run audit`, with a
   60-second timeout. A prompt starting with `bkf:` (any case) triggers an audit
   of the git repository that contains the working directory; any other prompt
@@ -1195,7 +1201,10 @@ coordinator's decision on the latest round. `check` writes the round's diff, the
 launches a delegated `agy`, `codex` or `claude` implementer (Claude defaults to `haiku` at `medium` effort, the others to their own defaults; Claude runs with the bkfhand harness arguments and a sandboxed Bash) after `begin` or `worktree`; given several
 briefs, it runs their agents in parallel, each in its own worktree, ends when all have, prints
 `<unit>: exit <code>, launch <folder>` per unit and exits 1 when any agent failed (3 on an error). It records runs
-under `<unit>/launches/<N>/`. A `back` round resumes the agent session of the unit's previous launch and sends only a short continuation with the
+under `<unit>/launches/<N>/`. When the agent's `events.jsonl` shows it was compacted during the launch (a Claude
+`compact_boundary` event, an `agy` `checkpoint` step; Codex reports none), the launch output, the unit's line in a
+wave and `status.log` add `compacted <N> time(s)`, with the largest context before compaction when Claude gives it,
+and say the unit was probably too big, so the coordinator sizes the next units smaller. A `back` round resumes the agent session of the unit's previous launch and sends only a short continuation with the
 problems, the gate receipt and the command bridge notes. It starts a new session with the brief instead when no earlier launch recorded a session for the same backend and checkout, when the resume fails before starting, or with `--fresh` (start a new agent session even on a back round). It appends prior `problems.md` on `back` retries, ends an agent that writes nothing for `BKF_AGENT_STALL_TIMEOUT` seconds (default 1200, while no bridge request runs) with exit 124 noted `stalled`, and sets up
 `.plan-porteiro/ponte` for gates and the `bkf.json` bridge. Give brief paths as absolute paths, because
 implementers run `gate` from their worktree. The flow itself is in the skill's
