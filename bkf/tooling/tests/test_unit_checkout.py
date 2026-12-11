@@ -48,12 +48,12 @@ class CheckoutTests(unittest.TestCase):
     def test_bkf_json_wins_when_both_are_at_head(self):
         self.declare_as(".plan-run.json", {"prepare": ["echo old"]})
         self.declare_as("bkf.json", {"prepare": ["echo new"]})
-        self.assertEqual(_declared(self.repo, strict=True), ("bkf.json", [], ["echo new"], False))
-        self.assertEqual(_declared(self.repo), ("bkf.json", [], ["echo new"], False))
+        self.assertEqual(_declared(self.repo, strict=True), ("bkf.json", [], ["echo new"], True))
+        self.assertEqual(_declared(self.repo), ("bkf.json", [], ["echo new"], True))
 
     def test_bkf_json_alone_is_read(self):
         self.declare_as("bkf.json", {"prepare": ["echo new"]})
-        self.assertEqual(_declared(self.repo, strict=True), ("bkf.json", [], ["echo new"], False))
+        self.assertEqual(_declared(self.repo, strict=True), ("bkf.json", [], ["echo new"], True))
 
     def test_an_uncommitted_declaration_is_not_read(self):
         (self.repo / "bkf.json").write_text(json.dumps({"worktree": {"prepare": ["echo x"]}}), encoding="utf-8")
@@ -117,6 +117,32 @@ class CheckoutTests(unittest.TestCase):
         self.declare({"prepare": ["echo built > built.txt"], "launch": False})
         self.assertEqual(prepare_tree(self.run_path, self.repo, tree, 30, launch=True), [])
         self.assertFalse((tree / "built.txt").exists())
+
+    def test_launch_announces_the_copy_line_and_a_unit_worktree_never_does(self):
+        self.declare({"copy": ["secret.env", "data"], "prepare": ["echo built > built.txt"]})
+        tree = self._add_tree()
+        announced = []
+        notes = prepare_tree(self.run_path, self.repo, tree, 30, launch=True, announce=announced.append)
+        self.assertEqual(announced, [
+            "worktree.copy is applied only by bkf unit worktree, so this folder did not get: secret.env, data"])
+        self.assertEqual(notes, ["worktree.prepare: 1 command(s) passed"])
+        self.assertFalse((tree / "secret.env").exists())
+        unit_tree = self.run_path / "unit-tree"
+        add_worktree(self.repo, unit_tree)
+        notes = prepare_tree(self.run_path, self.repo, unit_tree, 30, announce=announced.append)
+        self.assertEqual(len(announced), 1)
+        self.assertEqual(notes, [
+            "worktree.copy: secret.env does not exist in the checkout, skipped",
+            "worktree.copy: data does not exist in the checkout, skipped",
+            "worktree.prepare: 1 command(s) passed"])
+
+    def test_launch_with_copy_only_announces_the_line_and_runs_nothing(self):
+        self.declare({"copy": ["secret.env"]})
+        tree = self._add_tree()
+        announced = []
+        self.assertEqual(prepare_tree(self.run_path, self.repo, tree, 30, launch=True, announce=announced.append), [])
+        self.assertEqual(len(announced), 1)
+        self.assertIn("did not get: secret.env", announced[0])
 
     def test_before_command_gets_each_command_of_a_launch_before_it_runs(self):
         self.declare({"prepare": ["echo one > one.txt", "echo two > two.txt"], "launch": True})

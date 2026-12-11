@@ -144,13 +144,44 @@ class PrepareCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.tree / "secret.env").read_text(), "changed in the tree\n")
         self.assertEqual((self.tree / "marker.txt").read_text(), "prepared\n")
-        self.assertNotIn(b"worktree.copy", result.stdout)
+        self.assertIn(
+            b"worktree.copy is applied only by bkf unit worktree, so this folder did not get: secret.env, ../outside\n",
+            result.stdout,
+        )
 
-    def test_launch_prints_nothing_and_runs_nothing_unless_launch_is_true_with_commands(self):
+    def test_launch_without_a_launch_key_runs_the_commands(self):
+        self.declare_section({"prepare": ["echo prepared > marker.txt"]})
+        result = self.run_cli("--launch")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.tree / "marker.txt").read_text(), "prepared\n")
+        self.assertIn(b"$ echo prepared > marker.txt\n", result.stdout)
+
+    def test_launch_with_copy_only_prints_the_copy_line_and_runs_nothing(self):
+        (self.repo / "secret.env").write_text("from checkout\n", encoding="utf-8")
+        for section in ({"copy": ["secret.env"], "prepare": []}, {"copy": ["secret.env"]}):
+            with self.subTest(section=section):
+                self.declare_section(section)
+                result = self.run_cli("--launch")
+                self.assertEqual((result.returncode, result.stderr), (0, b""))
+                self.assertEqual(
+                    result.stdout,
+                    b"worktree.copy is applied only by bkf unit worktree, so this folder did not get: secret.env\n",
+                )
+                self.assertFalse((self.tree / "secret.env").exists())
+
+    def test_launch_prints_no_copy_line_when_copy_is_empty_or_absent(self):
+        for section in ({"copy": [], "prepare": ["echo prepared > marker.txt"]}, {"prepare": ["true"]}):
+            with self.subTest(section=section):
+                self.declare_section(section)
+                result = self.run_cli("--launch")
+                self.assertNotIn(b"worktree.copy", result.stdout)
+
+    def test_launch_prints_nothing_and_runs_nothing_when_launch_is_false(self):
+        (self.repo / "secret.env").write_text("from checkout\n", encoding="utf-8")
         sections = (
-            {"prepare": ["echo prepared > marker.txt"]},
             {"prepare": ["echo prepared > marker.txt"], "launch": False},
-            {"prepare": [], "launch": True},
+            {"copy": ["secret.env"], "prepare": ["echo prepared > marker.txt"], "launch": False},
+            {"copy": ["secret.env"], "launch": False},
         )
         for section in sections:
             with self.subTest(section=section):
@@ -158,6 +189,14 @@ class PrepareCliTests(unittest.TestCase):
                 result = self.run_cli("--launch")
                 self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
                 self.assertFalse((self.tree / "marker.txt").exists())
+                self.assertFalse((self.tree / "secret.env").exists())
+
+    def test_launch_prints_nothing_and_runs_nothing_with_no_commands_and_no_copy(self):
+        for section in ({"prepare": [], "launch": True}, {"prepare": []}, {"copy": []}):
+            with self.subTest(section=section):
+                self.declare_section(section)
+                result = self.run_cli("--launch")
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
 
     def test_launch_with_no_declaration_at_head_prints_nothing(self):
         result = self.run_cli("--launch")
@@ -211,19 +250,27 @@ class PrepareCliTests(unittest.TestCase):
                 self.assertEqual((result.returncode, result.stdout), (2, b""))
                 self.assertIn(b"worktree.launch must be true or false", result.stderr)
 
-    def test_launch_declared_exits_zero_only_when_launch_is_true_and_commands_are_listed(self):
-        self.declare_section({"prepare": ["echo prepared"], "launch": True})
-        result = self.run_unit_prepare("launch-declared", "--repo", str(self.repo))
-        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
+    def test_launch_declared_exits_zero_when_launch_is_absent_or_true_and_something_is_listed(self):
+        documents = (
+            {"worktree": {"prepare": ["echo prepared"]}},
+            {"worktree": {"prepare": ["echo prepared"], "launch": True}},
+            {"worktree": {"copy": ["secret.env"]}},
+            {"worktree": {"copy": ["secret.env"], "prepare": [], "launch": True}},
+        )
+        for document in documents:
+            with self.subTest(document=document):
+                self.declare_document(document)
+                result = self.run_unit_prepare("launch-declared", "--repo", str(self.repo))
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
 
     def test_launch_declared_exits_three_with_no_output_when_not_declared(self):
         result = self.run_unit_prepare("launch-declared", "--repo", str(self.repo))
         self.assertEqual((result.returncode, result.stdout, result.stderr), (3, b"", b""))
         documents = (
             {"worktree": {"prepare": ["echo prepared"], "launch": False}},
-            {"worktree": {"prepare": ["echo prepared"]}},
-            {"worktree": {"copy": ["secret.env"], "launch": True}},
+            {"worktree": {"copy": ["secret.env"], "prepare": ["echo prepared"], "launch": False}},
             {"worktree": {"prepare": [], "launch": True}},
+            {"worktree": {"prepare": [], "copy": []}},
             {"bridge": {"pnpmScripts": []}},
         )
         for document in documents:

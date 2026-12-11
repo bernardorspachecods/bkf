@@ -45,7 +45,7 @@ def _declared(repo, strict=False):
     try:
         section = json.loads(result.stdout).get("worktree", {})
         copy, prepare = section.get("copy", []), section.get("prepare", [])
-        launch = section.get("launch", False)
+        launch = section.get("launch", True)
     except (ValueError, AttributeError):
         raise RunError("{0} is not valid JSON with a `worktree` object".format(name))
     if not (isinstance(copy, list) and isinstance(prepare, list)
@@ -57,15 +57,19 @@ def _declared(repo, strict=False):
 
 
 def launch_declared(repo):
-    _name, _copy, prepare, launch = _declared(repo, strict=True)
-    return launch and bool(prepare)
+    _name, copy, prepare, launch = _declared(repo, strict=True)
+    return launch and bool(prepare or copy)
 
 
-def prepare_tree(run_path, repo, tree, timeout, launch=False, before_command=None):
+def prepare_tree(run_path, repo, tree, timeout, launch=False, before_command=None, announce=None):
     name, copy, prepare, declared_launch = _declared(repo, strict=launch)
     if launch:
         if not declared_launch:
             return []
+        if copy and announce is not None:
+            announce(
+                "worktree.copy is applied only by bkf unit worktree, so this folder did not get: " + ", ".join(copy)
+            )
         copy = []
     notes = []
     for relative in copy:

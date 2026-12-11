@@ -35,8 +35,10 @@ def git(cwd: Path, *arguments: str) -> str:
     return result.stdout.strip()
 
 
-def declaration(prepare: list[str], *, launch: bool = True, copy: list[str] | None = None) -> str:
-    section: dict[str, object] = {"prepare": prepare, "launch": launch}
+def declaration(prepare: list[str], *, launch: bool | None = True, copy: list[str] | None = None) -> str:
+    section: dict[str, object] = {"prepare": prepare}
+    if launch is not None:
+        section["launch"] = launch
     if copy is not None:
         section["copy"] = copy
     return json.dumps({"worktree": section}) + "\n"
@@ -78,8 +80,8 @@ class PrepareTests(unittest.TestCase):
         git(self.repo, "add", name)
         git(self.repo, "commit", "-q", "-m", "declare")
 
-    def new_tree(self) -> Path:
-        tree = self.root / "tree"
+    def new_tree(self, name: str = "tree") -> Path:
+        tree = self.root / name
         git(self.repo, "worktree", "add", "-q", "--detach", str(tree))
         return tree
 
@@ -241,6 +243,20 @@ class PrepareTests(unittest.TestCase):
         self.declare(declaration(["true"], launch=False))
         self.assertFalse(session_prepare.declared(str(self.repo)))
 
+    def test_declared_is_true_when_launch_is_absent_and_commands_are_listed(self) -> None:
+        self.declare(declaration(["true"], launch=None))
+        self.assertTrue(session_prepare.declared(str(self.repo)))
+
+    def test_declared_is_true_for_copy_only_and_false_when_copy_is_empty_or_launch_is_false(self) -> None:
+        self.declare(declaration([], launch=None, copy=["extra.txt"]))
+        self.assertTrue(session_prepare.declared(str(self.repo)))
+        self.declare(declaration([], copy=["extra.txt"]))
+        self.assertTrue(session_prepare.declared(str(self.repo)))
+        self.declare(declaration([], launch=None, copy=[]))
+        self.assertFalse(session_prepare.declared(str(self.repo)))
+        self.declare(declaration(["true"], launch=False, copy=["extra.txt"]))
+        self.assertFalse(session_prepare.declared(str(self.repo)))
+
     def test_declared_is_true_for_a_declaration_and_for_a_failure(self) -> None:
         self.declare(declaration(["true"]))
         self.assertTrue(session_prepare.declared(str(self.repo)))
@@ -308,13 +324,47 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual((status, error), (0, ""))
         self.assertEqual((tree / "out file.txt").read_text(encoding="utf-8"), 'a "b" $HOME\n')
 
+    def prepare_in_a_process(self, tree: Path) -> subprocess.CompletedProcess[str]:
+        environment = {**os.environ, "BKF_STATE_DIR": str(self.store), "PYTHONPATH": str(TOOLING)}
+        return subprocess.run(
+            [sys.executable, str(TOOLING / "bkf_cli.py"), "prepare", "--dir", str(tree)],
+            cwd=str(self.root), env=environment, capture_output=True, text=True, check=False,
+        )
+
     def test_copy_is_declared_and_never_applied(self) -> None:
         (self.repo / "extra.txt").write_text("not committed\n", encoding="utf-8")
         self.declare(declaration(["true"], copy=["extra.txt"]))
         tree = self.new_tree()
-        status, _, error = self.run_prepare("--dir", str(tree))
-        self.assertEqual((status, error), (0, ""))
+        result = self.prepare_in_a_process(tree)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(
+            result.stdout,
+            "worktree.copy is applied only by bkf unit worktree, so this folder did not get: extra.txt\n"
+            "$ true\nworktree.prepare: 1 command(s) passed\n",
+        )
         self.assertFalse((tree / "extra.txt").exists())
+
+    def test_copy_only_prints_the_copy_line_and_exits_zero(self) -> None:
+        (self.repo / "extra.txt").write_text("not committed\n", encoding="utf-8")
+        self.declare(declaration([], launch=None, copy=["extra.txt", "dir/x.env"]))
+        tree = self.new_tree()
+        result = self.prepare_in_a_process(tree)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(
+            result.stdout,
+            "worktree.copy is applied only by bkf unit worktree, so this folder did not get: extra.txt, dir/x.env\n",
+        )
+        self.assertFalse((tree / "extra.txt").exists())
+        self.assertFalse(self.notice_of().exists())
+
+    def test_no_copy_line_when_copy_is_empty_or_launch_is_false(self) -> None:
+        self.declare(declaration(["true"], copy=[]))
+        self.assertEqual(
+            self.prepare_in_a_process(self.new_tree("empty-copy")).stdout, "$ true\nworktree.prepare: 1 command(s) passed\n",
+        )
+        self.declare(declaration(["true"], launch=False, copy=["extra.txt"]))
+        result = self.prepare_in_a_process(self.new_tree("launch-false"))
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "nothing to prepare\n", ""))
 
     def test_command_that_reads_stdin_gets_end_of_file(self) -> None:
         os.environ[session_prepare.TIMEOUT_VARIABLE] = "30"

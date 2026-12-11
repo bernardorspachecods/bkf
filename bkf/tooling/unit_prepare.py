@@ -54,6 +54,10 @@ def _announce(command):
     print("$ " + command, flush=True)
 
 
+def _say(line):
+    print(line, flush=True)
+
+
 def main(argv=None):
     parser = _parser()
     args = parser.parse_args(argv)
@@ -70,6 +74,7 @@ def main(argv=None):
             for note in prepare_tree(
                 args.run, args.repo, args.tree, args.timeout,
                 launch=args.launch, before_command=_announce if args.launch else None,
+                announce=_say if args.launch else None,
             ):
                 print(note)
     except RunError as error:

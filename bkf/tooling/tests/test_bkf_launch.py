@@ -646,7 +646,8 @@ class LaunchTests(unittest.TestCase):
         launch_off = self.root / "launch-off"
         make_declared_repo(launch_off, declaration(["true"], launch=False))
         no_launch = self.root / "no-launch"
-        make_declared_repo(no_launch, json.dumps({"worktree": {"prepare": ["true"], "copy": ["p.md"]}}) + "\n")
+        no_launch_text = {"worktree": {"prepare": ["true"], "copy": ["p.md"], "launch": False}}
+        make_declared_repo(no_launch, json.dumps(no_launch_text) + "\n")
         prompt = self.write("p.md", "Hello\n")
         cases = [
             ("repository without a declaration", self.repo, []),
@@ -662,6 +663,14 @@ class LaunchTests(unittest.TestCase):
                 self.assertEqual((status, error), (0, ""))
                 self.assertEqual(self.command(), f'{HAND} "$(cat {shlex.quote(prompt)})"')
                 self.assertEqual(store_files(self.store), [])
+
+    def test_copy_only_without_a_launch_key_is_prepared_so_its_copy_line_is_printed(self) -> None:
+        copy_only = self.root / "copy-only"
+        make_declared_repo(copy_only, json.dumps({"worktree": {"copy": ["p.md"]}}) + "\n")
+        status, _, error = self.launch("claude", "--dir", str(copy_only))
+        self.assertEqual((status, error), (0, ""))
+        self.assertIn(f"prepare --dir {shlex.quote(str(copy_only))}; ", self.command())
+        self.assertEqual(store_files(self.store), [session_prepare.notice_path(self.store, copy_only)])
 
     def test_no_prepare_without_a_prompt_or_declaration_writes_nothing(self) -> None:
         status, _, error = self.launch("claude", "--dir", str(self.repo))

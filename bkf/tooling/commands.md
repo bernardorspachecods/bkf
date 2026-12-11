@@ -1039,7 +1039,10 @@ bkf prepare [--dir DIR]
 
 **Command.** Prepares a folder with what its repository declares in [`bkf.json`](/bkf/tooling/bkf-json.md)
 at `HEAD`: the `worktree.prepare` commands, run through [unit_prepare.py](/bkf/tooling/unit_prepare.py) (`launch-declared`,
-then `prepare --launch`) in that folder, and never `worktree.copy`. The folder is `--dir DIR`
+then `prepare --launch`) in that folder. A declaration applies unless `worktree.launch` is `false`; `launch` defaults to
+`true`, so `prepare` commands run without the key. A declaration whose `worktree.copy` is non-empty also applies with no `prepare`
+commands. The run never applies `worktree.copy` (only `bkf unit worktree` does): when `copy` is non-empty, it prints one line on
+standard output that says so and names the declared entries this folder did not get. The folder is `--dir DIR`
 when given, else the current folder. It is keyed by the folder, not by a task: its
 own state lives in `<store>/prepare/<repository key>/<folder name>/`, which holds
 `notice.md` and the `attempt-N` folders. The declaration is read from the git top

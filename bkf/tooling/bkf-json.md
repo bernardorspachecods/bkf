@@ -15,7 +15,9 @@ Each repository changes only its declaration, its own `bkf.json`.
 
 Each section is one tool's contract; the document named here owns it.
 
-- `worktree`: how a session or a unit's worktree is prepared. Owned by
+- `worktree`: how a session or a unit's worktree is prepared: `prepare` commands, `copy`
+  paths (applied only by `bkf unit worktree`, never to a session), and `launch`, `true` by
+  default, which `false` turns off for a session. Owned by
   [unit_checkout.py](/bkf/tooling/unit_checkout.py) and
   [bkf prepare](/bkf/tooling/commands.md#bkf-prepare).
 - `bridge`: the pnpm scripts a launched unit may run outside its sandbox, through
