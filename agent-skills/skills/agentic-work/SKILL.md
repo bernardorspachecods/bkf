@@ -17,7 +17,7 @@ Read [unit.md](unit.md) for the roles, the unit, its brief and gates; it links w
 
 ## Checkpoints
 
-At a checkpoint (an escalation, the end, and the start of a plan), stop until the user approves, and link the file instead of pasting it. At the start of a plan the user also decides whether a Sonnet session [runs it](plan.md#4-who-runs-the-approved-plan). Between checkpoints, decide within the agreed intent (`align-intent`) and continue without messaging the user.
+At a checkpoint (an escalation, the end, and the start of a plan), stop until the user approves, and link the file instead of pasting it. Between checkpoints, decide within the agreed intent (`align-intent`) and continue without messaging the user.
 
 ## What the user receives
 

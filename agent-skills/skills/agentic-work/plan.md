@@ -4,7 +4,7 @@ Read this when the work is more than one unit. Everything in [SKILL.md](SKILL.md
 
 ## How the run is set
 
-The implementer and the reviewer are the [defaults](unit.md#one-unit) unless the user named others; do not ask about the way. The one question is who runs the approved plan: [this session or a Sonnet one](#4-who-runs-the-approved-plan).
+The implementer and the reviewer are the [defaults](unit.md#one-unit) unless the user named others; do not ask about the way, except [who runs the approved plan](#4-who-runs-the-approved-plan).
 
 The run's checkpoints are the start (the goal and the split), the end and an escalation.
 
@@ -49,29 +49,22 @@ When the repository has a plans folder, keep its entry for this plan to the idea
 
 ## 4. Who runs the approved plan
 
-Planning needs the stronger model; running a settled plan usually does not. At the start checkpoint, ask the user, in the same message that asks for approval, whether the plan passes to a Sonnet session with effort `high`, and recommend one:
+When you are a Claude model above Sonnet, ask in the start checkpoint's message whether a Sonnet session with effort `high` coordinates the run, and recommend one:
 
 - **Pass it** when the briefs settle every decision the units need.
-- **Keep it here** when later briefs depend on what earlier units find, or a wrong call inside a unit would be costly and no gate would catch it.
+- **Keep it here** when later briefs depend on what earlier units find, or a wrong call would be costly and no gate would catch it. Also the default when the user approves the plan without answering.
 
-Approval of the plan alone is not a yes to passing it: without an answer, run it here. When you are not Claude, or already run on Sonnet or a smaller model, do not ask.
+To pass it, once the user said yes:
 
-**To pass it,** once the user approved the plan and said yes:
-
-1. Complete the plan for a reader without this conversation: every brief written, and every decision, rejected approach and limit agreed here that still binds recorded with `bkf plan decide --rule`.
-2. Run `bkf plan approve <name>`, then write `Resume` with `bkf plan resume`: the first wave, the files to read, and anything the user asked about how to run or report.
-3. Write this first message to a file in the scratchpad:
+1. Write every brief, and record what was agreed only in this conversation and still binds with `bkf plan decide --rule`.
+2. Run `bkf plan approve <name>`, then `bkf plan resume` with the first wave, the files to read and how the user wants the run or the report.
+3. Write the first message to a scratchpad file:
 
    ```text
-   Coordinate the agentic-work plan <name> to its end. Read the agentic-work skill, then run `bkf plan status <name>`. The user already approved the goal, the split and the briefs: start at Resume without confirming them again.
-   Decide inside the plan and correct a brief's details yourself. Stop and ask the user, here, when the goal, the split, a contract between units or a rule in `In force` would have to change, or when a unit comes back twice for the same problem.
+   Coordinate the agentic-work plan <name> to its end: read the agentic-work skill, then run `bkf plan status <name>` and start at Resume. The user already approved the goal, the split and the briefs.
+   Stop and ask the user when the goal, the split, a contract between units or a rule in `In force` would have to change, or when a unit comes back twice for the same problem.
    ```
 
-4. Run `bkf launch claude --dir <this session's checkout> --prompt-file <file> --title "<plan name>" --model sonnet --effort high`.
-5. Tell the user that the plan passed and stop. The new session is now the coordinator, with the reviews, the integration and the final report; do not edit the checkout or the plan while it runs. If the user brings a problem of the plan back here, correct the plan and its briefs, and record the change with `bkf plan decide`, while the other session is stopped.
+4. Run `bkf launch claude --dir <this checkout> --prompt-file <file> --title "<name>" --model sonnet --effort high`, tell the user and stop: the new session owns the checkout and the plan.
 
-## 5. Hand off when the context fills
-
-When the plan stays with this model but planning used much of the context, hand it at the start checkpoint to a fresh session of the same model and effort. Between waves, any coordinator hands off the same way when more than half the context is used. Otherwise continue in the same conversation. The launch is the one in [section 4](#4-who-runs-the-approved-plan), with your own model and effort.
-
-A fresh coordinator starts with `bkf plan status`, then reads `plan.md` and the files `Resume` lists; it opens `decisions.md` or the reports of closed waves only to answer a specific question.
+**When the context fills,** hand off the same way to a fresh session of your own model and effort: at the start checkpoint when planning used much of the context, between waves when more than half is used. A fresh coordinator starts with `bkf plan status`, then reads `plan.md` and the files `Resume` lists; it opens `decisions.md` or the reports of closed waves only to answer a specific question.
