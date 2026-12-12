@@ -4,7 +4,7 @@ Read this when the work is more than one unit. Everything in [SKILL.md](SKILL.md
 
 ## How the run is set
 
-The implementer and the reviewer are the [defaults](unit.md#one-unit) unless the user named others; do not ask about the way, except [who runs the approved plan](#4-who-runs-the-approved-plan).
+The implementer and the reviewer are the [defaults](unit.md#one-unit) unless the user named others; do not ask about them.
 
 The run's checkpoints are the start (the goal and the split), the end and an escalation.
 
@@ -47,24 +47,6 @@ Create the plan folder with `bkf plan new <name>`, never in the scratchpad: it h
 
 When the repository has a plans folder, keep its entry for this plan to the idea and one line: `Running in ~/.plan-runs/<repo>/<name>/ since <date>, session <name>`. Write it at the start and remove it at the end; other sessions ask the owning session. At the end, move to their owner documents only the decisions a future agent would undo by mistake, as intent and reason without the date, and remove the line. Copy the plan folder to `records/plans/<name>/` only when it is worth reviewing against the code later; otherwise delete it.
 
-## 4. Who runs the approved plan
+**Pass the approved plan to Sonnet when the user says so.** If you are a Claude model above Sonnet, ask at the start checkpoint. On a yes, approve the plan, complete it and its `Resume`, and run `bkf launch claude --dir <this checkout> --prompt-file <file> --model sonnet --effort high`, with a first message that says to coordinate plan `<name>` with this skill and that the user already approved it. Then stop: that session is the coordinator.
 
-When you are a Claude model above Sonnet, ask in the start checkpoint's message whether a Sonnet session with effort `high` coordinates the run, and recommend one:
-
-- **Pass it** when the briefs settle every decision the units need.
-- **Keep it here** when later briefs depend on what earlier units find, or a wrong call would be costly and no gate would catch it. Also the default when the user approves the plan without answering.
-
-To pass it, once the user said yes:
-
-1. Write every brief, and record what was agreed only in this conversation and still binds with `bkf plan decide --rule`.
-2. Run `bkf plan approve <name>`, then `bkf plan resume` with the first wave, the files to read and how the user wants the run or the report.
-3. Write the first message to a scratchpad file:
-
-   ```text
-   Coordinate the agentic-work plan <name> to its end: read the agentic-work skill, then run `bkf plan status <name>` and start at Resume. The user already approved the goal, the split and the briefs.
-   Stop and ask the user when the goal, the split, a contract between units or a rule in `In force` would have to change, or when a unit comes back twice for the same problem.
-   ```
-
-4. Run `bkf launch claude --dir <this checkout> --prompt-file <file> --title "<name>" --model sonnet --effort high`, tell the user and stop: the new session owns the checkout and the plan.
-
-**When the context fills,** hand off the same way to a fresh session of your own model and effort: at the start checkpoint when planning used much of the context, between waves when more than half is used. A fresh coordinator starts with `bkf plan status`, then reads `plan.md` and the files `Resume` lists; it opens `decisions.md` or the reports of closed waves only to answer a specific question.
+**Hand off with a complete plan.** Otherwise, at the start checkpoint, hand the plan to a fresh session of the same model when planning used much of the context. Between waves, hand off when more than half the context is used. Otherwise continue in the same conversation. A fresh coordinator starts with `bkf plan status`, then reads `plan.md` and the files `Resume` lists; it opens `decisions.md` or the reports of closed waves only to answer a specific question.
