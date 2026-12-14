@@ -18,7 +18,7 @@ Write the goal once, as `align-intent` defines the intent, and have the user con
 
 **When the split depends on something you do not know yet,** run a unit that only reads and reports first, with the [reading implementer](unit.md#one-unit).
 
-**Gates** follow the rules in [unit.md](unit.md#gates). Run each gate line once before the first unit, and include the repository's quick check, if it has one (`bkf check --fast` where `bkf.json` has a `check` section).
+**Gates** follow the rules in [unit.md](unit.md#gates). Run each gate line once before the first unit, and include the repository's quick check, if it has one. Where `bkf.json` has a `check` section, every unit and wave runs `bkf check --fast`; the slow steps run once, when `bkf merge verify` lands the plan.
 
 **Review the briefs before the start checkpoint when the plan is long and needs much review; you judge which.** A short, simple plan needs no review; if you review it anyway, use `--model haiku --effort medium` and ask only for flagrant errors. For a long plan, a unit that only reads, on Sonnet with effort `high` (Hydrogen with effort `high` when you are `agy`) unless the user names another, reads with fresh context the plan and briefs. It answers whether the plan serves the goal, any brief is incomplete, any unit is too large, independent units remain in sequence, and an implementer can build each unit on the first attempt from its brief. It also reads `decisions.md` and says whether `In force` lost or contradicts a decision that still binds. Put its findings in the plan; the coordinator itself fixes the briefs from them.
 
