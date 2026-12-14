@@ -1,0 +1,322 @@
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import bkf_check
+import check_store
+
+GIT_IDENTITY = ["-c", "user.email=check@example.invalid", "-c", "user.name=test", "-c", "commit.gpgsign=false"]
+
+
+class CheckFixture(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.repo = self.root / "repo"
+        self.ran = self.root / "ran"
+        self.version = self.root / "version"
+        self.version.write_text("1\n")
+        environ = patch.dict(os.environ, {"BKF_STATE_DIR": str(self.root / "state")})
+        environ.start()
+        self.addCleanup(environ.stop)
+        self.repo.mkdir()
+        self.git(self.repo, "init", "-q", "-b", "main")
+        self.steps = {
+            "app": self.step("app", ["app", "shared"]),
+            "backend": {**self.step("backend", ["backend"]), "slow": True},
+            "style": {**self.step("style", ["app", "backend"]), "commit": True},
+        }
+        self.section = {"version": 1, "ignore": ["docs", "*.md"], "steps": self.steps}
+        for folder in ("app", "shared", "backend", "docs"):
+            self.write(self.repo, f"{folder}/file.txt", "one")
+        self.declare(self.repo)
+        self.commit(self.repo)
+        self.work = self.worktree("work")
+
+    def step(self, name: str, inputs: list[str], after: str = "") -> dict[str, object]:
+        return {"run": f"echo {name} >> '{self.ran}'{after}", "inputs": inputs}
+
+    def write(self, checkout: Path, name: str, text: str) -> None:
+        path = checkout / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text + "\n", encoding="utf-8")
+
+    def declare(self, checkout: Path) -> None:
+        self.write(checkout, "bkf.json", json.dumps({"check": self.section}))
+
+    def git(self, checkout: Path, *arguments: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(checkout), *GIT_IDENTITY, *arguments], capture_output=True, text=True, check=True,
+        ).stdout.strip()
+
+    def commit(self, checkout: Path) -> None:
+        self.git(checkout, "add", "-A")
+        self.git(checkout, "commit", "-q", "-m", "change")
+
+    def worktree(self, name: str) -> Path:
+        path = self.root / name
+        self.git(self.repo, "worktree", "add", "-q", "-b", f"task/{name}", str(path), "main")
+        return path
+
+    def check(self, *arguments: str, checkout: Path | None = None) -> tuple[int, list[str], str]:
+        self.ran.unlink(missing_ok=True)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            code = bkf_check.main(list(arguments), checkout or self.work)
+        ran = sorted(self.ran.read_text().split()) if self.ran.exists() else []
+        return code, ran, output.getvalue()
+
+
+class SelectionTests(CheckFixture):
+    def test_a_branch_equal_to_the_target_runs_nothing(self) -> None:
+        self.assertEqual(self.check()[:2], (0, []))
+
+    def test_only_the_steps_that_read_the_change_run(self) -> None:
+        self.write(self.work, "shared/file.txt", "two")
+        self.assertEqual(self.check()[:2], (0, ["app"]))
+
+    def test_a_committed_change_counts_like_an_uncommitted_one(self) -> None:
+        self.write(self.work, "backend/file.txt", "two")
+        self.commit(self.work)
+        self.assertEqual(self.check()[:2], (0, ["backend", "style"]))
+
+    def test_a_new_untracked_file_counts(self) -> None:
+        self.write(self.work, "shared/new.txt", "new")
+        self.assertEqual(self.check()[:2], (0, ["app"]))
+
+    def test_a_deleted_file_counts(self) -> None:
+        self.write(self.repo, "shared/other.txt", "other")
+        self.commit(self.repo)
+        self.git(self.work, "merge", "-q", "main")
+        (self.work / "shared/other.txt").unlink()
+        self.assertEqual(self.check()[:2], (0, ["app"]))
+
+    def test_documents_run_nothing(self) -> None:
+        self.write(self.work, "docs/file.txt", "two")
+        self.write(self.work, "README.md", "two")
+        self.assertEqual(self.check()[:2], (0, []))
+
+    def test_a_file_no_step_declares_runs_everything_and_is_named(self) -> None:
+        self.write(self.work, "tools/build.sh", "new")
+        code, ran, output = self.check()
+        self.assertEqual((code, ran), (0, ["app", "backend", "style"]))
+        self.assertIn("tools/build.sh", output)
+        self.assertEqual(self.check()[:2], (0, []))
+        self.write(self.work, "tools/build.sh", "newer")
+        self.assertEqual(self.check()[1], ["app", "backend", "style"])
+
+    def test_a_step_that_reads_the_whole_repository_does_not_declare_a_file(self) -> None:
+        self.steps["whole"] = self.step("whole", ["."])
+        self.declare(self.repo)
+        self.commit(self.repo)
+        self.git(self.work, "merge", "-q", "main")
+        self.write(self.work, "tools/build.sh", "new")
+        self.assertEqual(self.check()[1], ["app", "backend", "style", "whole"])
+        self.write(self.work, "README.md", "doc")
+        (self.work / "tools/build.sh").unlink()
+        self.assertEqual(self.check()[1], ["whole"])
+
+    def test_changes_of_other_sessions_merged_from_the_target_do_not_run(self) -> None:
+        self.write(self.work, "shared/file.txt", "mine")
+        self.commit(self.work)
+        self.write(self.repo, "backend/file.txt", "theirs")
+        self.commit(self.repo)
+        self.git(self.work, "merge", "-q", "main")
+        self.assertEqual(self.check()[:2], (0, ["app"]))
+
+    def test_a_target_that_moved_ahead_does_not_run_steps_the_branch_left_alone(self) -> None:
+        self.write(self.repo, "backend/file.txt", "theirs")
+        self.commit(self.repo)
+        self.write(self.work, "shared/file.txt", "mine")
+        self.assertEqual(self.check()[:2], (0, ["app"]))
+
+    def test_two_changes_that_meet_in_one_step_run_it_again_after_the_merge(self) -> None:
+        self.write(self.work, "shared/file.txt", "mine")
+        self.commit(self.work)
+        self.assertEqual(self.check()[1], ["app"])
+        self.write(self.repo, "app/file.txt", "theirs")
+        self.commit(self.repo)
+        self.git(self.work, "merge", "-q", "main")
+        self.assertEqual(self.check()[1], ["app"])
+
+    def test_commits_made_on_the_target_itself_are_not_trusted(self) -> None:
+        self.write(self.repo, "backend/file.txt", "two")
+        self.commit(self.repo)
+        self.assertIn("backend", self.check(checkout=self.repo)[1])
+
+    def test_a_changed_command_runs_its_step(self) -> None:
+        self.steps["app"]["run"] += "; true"
+        self.declare(self.work)
+        self.section["ignore"].append("bkf.json")
+        self.declare(self.work)
+        self.assertEqual(self.check()[:2], (0, ["app"]))
+
+
+class MemoryTests(CheckFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        self.write(self.work, "shared/file.txt", "two")
+
+    def test_what_passed_does_not_run_again_on_the_same_content(self) -> None:
+        self.assertEqual(self.check()[1], ["app"])
+        self.assertEqual(self.check()[:2], (0, []))
+        self.commit(self.work)
+        self.assertEqual(self.check()[:2], (0, []))
+
+    def test_another_worktree_with_the_same_content_does_not_run_it(self) -> None:
+        self.check()
+        other = self.worktree("other")
+        self.write(other, "shared/file.txt", "two")
+        self.assertEqual(self.check(checkout=other)[:2], (0, []))
+
+    def test_a_failure_is_shown_and_runs_again(self) -> None:
+        self.steps["app"] = self.step("app", ["app", "shared"], "; echo the reason; exit 3")
+        self.declare(self.work)
+        for _ in range(2):
+            code, ran, output = self.check("app")
+            self.assertEqual((code, ran), (1, ["app"]))
+            self.assertIn("the reason", output)
+            self.assertIn("exit 3", output)
+
+    def test_a_pass_expires(self) -> None:
+        self.check()
+        later = time.time() + check_store.PROOF_LIFETIME_SECONDS + 1
+        with patch("check_store.time.time", return_value=later):
+            self.assertEqual(self.check()[1], ["app"])
+
+    def test_an_edit_while_a_step_runs_voids_its_pass(self) -> None:
+        self.steps["app"] = self.step("app", ["app", "shared"], "; echo three > shared/file.txt")
+        self.declare(self.repo)
+        self.commit(self.repo)
+        self.git(self.work, "merge", "-q", "main")
+        code, ran, output = self.check()
+        self.assertEqual((code, ran), (1, ["app"]))
+        self.assertIn("Files changed while", output)
+        self.write(self.work, "shared/file.txt", "two")
+        self.assertEqual(self.check()[1], ["app"])
+
+    def test_a_new_tool_version_voids_the_memory(self) -> None:
+        self.section["tools"] = [f"cat '{self.version}'"]
+        self.declare(self.repo)
+        self.commit(self.repo)
+        self.git(self.work, "merge", "-q", "main")
+        self.check()
+        self.assertEqual(self.check()[1], [])
+        self.version.write_text("2\n")
+        self.assertEqual(self.check()[1], ["app"])
+
+    def test_a_state_folder_that_cannot_be_written_only_loses_the_memory(self) -> None:
+        blocked = self.root / "blocked"
+        blocked.write_text("a file, not a folder")
+        with patch.dict(os.environ, {"BKF_STATE_DIR": str(blocked)}):
+            code, ran, output = self.check()
+        self.assertEqual((code, ran), (0, ["app"]))
+        self.assertIn("not remembered", output)
+
+
+class ModeTests(CheckFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        self.write(self.work, "backend/file.txt", "two")
+
+    def test_fast_leaves_slow_steps_to_the_final_check(self) -> None:
+        code, ran, output = self.check("--fast")
+        self.assertEqual((code, ran), (0, ["style"]))
+        self.assertIn("left out   backend", output)
+        self.assertEqual(self.check()[1], ["backend"])
+
+    def test_commit_runs_only_the_steps_marked_for_it(self) -> None:
+        self.assertEqual(self.check("--commit")[:2], (0, ["style"]))
+
+    def test_all_runs_every_step_whatever_passed(self) -> None:
+        self.check()
+        self.assertEqual(self.check("--all")[:2], (0, ["app", "backend", "style"]))
+
+    def test_a_named_step_runs_also_when_it_passed(self) -> None:
+        self.check()
+        self.assertEqual(self.check("backend")[:2], (0, ["backend"]))
+
+    def test_list_runs_nothing(self) -> None:
+        code, ran, output = self.check("--list")
+        self.assertEqual((code, ran), (0, []))
+        self.assertIn("would run  backend", output)
+        self.assertEqual(self.check()[1], ["backend", "style"])
+
+    def test_times_shows_what_each_step_took(self) -> None:
+        self.check()
+        code, _, output = self.check("--times")
+        self.assertEqual(code, 0)
+        self.assertRegex(output, r"backend +1 ")
+
+    def test_a_missing_program_is_reported_and_is_not_a_pass(self) -> None:
+        self.steps["backend"]["requires"] = "no-such-program"
+        self.declare(self.work)
+        code, ran, output = self.check("--all")
+        self.assertEqual((code, ran), (0, ["app", "style"]))
+        self.assertIn("SKIPPED    backend", output)
+        self.assertIn("SKIPPED    backend", self.check()[2])
+
+    def test_a_step_past_its_time_limit_fails(self) -> None:
+        self.steps["backend"] = {"run": "sleep 30", "inputs": ["backend"], "timeout": 0.3}
+        self.declare(self.work)
+        started = time.monotonic()
+        code, _, output = self.check("backend")
+        self.assertEqual(code, 1)
+        self.assertIn("timed out", output)
+        self.assertLess(time.monotonic() - started, 10)
+
+    def test_steps_run_at_the_same_time(self) -> None:
+        for name in ("backend", "style"):
+            other = "style" if name == "backend" else "backend"
+            meet = f"touch '{self.root}/{name}'; for i in $(seq 100); do [ -e '{self.root}/{other}' ] && exit 0; sleep 0.1; done; exit 1"
+            self.steps[name] = {"run": meet, "inputs": ["backend"]}
+        self.declare(self.work)
+        self.assertEqual(self.check("backend", "style")[0], 0)
+
+
+class DeclarationTests(CheckFixture):
+    def refused(self, *words: str) -> None:
+        self.declare(self.work)
+        code, ran, output = self.check()
+        self.assertEqual((code, ran), (2, []))
+        for word in words:
+            self.assertIn(word, output)
+
+    def test_a_repository_without_the_section_is_refused(self) -> None:
+        self.write(self.work, "bkf.json", "{}")
+        self.assertEqual(self.check()[0], 2)
+
+    def test_an_input_that_holds_no_file_is_refused(self) -> None:
+        self.steps["app"]["inputs"] = ["app", "moved"]
+        self.refused("app.inputs", "moved")
+
+    def test_a_step_without_inputs_is_refused(self) -> None:
+        self.steps["app"]["inputs"] = []
+        self.refused("app.inputs")
+
+    def test_a_misspelled_key_is_refused(self) -> None:
+        self.steps["app"]["slwo"] = True
+        self.refused("slwo")
+
+    def test_another_version_is_refused(self) -> None:
+        self.section["version"] = 2
+        self.refused("version")
+
+    def test_an_unknown_step_name_is_refused(self) -> None:
+        code, _, output = self.check("nope")
+        self.assertEqual(code, 2)
+        self.assertIn("backend", output)
+
+
+if __name__ == "__main__":
+    unittest.main()

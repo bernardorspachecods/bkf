@@ -23,6 +23,9 @@ Each section is one tool's contract; the document named here owns it.
 - `bridge`: the pnpm scripts a launched unit may run outside its sandbox, through
   `.plan-porteiro/ponte`. Owned by
   [bkf unit launch](/bkf/tooling/commands.md#bkf-unit).
+- `check`: the repository's tests and checks, with the paths each one reads. Read from
+  the working copy, so that an edited step is tested before it is committed. Owned by
+  [the commands](/bkf/tooling/commands.md#bkf-check).
 - `comments`: the paths `bkf comments` and the comments hook pass over. Owned by
   [the commands](/bkf/tooling/commands.md#bkf-comments).
 - `visual`: how the repository captures the screens `bkf visual` compares. Owned by

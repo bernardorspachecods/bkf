@@ -99,7 +99,8 @@ def build_parser() -> argparse.ArgumentParser:
     session_options(wait)
     wait.add_argument("--timeout", type=float, default=WAIT_TIMEOUT_SECONDS, metavar="S",
                       help=f"seconds to wait before exit 75 (default {WAIT_TIMEOUT_SECONDS})")
-    verify = commands.add_parser("verify", help="record the branch and target heads the checks ran on")
+    verify = commands.add_parser("verify", help="run bkf check when the repository declares it, and record the "
+                                                "branch and target heads")
     session_options(verify)
     land = commands.add_parser("land", help="fast-forward the target to the verified branch")
     session_options(land)
@@ -198,6 +199,39 @@ def _refuse_comments(scan: _CommentScan | None, entry: dict[str, Any], head: str
         raise Stop(EXIT_REFUSED, scan.refusal)
 
 
+def _run_checks(ctx: Context) -> str | None:
+    import check_plan
+
+    worktree = Path(ctx.worktree)
+    try:
+        if check_plan.declared(worktree) is None:
+            return None
+    except check_plan.CheckError as error:
+        raise Stop(EXIT_REFUSED, str(error)) from None
+    import bkf_check
+
+    def ready(queue: dict[str, Any], now: datetime) -> None:
+        entry = _turn_entry(queue, ctx.branch)
+        _check_here(ctx, entry)
+        _require_clean(entry)
+        main = merge_git.ref_sha(ctx.repo, f"refs/heads/{ctx.target}")
+        if main is None or not merge_git.is_ancestor(ctx.repo, main, f"refs/heads/{entry['branch']}"):
+            raise Stop(EXIT_MOVED, f"the branch does not contain {ctx.target}: git merge {ctx.target} into it, "
+                                   "then verify again")
+
+    _mutate(ctx, ready)
+    head = merge_git.head_of(worktree)
+    if bkf_check.main([], worktree) != bkf_check.EXIT_OK:
+        raise Stop(EXIT_REFUSED, "bkf check did not pass on the branch, so it cannot land: fix it, commit and run "
+                                 "bkf merge verify again, or give up the turn with bkf merge fail --reason TEXT")
+    return head
+
+
+def _require_clean(entry: dict[str, Any]) -> None:
+    if not merge_git.is_clean(entry["worktree"]):
+        raise Stop(EXIT_REFUSED, f"uncommitted changes in {entry['worktree']}: commit them on the branch first")
+
+
 def _check_here(ctx: Context, entry: dict[str, Any]) -> None:
     if Path(entry["worktree"]).resolve() != Path(ctx.worktree).resolve():
         raise Stop(EXIT_REFUSED, f"the branch is queued from {entry['worktree']}: run it there or pass --worktree")
@@ -287,8 +321,8 @@ def cmd_wait(args: argparse.Namespace, store: Path, environ: Mapping[str, str]) 
         entry = queue["entries"][index]
         if entry["state"] == "turn":
             print(f"Your turn on {ctx.target}: branch {entry['branch']}. Next: git merge {ctx.target} into the "
-                  "branch (a merge commit, no rebase), run the repository's checks, then bkf merge verify "
-                  "and bkf merge land. Resolve conflicts yourself; if you cannot, bkf merge fail --reason TEXT.")
+                  "branch (a merge commit, no rebase), then bkf merge verify, which runs the checks bkf.json "
+                  "declares (run the repository's own first when it declares none), and bkf merge land. Resolve conflicts yourself; if you cannot, bkf merge fail --reason TEXT.")
             return EXIT_OK
         if now - merge_store.parse(entry["seen"]) >= SEEN_EVERY:
             entry["seen"] = merge_store.stamp(now)
@@ -330,17 +364,19 @@ def _gone_message(kind: str, reason: str) -> str:
 def cmd_verify(args: argparse.Namespace, store: Path, environ: Mapping[str, str]) -> int:
     ctx = _context(args, store, environ)
     scan = _scan_comments(ctx)
+    checked = _run_checks(ctx) if scan is None or scan.refusal is None else None
 
     def action(queue: dict[str, Any], now: datetime) -> int:
         entry = _turn_entry(queue, ctx.branch)
         _check_here(ctx, entry)
-        if not merge_git.is_clean(entry["worktree"]):
-            raise Stop(EXIT_REFUSED, f"uncommitted changes in {entry['worktree']}: commit them on the branch first")
+        _require_clean(entry)
         head = merge_git.head_of(entry["worktree"])
         main = merge_git.ref_sha(ctx.repo, f"refs/heads/{ctx.target}")
         if head is None or main is None:
             raise Stop(EXIT_REFUSED, f"cannot read the branch {entry['branch']} or {ctx.target}")
         _refuse_comments(scan, entry, head)
+        if checked is not None and checked != head:
+            raise Stop(EXIT_REFUSED, "the branch changed while bkf check ran: run bkf merge verify again")
         entry["verified"] = {"head": head, "main": main}
         entry["phase"] = "testing"
         merge_store.log(queue, now, ctx.branch, "verified", f"{head[:12]} on {ctx.target} at {main[:12]}")
@@ -361,14 +397,13 @@ def cmd_land(args: argparse.Namespace, store: Path, environ: Mapping[str, str]) 
             raise Stop(EXIT_MOVED, "not verified: run bkf merge verify first")
         head = merge_git.head_of(entry["worktree"])
         if head != verified["head"]:
-            raise Stop(EXIT_MOVED, "the branch changed after verify: merge the target, run the checks, "
-                                   "then verify again")
+            raise Stop(EXIT_MOVED, "the branch changed after verify: merge the target, then verify again")
         main = merge_git.ref_sha(ctx.repo, f"refs/heads/{ctx.target}")
         if main != verified["main"]:
             merge_store.log(queue, now, ctx.branch, "main-moved",
                             f"{ctx.target} moved from {verified['main'][:12]} to {(main or '-')[:12]}")
             raise Stop(EXIT_MOVED, f"{ctx.target} moved after verify: git merge {ctx.target} into the branch, "
-                                   "run the checks, then verify again")
+                                   "then verify again")
         if main is None or not merge_git.is_ancestor(ctx.repo, main, head):
             raise Stop(EXIT_MOVED, f"the branch does not contain {ctx.target}: git merge {ctx.target} into it, "
                                    "then verify again")

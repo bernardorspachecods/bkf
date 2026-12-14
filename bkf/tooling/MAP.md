@@ -44,6 +44,9 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [skill_catalog_common.py](/bkf/tooling/skill_catalog_common.py) — Validates skill packages and generates the skill catalog.
 - [relink.py](/bkf/tooling/relink.py) — Shares the link rewriting for `bkf mv` and `bkf relink`: Markdown and HTML link rules, bundle file discovery, and the move application.
 - [bkf_mv.py](/bkf/tooling/bkf_mv.py) — Implements `bkf mv`: validates the move, runs `git mv`, rewrites links, and refreshes inventories.
+- [bkf_check.py](/bkf/tooling/bkf_check.py) — Implements `bkf check`: runs the chosen steps at the same time, reports them and remembers what passed.
+- [check_plan.py](/bkf/tooling/check_plan.py) — Reads the `check` section and decides what changed; open it when a step runs, or is skipped, and should not be.
+- [check_store.py](/bkf/tooling/check_store.py) — Keeps what passed, the logs, the times and the machine-wide limit of steps for `bkf check`.
 - [bkf_comments.py](/bkf/tooling/bkf_comments.py) — Implements `bkf comments`: finds code comments with tree-sitter and reports those outside the allowed list.
 - [bkf_upgrade.py](/bkf/tooling/bkf_upgrade.py) — Implements `bkf upgrade`: migrates bundles to format 0.3, removing the `bkf_version` of each former nested folder.
 - [bkf_relink.py](/bkf/tooling/bkf_relink.py) — Implements `bkf relink`: finds moves by git rename detection, applies `--map` moves, reports unresolved links, and sets its exit statuses.

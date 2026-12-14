@@ -27,6 +27,7 @@ tags: [bkf, tooling, installation, validation, map-inventory]
 | Search the documents | [bkf search](#bkf-search) |
 | Evaluate search rankings against questions and relevance judgments | [bkf search-eval](#bkf-search-eval) |
 | Prepare a folder with what its repository declares | [bkf prepare](#bkf-prepare) |
+| Run the tests and checks the current work needs, and only those | [bkf check](#bkf-check) |
 | Open an agent session in tmux with a composed prompt | [bkf launch](#bkf-launch) |
 | Create, approve, list or report agentic-work plans, log their decisions, set or drop the rules in force, and write their Resume | [bkf plan](#bkf-plan) |
 | Queue a session's branch to land on the target, one at a time | [bkf merge](#bkf-merge) |
@@ -376,6 +377,75 @@ or raises `Unfixable` with the reason; it reads no file.
 
 The module exposes `find_comments(root, paths)`, which returns the findings and
 raises `CommentsError` instead of printing or exiting.
+
+## bkf check
+
+`bkf check` runs the tests and checks the current work needs, so an agent does
+not choose them. The repository declares its steps in the `check` section of
+[`bkf.json`](/bkf/tooling/bkf-json.md); the command decides which of them run,
+runs them at the same time and prints only what failed.
+
+```sh
+bkf check [STEP ...] [--fast] [--commit | --all] [--list] [--times]
+```
+
+| When | Command |
+| --- | --- |
+| In the middle of the work | `bkf check --fast`, which leaves the slow steps out |
+| When the work is finished | `bkf check` |
+| At a commit | `bkf check --commit`, called by the repository's pre-commit hook: only the steps marked `commit` |
+| Before a land | nothing: [`bkf merge verify`](#bkf-merge) runs it |
+| In CI and before a release | `bkf check --all`: every step, whatever changed or passed |
+
+One test file run by hand while you write it needs no `bkf check`.
+
+**What runs.** A step does not run when the content of its inputs is the same as
+in the target branch (at the merge base or at its tip), or when it already passed
+on that content in the last 24 hours, in any worktree of the repository. The
+content is what is on disk, committed or not, without the files git ignores. On
+the target branch itself the comparison is with `origin/<target>`, so commits made
+there directly are not taken as good. A changed step, or a changed output of a
+`tools` command, voids what passed before.
+
+**What it cannot know.** A step that reads a file it does not declare can be
+skipped when that file changes. When a changed file belongs to no step and no
+`ignore` entry, every step runs and the file is named; when it belongs to another
+step, nothing can tell, and the `--all` run in CI is what catches it.
+
+**The section.**
+
+```json
+"check": {
+  "version": 1,
+  "tools": ["flutter --version"],
+  "ignore": ["*.md", "docs"],
+  "steps": {
+    "app": {"run": "cd app && flutter test", "inputs": ["app", "packages"]},
+    "backend": {"run": "scripts/backend-tests.sh", "inputs": ["backend"], "slow": true}
+  }
+}
+```
+
+- `steps.<name>.run`: the command, run with `bash -c` from the repository root.
+- `steps.<name>.inputs`: the git pathspecs the step reads, tests and scripts
+  included. One that holds no file is an error. `"."` is the whole repository, and
+  does not count as declaring a file.
+- `slow`, `commit`: `true` to leave the step out of `--fast`, or to run it at a commit.
+- `requires`: a program the step needs; without it the step is reported as
+  `SKIPPED` and does not count as passed.
+- `timeout`: seconds before the step fails (default 1800).
+- `tools`: commands whose output identifies the tool versions.
+- `ignore`: pathspecs that no step reads.
+
+The steps run at the same time, so two steps must not write the same files. At
+most half the machine's cores and never more than 6 steps run at once, counted
+across all sessions. A pass does not count when a file the step reads changed while
+it ran. The memory, the last 20 runs' logs and the times that `--times` shows are in
+the `check` folder of the [state folder](/INSTALL.md); deleting it only makes steps run
+again.
+
+Exit status: `0` when nothing failed, `1` when a step failed or files changed while
+it ran, `2` when the repository has no `check` section or the section is wrong.
 
 ## bkf visual
 
@@ -1264,7 +1334,10 @@ change.
 **Verify and land.** `verify` and `land` run from the entry's own worktree: from
 anywhere else they are refused, and the message names that worktree. `verify`
 refuses a dirty work tree, then records the branch's head and the target's head,
-and sets phase `testing`. With enforcement on (see [bkf comments](#bkf-comments)), `verify`
+and sets phase `testing`. When the worktree's `bkf.json` has a [`check` section](#bkf-check), `verify`
+first runs `bkf check` there, outside the store lock: it refuses before it runs anything when the branch does not have the
+turn or does not contain the target (exit 3), and afterwards when a step failed or the branch's
+head moved. A refusal keeps the turn. With enforcement on (see [bkf comments](#bkf-comments)), `verify`
 first scans the entry's worktree for comments, before it takes the store lock. It
 refuses when a file has a comment that is not allowed, and when the scan fails
 (bad [`bkf.json`](/bkf/tooling/bkf-json.md) settings, a missing parser package); a refusal records
@@ -1284,8 +1357,8 @@ output says what is next:
     Landed <branch> on <target>. To land more work, commit and run bkf merge enter again; to clean up, use git-worktree-cleanup.
 
 To land more work, the session commits and runs `bkf merge enter` again, then the
-same wait, verify and land. Each land needs its own `verify`, and the checks the
-repository names must pass on that result. The ancestry rule: while the target has
+same wait, verify and land. Each land needs its own `verify`; in a repository
+without a `check` section, the checks it names must pass on that result first. The ancestry rule: while the target has
 not moved, a land after new commits is a fast-forward of what was verified. Once
 another session has landed, the target has moved and is not an ancestor of the
 branch's new commits, so `land` refuses with exit 3 until the branch merges the

@@ -916,5 +916,93 @@ class CommentsMergeTests(MergeFixture):
         self.assertNotIn("does not verify", err)
 
 
+class ChecksMergeTests(MergeFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        self.allowed = self.root / "allowed"
+        self.allowed.touch()
+        self.ran = self.root / "ran"
+        self.declare(self.repo, f"echo ran >> '{self.ran}'; [ -e '{self.allowed}' ]")
+        state = patch.dict(os.environ, {"BKF_STATE_DIR": str(self.root / "check-state")})
+        state.start()
+        self.addCleanup(state.stop)
+
+    def declare(self, checkout: Path, run: str) -> None:
+        self.commit(checkout, "source.txt", "one")
+        step = {"run": run, "inputs": ["source.txt"]}
+        self.commit(checkout, "bkf.json", json.dumps({"check": {"version": 1, "steps": {"app": step}}}))
+
+    def entered(self, branch: str = "task/alpha") -> Path:
+        worktree = self.session(branch)
+        self.commit(worktree, "source.txt", branch)
+        self.assertEqual(self.merge("enter", cwd=worktree)[0], 0)
+        return worktree
+
+    def runs(self) -> int:
+        return len(self.ran.read_text().split()) if self.ran.exists() else 0
+
+    def test_verify_runs_the_declared_checks_and_the_branch_lands(self) -> None:
+        wa = self.entered()
+        self.assertEqual(self.merge("verify", cwd=wa)[0], 0)
+        self.assertEqual(self.runs(), 1)
+        self.assertEqual(self.merge("land", cwd=wa)[0], 0)
+
+    def test_a_failing_check_is_refused_and_the_branch_cannot_land(self) -> None:
+        self.allowed.unlink()
+        wa = self.entered()
+        code, out, err = self.merge("verify", cwd=wa)
+        self.assertEqual(code, 1)
+        self.assertIn("app", out)
+        self.assertIn("bkf check did not pass", err)
+        self.assertEqual(self.merge("land", cwd=wa)[0], 3)
+        self.assertEqual(self.states(), [("task/alpha", "turn")], "the entry keeps the turn")
+        self.allowed.touch()
+        self.assertEqual(self.merge("verify", cwd=wa)[0], 0)
+        self.assertEqual(self.merge("land", cwd=wa)[0], 0)
+
+    def test_a_failure_after_an_earlier_verify_takes_the_earlier_one_back(self) -> None:
+        wa = self.entered()
+        self.assertEqual(self.merge("verify", cwd=wa)[0], 0)
+        self.commit(wa, "source.txt", "worse")
+        self.allowed.unlink()
+        self.assertEqual(self.merge("verify", cwd=wa)[0], 1)
+        self.assertEqual(self.merge("land", cwd=wa)[0], 3)
+
+    def test_a_check_that_already_passed_does_not_run_again(self) -> None:
+        wa = self.entered()
+        self.merge("verify", cwd=wa)
+        self.assertEqual(self.merge("verify", cwd=wa)[0], 0)
+        self.assertEqual(self.runs(), 1)
+
+    def test_nothing_runs_without_the_turn_or_with_uncommitted_changes_or_before_the_target_is_merged(self) -> None:
+        wa, wb = self.entered(), self.entered("task/beta")
+        self.assertEqual(self.merge("verify", cwd=wb)[0], 5)
+        (wa / "source.txt").write_text("uncommitted")
+        self.assertEqual(self.merge("verify", cwd=wa)[0], 1)
+        self.git(wa, "checkout", "source.txt")
+        self.commit(self.repo, "other.txt", "moved")
+        code, _, err = self.merge("verify", cwd=wa)
+        self.assertEqual(code, 3)
+        self.assertIn("does not contain main", err)
+        self.assertEqual(self.runs(), 0)
+
+    def test_a_commit_made_while_the_check_runs_is_not_verified(self) -> None:
+        wa = self.entered()
+        commit = " ".join(["git", "-C", f"'{wa}'", *GIT_IDENTITY, "commit", "-q", "--allow-empty", "-m", "late"])
+        self.git(wa, "checkout", "-q", "task/alpha")
+        step = {"run": commit, "inputs": ["source.txt"]}
+        self.commit(wa, "bkf.json", json.dumps({"check": {"version": 1, "steps": {"app": step}}}))
+        code, _, err = self.merge("verify", cwd=wa)
+        self.assertEqual(code, 1)
+        self.assertIn("changed while bkf check ran", err)
+
+    def test_a_broken_declaration_is_refused(self) -> None:
+        wa = self.entered()
+        self.commit(wa, "bkf.json", json.dumps({"check": {"version": 1, "steps": {}}}))
+        code, _, err = self.merge("verify", cwd=wa)
+        self.assertEqual(code, 1)
+        self.assertIn("check.steps", err)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,259 @@
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import json
+import os
+import platform
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Any
+
+import merge_git
+from bkf_common import DECLARATION_NAME
+from unit_diffbase import snapshot_tree
+
+SECTION = "check"
+SECTION_VERSION = 1
+DEFAULT_TIMEOUT = 1800
+WHOLE_REPOSITORY = "."
+SECTION_KEYS = {"version", "tools", "ignore", "steps"}
+STEP_KEYS = {"run", "inputs", "slow", "commit", "requires", "timeout"}
+
+
+class CheckError(Exception):
+    pass
+
+
+@dataclasses.dataclass(frozen=True)
+class Step:
+    name: str
+    run: str
+    inputs: tuple[str, ...]
+    slow: bool = False
+    commit: bool = False
+    requires: str | None = None
+    timeout: float = DEFAULT_TIMEOUT
+
+
+@dataclasses.dataclass(frozen=True)
+class Declaration:
+    steps: tuple[Step, ...]
+    ignore: tuple[str, ...] = ()
+    tools: tuple[str, ...] = ()
+
+
+@dataclasses.dataclass(frozen=True)
+class Baseline:
+    name: str
+    tree: str
+    fingerprints: dict[str, str]
+
+
+@dataclasses.dataclass(frozen=True)
+class Plan:
+    root: Path
+    declaration: Declaration
+    fingerprints: dict[str, str]
+    unchanged: dict[str, str]
+    unclaimed: tuple[str, ...]
+    tools: str
+
+
+def _git(root: Path, *arguments: str, environ: dict[str, str] | None = None) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(root), *arguments], capture_output=True, text=True, check=False,
+        env=environ, errors="surrogateescape",
+    )
+    if result.returncode != 0:
+        raise CheckError(f"git {arguments[0]} failed in {root}: {result.stderr.strip()}")
+    return result.stdout
+
+
+def _strings(value: Any, where: str) -> tuple[str, ...]:
+    if not isinstance(value, list) or not all(isinstance(item, str) and item.strip() for item in value):
+        raise CheckError(f"{DECLARATION_NAME}: {where} must be a list of non-empty strings")
+    return tuple(value)
+
+
+def _flag(entry: dict[str, Any], key: str, where: str) -> bool:
+    value = entry.get(key, False)
+    if not isinstance(value, bool):
+        raise CheckError(f"{DECLARATION_NAME}: {where}.{key} must be true or false")
+    return value
+
+
+def _known(entry: dict[str, Any], allowed: set[str], where: str) -> None:
+    unknown = sorted(set(entry) - allowed)
+    if unknown:
+        raise CheckError(f"{DECLARATION_NAME}: {where} has unknown keys: {', '.join(unknown)}")
+
+
+def _step(name: str, entry: Any) -> Step:
+    where = f"{SECTION}.steps.{name}"
+    if not isinstance(entry, dict):
+        raise CheckError(f"{DECLARATION_NAME}: {where} must be an object")
+    _known(entry, STEP_KEYS, where)
+    run = entry.get("run")
+    if not isinstance(run, str) or not run.strip():
+        raise CheckError(f"{DECLARATION_NAME}: {where}.run must be a command")
+    inputs = _strings(entry.get("inputs"), f"{where}.inputs")
+    if not inputs:
+        raise CheckError(f"{DECLARATION_NAME}: {where}.inputs names no path, so a change would never run it")
+    requires = entry.get("requires")
+    if requires is not None and (not isinstance(requires, str) or not requires.strip()):
+        raise CheckError(f"{DECLARATION_NAME}: {where}.requires must name one program")
+    timeout = entry.get("timeout", DEFAULT_TIMEOUT)
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout < float("inf"):
+        raise CheckError(f"{DECLARATION_NAME}: {where}.timeout must be a number of seconds")
+    return Step(name, run, inputs, _flag(entry, "slow", where), _flag(entry, "commit", where), requires, timeout)
+
+
+def parse(text: str) -> Declaration | None:
+    try:
+        content = json.loads(text)
+    except ValueError as error:
+        raise CheckError(f"{DECLARATION_NAME} is not valid JSON: {error}") from None
+    if not isinstance(content, dict):
+        raise CheckError(f"{DECLARATION_NAME} must hold an object")
+    section = content.get(SECTION)
+    if section is None:
+        return None
+    if not isinstance(section, dict):
+        raise CheckError(f"{DECLARATION_NAME}: {SECTION} must be an object")
+    if section.get("version") != SECTION_VERSION:
+        raise CheckError(f"{DECLARATION_NAME}: {SECTION}.version must be {SECTION_VERSION}")
+    _known(section, SECTION_KEYS, SECTION)
+    steps = section.get("steps")
+    if not isinstance(steps, dict) or not steps:
+        raise CheckError(f"{DECLARATION_NAME}: {SECTION}.steps must name at least one step")
+    return Declaration(
+        tuple(_step(name, entry) for name, entry in steps.items()),
+        _strings(section.get("ignore", []), f"{SECTION}.ignore"),
+        _strings(section.get("tools", []), f"{SECTION}.tools"),
+    )
+
+
+def declared(root: Path) -> Declaration | None:
+    try:
+        text = (root / DECLARATION_NAME).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    return parse(text)
+
+
+def _declared_at(root: Path, tree: str) -> Declaration | None:
+    if not _git(root, "ls-tree", tree, "--", DECLARATION_NAME).strip():
+        return None
+    try:
+        return parse(_git(root, "show", f"{tree}:{DECLARATION_NAME}"))
+    except CheckError:
+        return None
+
+
+def fingerprints(root: Path, tree: str, steps: tuple[Step, ...], *, strict: bool = False) -> dict[str, str]:
+    found: dict[str, str] = {}
+    with tempfile.TemporaryDirectory(prefix="bkf-check.") as directory:
+        environ = {**os.environ, "GIT_INDEX_FILE": str(Path(directory) / "index")}
+        _git(root, "read-tree", tree, environ=environ)
+        for step in steps:
+            if strict:
+                for path in step.inputs:
+                    if not path.startswith(":") and not _git(root, "ls-files", "-z", "--", path, environ=environ):
+                        raise CheckError(
+                            f"{DECLARATION_NAME}: {SECTION}.steps.{step.name}.inputs names {path}, which holds no file: "
+                            "fix the path, or remove it if the step no longer reads it"
+                        )
+            listing = _git(root, "ls-files", "-s", "-z", "--", *step.inputs, environ=environ)
+            found[step.name] = hashlib.sha256(listing.encode("utf-8", "surrogateescape")).hexdigest()
+    return found
+
+
+def _baseline_commits(root: Path) -> list[tuple[str, str]]:
+    head = merge_git.head_of(root)
+    if head is None:
+        return []
+    try:
+        target = merge_git.detect_target(root)
+    except merge_git.GitError:
+        return []
+    on_target = merge_git.branch_of(root) == target
+    reference = f"refs/remotes/origin/{target}" if on_target else f"refs/heads/{target}"
+    label = f"origin/{target}" if on_target else target
+    tip = merge_git.ref_sha(root, reference)
+    if tip is None and not on_target:
+        label = f"origin/{target}"
+        tip = merge_git.ref_sha(root, f"refs/remotes/origin/{target}")
+    if tip is None:
+        return []
+    base = subprocess.run(
+        ["git", "-C", str(root), "merge-base", head, tip], capture_output=True, text=True, check=False,
+    ).stdout.strip()
+    commits = [(label, base)] if base else []
+    if tip != base:
+        commits.append((label, tip))
+    return commits
+
+
+def _unclaimed(root: Path, base: str, tree: str, declaration: Declaration) -> tuple[str, ...]:
+    claimed = [
+        path for step in declaration.steps for path in step.inputs
+        if path != WHOLE_REPOSITORY and not path.startswith(":")
+    ]
+    excluded = [f":(exclude){path}" for path in (*claimed, *declaration.ignore)]
+    listing = _git(root, "diff", "--name-only", "--no-renames", "-z", base, tree, "--", WHOLE_REPOSITORY, *excluded)
+    return tuple(name for name in listing.split("\0") if name)
+
+
+def _tool_versions(root: Path, commands: tuple[str, ...]) -> str:
+    lines = [platform.platform()]
+    for command in commands:
+        result = subprocess.run(
+            ["bash", "-c", command], cwd=root, capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
+        )
+        if result.returncode != 0:
+            raise CheckError(f"{DECLARATION_NAME}: the {SECTION}.tools command failed: {command}: {result.stderr.strip()}")
+        lines.append(f"{command}\n{result.stdout}")
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()
+
+
+def build(root: Path, declaration: Declaration) -> Plan:
+    tree = snapshot_tree(root)
+    current = fingerprints(root, tree, declaration.steps, strict=True)
+    unchanged: dict[str, str] = {}
+    commits = _baseline_commits(root)
+    for label, commit in commits:
+        before = _declared_at(root, commit)
+        if before is None or before.tools != declaration.tools:
+            continue
+        same = tuple(step for step in declaration.steps if step in before.steps)
+        for name, value in fingerprints(root, commit, same).items():
+            if value == current[name]:
+                unchanged.setdefault(name, label)
+    unclaimed: tuple[str, ...] = ()
+    if commits:
+        unclaimed = _unclaimed(root, commits[0][1], tree, declaration)
+        if len(commits) > 1 and unclaimed:
+            from_tip = set(_unclaimed(root, commits[1][1], tree, declaration))
+            unclaimed = tuple(name for name in unclaimed if name in from_tip)
+    return Plan(root, declaration, current, {} if unclaimed else unchanged, unclaimed,
+                _tool_versions(root, declaration.tools))
+
+
+def key_of(plan: Plan, step: Step) -> str:
+    parts = [step.name, step.run, plan.fingerprints[step.name], plan.tools]
+    if plan.unclaimed:
+        unclaimed = hashlib.sha256()
+        for name in plan.unclaimed:
+            unclaimed.update(name.encode("utf-8", "surrogateescape") + b"\0")
+            path = plan.root / name
+            if path.is_file():
+                unclaimed.update(path.read_bytes())
+        parts.append(unclaimed.hexdigest())
+    return hashlib.sha256("\0".join(parts).encode()).hexdigest()
+
+
+def missing_program(step: Step) -> bool:
+    return step.requires is not None and shutil.which(step.requires) is None

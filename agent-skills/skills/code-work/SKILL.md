@@ -25,6 +25,8 @@ description: "Use whenever you write or fix code: the principles for building it
 ### Verifying
 
 - Code decides what code can decide: every required behavior has a test, type check or script. Reading code is not evidence.
+- Do not choose the tests for your work when `bkf.json` has a `check` section: `bkf check --fast` in the middle, `bkf check` once at the end. The merge queue, CI and the release run theirs without you. A single test file by hand is free.
+- A test does not wait in real time: use simulated time, or wait for the event.
 - A check must be able to fail: show it failing once before relying on it. Never weaken an existing one.
 - A check's failure message says where, what is wrong and how to fix it. A shortcut is never justified by a comment: fix the cause.
 - A new check on existing code: when the fix is mechanical and equivalent, fix all of it at once. Otherwise keep a baseline that only goes down: the check fails on a new case and when the baseline is above the real count.

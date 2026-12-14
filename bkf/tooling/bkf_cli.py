@@ -51,6 +51,12 @@ COMMANDS = {
         "after editing code, to find the comments to delete or to replace with code",
         "after editing code",
     ),
+    "check": (
+        "bkf_check",
+        "Run the tests and checks this work needs, and only those",
+        "when the work is finished, or with --fast in the middle of it; bkf merge verify runs it by itself",
+        "after editing code",
+    ),
     "visual": (
         "bkf_visual",
         "Capture before and after screenshots and write the visual-change report",

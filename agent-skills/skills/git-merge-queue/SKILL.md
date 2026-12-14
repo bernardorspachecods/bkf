@@ -8,8 +8,8 @@ Sessions land one at a time, and you run every step yourself. Run every command 
 1. Commit your work, then `bkf merge enter`.
 2. `bkf merge wait` until your turn (exit 75: run it again).
 3. `git merge <target>` into the branch: a merge commit, never a rebase. Resolve conflicts you can; otherwise go to 6.
-4. Run the repository's checks. If it names none, go to 6: nothing lands untested.
-5. `bkf merge verify`, then `bkf merge land`. Exit 3 means the target moved: back to 3. To land more work later, commit it and start again at 1. To clean up instead, remove the worktree and branch ([git-worktree-cleanup](../git-worktree-cleanup/SKILL.md)).
+4. If `bkf.json` has no `check` section, run the repository's checks; if it names none, go to 6: nothing lands untested.
+5. `timeout 3000 bkf merge verify`, which runs the declared checks itself, in the background when they are long; then `bkf merge land`. Exit 3 means the target moved: back to 3. To land more work later, commit it and start again at 1. To clean up instead, remove the worktree and branch ([git-worktree-cleanup](../git-worktree-cleanup/SKILL.md)).
 6. To give up: `bkf merge fail --reason "<one line>"`, fix, and re-enter at 1.
 
 If your entry leaves the queue (`wait` exit 2, or "not in the merge queue"), read the message. After a take-out by the owner or your own `bkf merge leave`, stop and do not re-enter until asked. "Already landed": clean up. Dropped by the queue: re-enter if you still want to land. Any other refusal explains itself on stderr.

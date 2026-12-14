@@ -43,7 +43,7 @@ def _group_exists(process_group):
     return True
 
 
-def _stop_group(process, process_group):
+def stop_group(process, process_group):
     try:
         os.killpg(process_group, signal.SIGTERM)
     except ProcessLookupError:
@@ -87,9 +87,9 @@ def _run_command(command, cwd, timeout, log_path):
             except subprocess.TimeoutExpired:
                 timed_out = True
                 exit_code = 124
-            _stop_group(process, process.pid)
+            stop_group(process, process.pid)
         except BaseException:
-            _stop_group(process, process.pid)
+            stop_group(process, process.pid)
             raise
     return {
         "command": command,
@@ -100,7 +100,7 @@ def _run_command(command, cwd, timeout, log_path):
     }
 
 
-def _tail(log_path, count=100):
+def tail_of(log_path, count=100):
     with open(log_path, "rb") as log_file:
         lines = log_file.read().splitlines(keepends=True)[-count:]
     return b"".join(lines).decode("utf-8", errors="replace")
@@ -137,7 +137,7 @@ def _write_markdown(path, cwd, timeout, commands, red):
             else:
                 output.write("exit code: {0}\n\n".format(item["exit_code"]))
             output.write("~~~~\n")
-            tail = _tail(os.path.join(os.path.dirname(path), item["log"]))
+            tail = tail_of(os.path.join(os.path.dirname(path), item["log"]))
             output.write(tail)
             if tail and not tail.endswith("\n"):
                 output.write("\n")
