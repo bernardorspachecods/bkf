@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -22,6 +23,19 @@ def build_parser() -> argparse.ArgumentParser:
 
 def document_rule() -> str:
     return Path(__file__).with_name("document_rule.txt").read_text(encoding="utf-8").strip()
+
+
+def check_rule(root: Path) -> str | None:
+    if os.environ.get("BKF_DELEGATED"):
+        return None
+    import check_plan
+
+    try:
+        if check_plan.declared(root) is None:
+            return None
+    except check_plan.CheckError:
+        pass
+    return Path(__file__).with_name("check_rule.txt").read_text(encoding="utf-8").strip()
 
 
 def _git(cwd: Path, *arguments: str) -> str | None:
@@ -79,6 +93,7 @@ def _render(
     worktree_line: str | None = None,
 ) -> str:
     relative_cwd = cwd.relative_to(root).as_posix() or "."
+    checks = check_rule(root)
     omitted = [0] * len(map_paths)
 
     def build_lines() -> list[str]:
@@ -86,6 +101,8 @@ def _render(
         if worktree_line:
             lines.append(worktree_line)
         lines.append(document_rule())
+        if checks:
+            lines.append(checks)
         for index, (map_path, entries) in enumerate(zip(map_paths, entries_by_map)):
             map_label = "/" + map_path.relative_to(root).as_posix()
             lines.append(map_label)

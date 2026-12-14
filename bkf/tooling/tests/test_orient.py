@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -31,13 +33,17 @@ def document(name: str, description: str) -> str:
     return f"---\nbkf: document\ndescription: {description}\ntags: [test]\n---\n\n# {name}\n"
 
 
-def run(*args: object) -> subprocess.CompletedProcess[str]:
+def run(*args: object, delegated: bool = False) -> subprocess.CompletedProcess[str]:
+    environ = {name: value for name, value in os.environ.items() if name != "BKF_DELEGATED"}
+    if delegated:
+        environ["BKF_DELEGATED"] = "1"
     return subprocess.run(
         [sys.executable, str(CLI), "orient", *map(str, args)],
         cwd=TOOLING,
         check=False,
         capture_output=True,
         text=True,
+        env=environ,
     )
 
 
@@ -92,6 +98,20 @@ class OrientTests(unittest.TestCase):
         self.assertTrue(lines[1].startswith("documents: "), lines[1])
         self.assertIn("repo-maintenance skill", lines[1])
         self.assertEqual(lines[2], "/MAP.md")
+
+    def test_the_check_rule_is_shown_only_where_checks_are_declared_and_to_no_delegated_agent(self) -> None:
+        section = {"check": {"version": 1, "steps": {"app": {"run": "true", "inputs": ["app"]}}}}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "MAP.md").write_text(map_text(root=True), encoding="utf-8")
+            without = run("--cwd", root).stdout
+            (root / "bkf.json").write_text(json.dumps(section), encoding="utf-8")
+            declared = run("--cwd", root).stdout
+            delegated = run("--cwd", root, delegated=True).stdout
+
+        self.assertNotIn("checks: ", without)
+        self.assertIn("\nchecks: run `bkf check` once", declared)
+        self.assertNotIn("checks: ", delegated)
 
     def test_document_rule_is_one_short_line(self) -> None:
         rule = orient.document_rule()

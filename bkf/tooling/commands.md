@@ -411,7 +411,8 @@ there directly are not taken as good. A changed step, or a changed output of a
 **What it cannot know.** A step that reads a file it does not declare can be
 skipped when that file changes. When a changed file belongs to no step and no
 `ignore` entry, every step runs and the file is named; when it belongs to another
-step, nothing can tell, and the `--all` run in CI is what catches it.
+step, nothing can tell, and the `--all` run in CI is what catches it, except for a
+step CI skips because its `requires` program is not there.
 
 **The section.**
 
@@ -428,20 +429,20 @@ step, nothing can tell, and the `--all` run in CI is what catches it.
 ```
 
 - `steps.<name>.run`: the command, run with `bash -c` from the repository root.
-- `steps.<name>.inputs`: the git pathspecs the step reads, tests and scripts
-  included. One that holds no file is an error. `"."` is the whole repository, and
+- `steps.<name>.inputs`: the files and folders the step reads, from the repository
+  root, tests and scripts included; `*` is allowed, exclusions are not. One that holds no file is an error. `"."` is the whole repository, and
   does not count as declaring a file.
 - `slow`, `commit`: `true` to leave the step out of `--fast`, or to run it at a commit.
 - `requires`: a program the step needs; without it the step is reported as
   `SKIPPED` and does not count as passed, and `bkf merge verify` refuses.
 - `timeout`: seconds before the step fails (default 1800).
 - `tools`: commands whose output identifies the tool versions.
-- `ignore`: pathspecs that no step reads.
+- `ignore`: files and folders that no step reads, written the same way.
 
 The steps run at the same time, so two steps must not write the same files. At
 most half the machine's cores and never more than 6 steps run at once, counted
 across all sessions. A pass does not count when a file the step reads changed while
-it ran. A repository with submodules is refused: a change inside one is not seen. The memory, the logs of the last day and the times that `--times` shows are in
+it ran. A repository with submodules is refused: a change inside one is not seen. A failure forgets an earlier pass on the same content. The memory, the logs of the last day and the times that `--times` shows are in
 the `check` folder of the [state folder](/INSTALL.md); deleting it only makes steps run
 again.
 
@@ -619,7 +620,9 @@ the nearest map at or above the directory. Each map path is followed by its
 member inventory rows. Before the maps, one line holds the rule on what the repository's documents
 hold, from [document_rule.txt](/bkf/tooling/document_rule.txt): it is here, and not in each repository's
 `AGENTS.md` or only in the `repo-maintenance` skill, because most sessions that write documents never open the
-skill, and a copy per repository is changed one repository at a time. The size cap never trims it. A last line points to `bkf search`, because agents that
+skill, and a copy per repository is changed one repository at a time. The size cap never trims it.
+Where `bkf.json` has a [`check` section](#bkf-check), the next line says when to run `bkf check`, from
+[check_rule.txt](/bkf/tooling/check_rule.txt); a delegated agent (`BKF_DELEGATED`) does not get it, because its unit has a gate of its own. A last line points to `bkf search`, because agents that
 are not told it exists do not use it, and with it they find the same documents
 at lower cost (measured with `search_agent_bench.py` on two repositories). Output is capped at 6,000 characters; omitted rows are
 reported with a `read <map-path>` marker. It does not run validation: the `check`

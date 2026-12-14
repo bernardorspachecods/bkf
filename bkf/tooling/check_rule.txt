@@ -1,0 +1,1 @@
+checks: run `bkf check` once when the work is finished, `bkf check --fast` in the middle; do not choose tests yourself. A single test file by hand is free.
