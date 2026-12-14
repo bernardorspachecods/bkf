@@ -34,7 +34,9 @@ description: "Use whenever you write or fix code: the principles for building it
 - Verify on your own, in an isolated environment: start the product, sign in and exercise it with the repository's commands, headless. Never the user's browser, nor a window that takes their focus.
 - What code cannot decide is reported as unverified, not passed. Report what ran and what came out, failures included.
 - Wait for a long command once: when several must run, chain them into one command under `timeout <seconds>` instead of starting several in the background, so you are woken once, when there is something to act on.
-- A change people see (an app screen, a page) is shown with [bkf visual](../../../bkf/tooling/commands.md#bkf-visual): `capture antes` before the first edit, `capture depois` when done, then `report`.
+- Never sit waiting on a command that builds from your checkout while there is code to write: run it from a second worktree at the commit it has to see (`git worktree add --detach`, then `bkf prepare`), keep editing in the task's worktree, and remove the second one when its result is used.
+- A change people see (an app screen, a page) is shown with [bkf visual](../../../bkf/tooling/commands.md#bkf-visual): `capture antes` from the base, `capture depois` when done, then `report`.
+  - The `antes` capture does not hold up the first edit: it runs from that second worktree. The default folder is one per worktree, so give both captures and the report the same `--dir`.
   - Deliver only the `relatorio.html` path the report prints: never loose images, a PDF, a markdown report or a montage from your own script.
   - A repository whose `bkf.json` has no `visual` section uses the folder mode (`report --antes … --depois …`) on captures made however the repository can.
   - An agent whose sandbox cannot write the state folder passes `--dir` inside its worktree.
