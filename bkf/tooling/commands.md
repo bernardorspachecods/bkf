@@ -616,7 +616,10 @@ block for the selected directory. `--cwd` defaults to the process working
 directory. The output starts with `orientation (from PATH)`, followed by the
 map chain from the bundle root through
 the nearest map at or above the directory. Each map path is followed by its
-member inventory rows. A last line points to `bkf search`, because agents that
+member inventory rows. Before the maps, one line holds the rule on what the repository's documents
+hold, from [document_rule.txt](/bkf/tooling/document_rule.txt): it is here, and not in each repository's
+`AGENTS.md` or only in the `repo-maintenance` skill, because most sessions that write documents never open the
+skill, and a copy per repository is changed one repository at a time. The size cap never trims it. A last line points to `bkf search`, because agents that
 are not told it exists do not use it, and with it they find the same documents
 at lower cost (measured with `search_agent_bench.py` on two repositories). Output is capped at 6,000 characters; omitted rows are
 reported with a `read <map-path>` marker. It does not run validation: the `check`
@@ -688,6 +691,8 @@ manage twelve hook groups. Registration targets Claude Code
   agents' uncommitted changes. The user can still run it with `!`.
 - **orient** registers a `SessionStart` hook that runs `bkf orient`, described
   above, using the absolute path of the installed `bkf` command (or `bkf hooks run orient` on Antigravity).
+  For Claude Code and Codex it also registers `SubagentStart`, because a subagent gets no `SessionStart`
+  output: inside a bundle, it receives only the rule on documents.
 - **rules** registers a `SessionStart` hook that prints
   `~/.agent-hooks/rules.md` at every session start. Output is capped at 4,000
   characters and cut at a line boundary; a longer file ends with

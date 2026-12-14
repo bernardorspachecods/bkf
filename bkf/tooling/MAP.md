@@ -69,6 +69,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [context_hook.py](/bkf/tooling/context_hook.py) — Warns before context compaction and restores the session continuation note after compaction.
 - [mission_hook.py](/bkf/tooling/mission_hook.py) — Marks a `/mission` session and words the reminder the `context` hook sends after compaction.
 - [default_rules.txt](/bkf/tooling/default_rules.txt) — Holds the default standing rules that `bkf hooks install --write` copies to `~/.agent-hooks/rules.md` when that file is missing.
+- [document_rule.txt](/bkf/tooling/document_rule.txt) — Holds the rule on what documents hold that `bkf orient` and the `SubagentStart` hook give every agent in a bundle; the `repo-maintenance` skill owns the full rules.
 - [agent_modes.py](/bkf/tooling/agent_modes.py) — Implements the `w:`, `t:` and `g:` prompt-prefix hook and the `git stash` block, copied to the user's home on install.
 - [bkf_cli.py](/bkf/tooling/bkf_cli.py) — Dispatches the installed `bkf` command to the focused tooling modules.
 - [pyproject.toml](/bkf/tooling/pyproject.toml) — Declares the installable BKF tooling package, dependencies, and `bkf` command entry point.

@@ -101,6 +101,7 @@ def registrations(home: Path, only: str | None) -> list[Registration]:
         Registration("modes", "PreToolUse", "*", modes_command, modes_owner),
         Registration("guard", "PreToolUse", "Read|Bash", f"{bkf_command(home)} hooks run guard", re.compile(r"(^|/)bkf hooks run guard$")),
         Registration("orient", "SessionStart", None, f"{bkf_command(home)} orient", orient_owner),
+        Registration("orient", "SubagentStart", None, f"{bkf_command(home)} hooks run orient", re.compile(r"(^|/)bkf hooks run orient$")),
         Registration("rules", "SessionStart", None, f"{bkf_command(home)} hooks run rules", re.compile(r"(^|/)bkf hooks run rules$")),
         Registration("check", "SessionStart", None, f"{bkf_command(home)} hooks run snapshot", re.compile(r"(^|/)bkf hooks run snapshot$")),
         Registration("check", "PostToolUse", EDIT_TOOLS, f"{bkf_command(home)} hooks run record", re.compile(r"(^|/)bkf hooks run record$")),
@@ -375,6 +376,7 @@ def write_json(path: Path, config: dict) -> None:
 
 def _probe_command(command: str, registration: Registration, home: Path) -> str | None:
     is_agy = registration.targets == ("agy",)
+    prints_maps = registration.hook == "orient" and registration.event == "SessionStart" and not is_agy
     if registration.hook == "modes":
         if is_agy:
             probe_input = json.dumps({
@@ -385,7 +387,7 @@ def _probe_command(command: str, registration: Registration, home: Path) -> str 
             })
         else:
             probe_input = json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "bkf-probe", "prompt": "probe"})
-    elif registration.hook in ("rules", "merge") or (registration.hook == "orient" and not is_agy):
+    elif registration.hook in ("rules", "merge") or prints_maps:
         probe_input = ""
     else:
         probe_input = json.dumps({"hook_event_name": "BKFProbe", "probe": True})
@@ -423,7 +425,7 @@ def _probe_command(command: str, registration: Registration, home: Path) -> str 
         return str(message or "systemMessage")
 
     expect_probe_ok = registration.hook in {"check", "log", "guard", "audit", "tabname", "context", "comments", "pane"} or (
-        registration.hook == "orient" and is_agy
+        registration.hook == "orient" and not prints_maps
     )
     if expect_probe_ok:
         if result.stdout.strip() != '{"probe":"ok"}':

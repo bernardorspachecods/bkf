@@ -413,6 +413,12 @@ def orient_hook(data: dict) -> dict | None:
     import orient
 
     cwd = Path(data.get("cwd") or ".").expanduser().resolve()
+    if data.get("hook_event_name") == "SubagentStart":
+        from bkf_common import find_bundle_root
+
+        if find_bundle_root(cwd) is None:
+            return None
+        return {"hookSpecificOutput": {"hookEventName": "SubagentStart", "additionalContext": orient.document_rule()}}
     code, text = _run(orient.main, ["--cwd", str(cwd), "--debug"])
     if code != 0:
         raise RuntimeError(f"bkf orient exited with code {code}: {text}")

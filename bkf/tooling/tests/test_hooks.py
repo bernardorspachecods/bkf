@@ -123,7 +123,7 @@ class HooksTest(unittest.TestCase):
         )
         for directory, name in ((".claude", "settings.json"), (".codex", "hooks.json")):
             hooks = self.config(directory, name)["hooks"]
-            expected_events = {"UserPromptSubmit", "PreToolUse", "SessionStart", "PostToolUse", "Stop"}
+            expected_events = {"UserPromptSubmit", "PreToolUse", "SessionStart", "SubagentStart", "PostToolUse", "Stop"}
             if directory == ".claude":
                 expected_events |= {"Notification", "SessionEnd"}
             self.assertEqual(set(hooks), expected_events)
@@ -138,6 +138,7 @@ class HooksTest(unittest.TestCase):
             self.assertEqual(hooks["PreToolUse"][1]["matcher"], "Read|Bash")
             self.assertEqual(hooks["PreToolUse"][1]["hooks"][0]["command"], f"{self.command} hooks run guard")
             self.assertEqual(hooks["SessionStart"][0]["hooks"][0]["command"], f"{self.command} orient")
+            self.assertEqual([entry["command"] for group in hooks["SubagentStart"] for entry in group["hooks"]], [f"{self.command} hooks run orient"])
             self.assertEqual(len(hooks["SessionStart"]), 6 if directory == ".claude" else 4)
             self.assertEqual(hooks["SessionStart"][3]["hooks"][0]["command"], f"{self.command} hooks run tabname")
             self.assertEqual(hooks["Stop"][2]["hooks"][0]["command"], f"{self.command} hooks run tabname")
@@ -293,7 +294,7 @@ class HooksTest(unittest.TestCase):
 
     def test_only_installs_one_hook(self) -> None:
         run("install", "--write", "--only", "orient", "--home", self.home)
-        self.assertEqual(set(self.config(".claude", "settings.json")["hooks"]), {"SessionStart"})
+        self.assertEqual(set(self.config(".claude", "settings.json")["hooks"]), {"SessionStart", "SubagentStart"})
         self.assertFalse((self.home / ".agent-hooks").exists())
 
     def test_comments_group_registers_an_edit_hook_after_each_edit_for_claude_and_codex(self) -> None:
