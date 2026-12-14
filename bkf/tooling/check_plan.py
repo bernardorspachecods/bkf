@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import platform
+import posixpath
 import shutil
 import subprocess
 import tempfile
@@ -76,6 +77,18 @@ def _strings(value: Any, where: str) -> tuple[str, ...]:
     return tuple(value)
 
 
+def _paths(value: Any, where: str, *, whole: bool) -> tuple[str, ...]:
+    paths = _strings(value, where)
+    for path in paths:
+        if path == WHOLE_REPOSITORY and whole:
+            continue
+        plain = path.rstrip("/")
+        if path.startswith((":", "/")) or not plain.strip("*/.") or posixpath.normpath(plain) != plain or plain.startswith("../"):
+            raise CheckError(f"{DECLARATION_NAME}: {where} cannot hold {path!r}: name files and folders from the "
+                             "repository root, such as app or *.md" + (', or "." for all of it' if whole else ""))
+    return paths
+
+
 def _flag(entry: dict[str, Any], key: str, where: str) -> bool:
     value = entry.get(key, False)
     if not isinstance(value, bool):
@@ -97,7 +110,7 @@ def _step(name: str, entry: Any) -> Step:
     run = entry.get("run")
     if not isinstance(run, str) or not run.strip():
         raise CheckError(f"{DECLARATION_NAME}: {where}.run must be a command")
-    inputs = _strings(entry.get("inputs"), f"{where}.inputs")
+    inputs = _paths(entry.get("inputs"), f"{where}.inputs", whole=True)
     if not inputs:
         raise CheckError(f"{DECLARATION_NAME}: {where}.inputs names no path, so a change would never run it")
     requires = entry.get("requires")
@@ -129,7 +142,7 @@ def parse(text: str) -> Declaration | None:
         raise CheckError(f"{DECLARATION_NAME}: {SECTION}.steps must name at least one step")
     return Declaration(
         tuple(_step(name, entry) for name, entry in steps.items()),
-        _strings(section.get("ignore", []), f"{SECTION}.ignore"),
+        _paths(section.get("ignore", []), f"{SECTION}.ignore", whole=False),
         _strings(section.get("tools", []), f"{SECTION}.tools"),
     )
 
@@ -179,7 +192,7 @@ def fingerprints(root: Path, tree: str, steps: tuple[Step, ...], *, strict: bool
         for step in steps:
             if strict:
                 for path in step.inputs:
-                    if not path.startswith(":") and not _git(root, "ls-files", "-z", "--", path, environ=environ):
+                    if not _git(root, "ls-files", "-z", "--", path, environ=environ):
                         raise CheckError(
                             f"{DECLARATION_NAME}: {SECTION}.steps.{step.name}.inputs names {path}, which holds no file: "
                             "fix the path, or remove it if the step no longer reads it"
@@ -218,7 +231,7 @@ def _baseline_commits(root: Path, target: str | None) -> list[tuple[str, str]]:
 def _undeclared(declaration: Declaration) -> list[str]:
     claimed = [
         path for step in declaration.steps for path in step.inputs
-        if path != WHOLE_REPOSITORY and not path.startswith(":")
+        if path != WHOLE_REPOSITORY
     ]
     return [f":(exclude){path}" for path in (*claimed, *declaration.ignore)]
 
@@ -254,21 +267,17 @@ def build(root: Path, declaration: Declaration, target: str | None = None) -> Pl
     current = fingerprints(root, tree, declaration.steps, strict=True)
     unchanged: dict[str, str] = {}
     commits = _baseline_commits(root, target)
-    for label, commit in commits:
+    unclaimed_since = [_unclaimed(root, commit, tree, declaration) for _, commit in commits]
+    for (label, commit), unclaimed in zip(commits, unclaimed_since):
         before = _declared_at(root, commit)
-        if before is None or before.tools != declaration.tools:
+        if unclaimed or before is None or before.tools != declaration.tools:
             continue
         same = tuple(step for step in declaration.steps if step in before.steps)
         for name, value in fingerprints(root, commit, same).items():
             if value == current[name]:
                 unchanged.setdefault(name, label)
-    unclaimed: tuple[str, ...] = ()
-    if commits:
-        unclaimed = _unclaimed(root, commits[0][1], tree, declaration)
-        if len(commits) > 1 and unclaimed:
-            from_tip = set(_unclaimed(root, commits[1][1], tree, declaration))
-            unclaimed = tuple(name for name in unclaimed if name in from_tip)
-    return Plan(root, declaration, tree, current, {} if unclaimed else unchanged, unclaimed,
+    nothing_unchanged_for = unclaimed_since[0] if unclaimed_since and all(unclaimed_since) else ()
+    return Plan(root, declaration, tree, current, unchanged, nothing_unchanged_for,
                 _fingerprint_undeclared(root, tree, declaration), _tool_versions(root, declaration.tools))
 
 

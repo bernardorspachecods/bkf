@@ -168,6 +168,8 @@ def _settle(plan: Plan, store: Store, result: Result) -> Result:
             result = dataclasses.replace(result, status=EDITED, edited=edited)
         else:
             store.prove(check_plan.key_of(plan, result.step))
+    else:
+        store.forget(check_plan.key_of(plan, result.step))
     store.record({"at": int(time.time()), "step": result.step.name, "seconds": round(result.seconds, 1),
                   "status": result.status})
     print(f"{'ok' if result.status == PASSED else 'FAILED':<10} {result.step.name} ({result.seconds:.0f}s)", flush=True)

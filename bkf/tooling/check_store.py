@@ -43,6 +43,9 @@ class Store:
             if self.proof_age(proof.name) is None:
                 proof.unlink(missing_ok=True)
 
+    def forget(self, key: str) -> None:
+        (self.proofs / key).unlink(missing_ok=True)
+
     def new_run(self) -> Path:
         self.runs.mkdir(parents=True, exist_ok=True)
         run = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=self.runs))

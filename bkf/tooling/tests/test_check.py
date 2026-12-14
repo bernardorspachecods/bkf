@@ -259,6 +259,25 @@ class FalseGreenTests(CheckFixture):
         (self.work / "flag").unlink()
         self.assertEqual(self.check()[1], ["app", "backend", "style"])
 
+    def test_a_part_of_what_the_target_changed_is_not_unchanged(self) -> None:
+        self.write(self.repo, "conf", "new")
+        self.land(self.repo, "app/file.txt", "new")
+        self.git(self.work, "checkout", "main", "--", "app")
+        self.assertIn("app", self.check()[1])
+
+    def test_a_later_failure_voids_an_earlier_pass(self) -> None:
+        outside = self.root / "outside"
+        outside.touch()
+        self.steps["app"] = self.step("app", ["app", "shared"], f"; [ -e '{outside}' ]")
+        self.declare(self.repo)
+        self.commit(self.repo)
+        self.git(self.work, "merge", "-q", "main")
+        self.write(self.work, "app/file.txt", "two")
+        self.assertEqual(self.check()[0], 0)
+        outside.unlink()
+        self.assertEqual(self.check("--all")[0], 1)
+        self.assertEqual(self.check()[:2], (1, ["app"]))
+
     def test_a_submodule_is_refused(self) -> None:
         head = self.git(self.work, "rev-parse", "HEAD")
         self.git(self.work, "update-index", "--add", "--cacheinfo", f"160000,{head},vendor/lib")
@@ -336,12 +355,13 @@ class ModeTests(CheckFixture):
     def test_the_log_of_a_recent_run_survives_many_others(self) -> None:
         store = check_store.Store("repo")
         first = store.new_run()
+        old = store.runs / "20000101-000000-old"
+        old.mkdir()
+        os.utime(old, (0, 0))
         for _ in range(check_store.KEPT_RUNS + 5):
             store.new_run()
         self.assertTrue(first.exists())
-        os.utime(first, (0, 0))
-        store.new_run()
-        self.assertFalse(first.exists())
+        self.assertFalse(old.exists())
 
     def test_a_step_past_its_time_limit_fails(self) -> None:
         self.steps["backend"] = {"run": "sleep 30", "inputs": ["backend"], "timeout": 0.3}
@@ -376,6 +396,15 @@ class DeclarationTests(CheckFixture):
     def test_an_input_that_holds_no_file_is_refused(self) -> None:
         self.steps["app"]["inputs"] = ["app", "moved"]
         self.refused("app.inputs", "moved")
+
+    def test_paths_that_would_hide_a_file_are_refused(self) -> None:
+        for path in (":(exclude)app/fixtures", ":!app", "./", "./app", "*", "**", "/app", "../app", "app/../shared"):
+            with self.subTest(path=path):
+                self.steps["app"]["inputs"] = ["app", path]
+                self.refused("app.inputs", path)
+        self.steps["app"]["inputs"] = ["app/", "shared"]
+        self.section["ignore"] = ["."]
+        self.refused("check.ignore")
 
     def test_a_step_without_inputs_is_refused(self) -> None:
         self.steps["app"]["inputs"] = []
