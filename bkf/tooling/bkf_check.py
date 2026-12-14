@@ -22,7 +22,10 @@ from unit_gate import stop_group, tail_of
 EXIT_OK = 0
 EXIT_RED = 1
 EXIT_REFUSED = 2
+PASSED = "passed"
+EDITED = "files changed while it ran"
 POLL_SECONDS = 0.05
+SHOWN_FILES = 5
 FAILURE_LINES = 60
 MOST_JOBS = 6
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
@@ -43,6 +46,7 @@ class Result:
     status: str
     seconds: float
     log: Path
+    edited: tuple[str, ...] = ()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -73,7 +77,8 @@ def ago(seconds: float) -> str:
     return f"{seconds / 3600:.0f} h ago"
 
 
-def choose(plan: Plan, store: Store, args: argparse.Namespace) -> tuple[list[Step], list[str]]:
+def choose(plan: Plan, store: Store, args: argparse.Namespace) -> tuple[list[Step], list[str], list[str]]:
+    skipped: list[str] = []
     chosen: list[Step] = []
     notes: list[str] = []
     for step in plan.declaration.steps:
@@ -91,9 +96,10 @@ def choose(plan: Plan, store: Store, args: argparse.Namespace) -> tuple[list[Ste
             notes.append(f"left out   {step.name}: slow, bkf check runs it")
         elif check_plan.missing_program(step):
             notes.append(f"SKIPPED    {step.name}: {step.requires} is not installed")
+            skipped.append(step.name)
         else:
             chosen.append(step)
-    return chosen, notes
+    return chosen, notes, skipped
 
 
 def _start(root: Path, step: Step, log: Path, slot: int) -> Running:
@@ -109,68 +115,87 @@ def _finish(store: Store, item: Running, timed_out: bool) -> Result:
     stop_group(item.process, item.process.pid)
     store.free_slot(item.slot)
     passed = item.process.returncode == 0 and not timed_out
-    status = "passed" if passed else "timed out" if timed_out else f"exit {item.process.returncode}"
+    status = PASSED if passed else "timed out" if timed_out else f"exit {item.process.returncode}"
     return Result(item.step, status, time.monotonic() - item.started, item.log)
 
 
-def run_steps(root: Path, steps: list[Step], store: Store, logs: Path, jobs: int) -> list[Result]:
+def run_steps(plan: Plan, steps: list[Step], store: Store, jobs: int) -> list[Result]:
+    logs = store.new_run()
     waiting = sorted(steps, key=lambda step: not step.slow)
     running: list[Running] = []
     results: list[Result] = []
+    told = False
     try:
         while waiting or running:
             while waiting:
                 slot = store.take_slot(jobs)
                 if slot is None:
+                    if not running and not told:
+                        print(f"Waiting: other sessions are running {jobs} steps, the most this machine runs at once.", flush=True)
+                        told = True
                     break
                 step = waiting.pop(0)
-                running.append(_start(root, step, logs / f"{step.name.replace('/', '-')}.log", slot))
+                running.append(_start(plan.root, step, logs / f"{step.name.replace('/', '-')}.log", slot))
             for item in list(running):
                 timed_out = time.monotonic() - item.started > item.step.timeout
                 if item.process.poll() is None and not timed_out:
                     continue
+                ended = _finish(store, item, timed_out)
                 running.remove(item)
-                result = _finish(store, item, timed_out)
-                results.append(result)
-                print(f"{'ok' if result.status == 'passed' else 'FAILED':<10} {result.step.name} "
-                      f"({result.seconds:.0f}s)", flush=True)
+                results.append(_settle(plan, store, ended))
             time.sleep(POLL_SECONDS)
     finally:
-        for item in running:
-            _finish(store, item, False)
+        _stop_all(store, running)
     return results
 
 
-def _prove(plan: Plan, store: Store, results: list[Result]) -> list[str]:
-    passed = [result.step for result in results if result.status == "passed"]
-    if not passed:
-        return []
-    after = check_plan.build(plan.root, plan.declaration)
-    edited = []
-    for step in passed:
-        key = check_plan.key_of(plan, step)
-        if check_plan.key_of(after, step) == key:
-            store.prove(key)
+def _stop_all(store: Store, running: list[Running]) -> None:
+    if not running:
+        return
+    handlers = {number: signal.signal(number, signal.SIG_IGN) for number in (signal.SIGINT, *STOP_SIGNALS)}
+    try:
+        for item in running:
+            _finish(store, item, False)
+    finally:
+        for number, handler in handlers.items():
+            signal.signal(number, handler)
+
+
+def _settle(plan: Plan, store: Store, result: Result) -> Result:
+    if result.status == PASSED:
+        edited = check_plan.edited_since(plan, result.step)
+        if edited:
+            result = dataclasses.replace(result, status=EDITED, edited=edited)
         else:
-            edited.append(step.name)
-    return edited
+            store.prove(check_plan.key_of(plan, result.step))
+    store.record({"at": int(time.time()), "step": result.step.name, "seconds": round(result.seconds, 1),
+                  "status": result.status})
+    print(f"{'ok' if result.status == PASSED else 'FAILED':<10} {result.step.name} ({result.seconds:.0f}s)", flush=True)
+    return result
+
+
+def _some(names: tuple[str, ...]) -> str:
+    more = f" and {len(names) - SHOWN_FILES} more" if len(names) > SHOWN_FILES else ""
+    return ", ".join(names[:SHOWN_FILES]) + more
 
 
 def _report_failures(results: list[Result]) -> None:
     for result in results:
-        if result.status == "passed":
+        if result.status == EDITED:
+            print(f"\n== {result.step.name} passed, but these files changed while it ran, so the pass does not count: "
+                  f"{_some(result.edited)}. If you edited them, run bkf check again; if the step writes them, have git "
+                  "ignore them.")
             continue
         print(f"\n== {result.step.name}: {result.status}\n   command: {result.step.run}\n   whole log: {result.log}\n")
         print(tail_of(result.log, FAILURE_LINES))
 
 
-def check(root: Path, declaration: Declaration, args: argparse.Namespace) -> int:
+def check(root: Path, declaration: Declaration, args: argparse.Namespace, landing_on: str | None = None) -> int:
     store = _open_store(root)
-    plan = check_plan.build(root, declaration)
-    chosen, notes = choose(plan, store, args)
+    plan = check_plan.build(root, declaration, landing_on)
+    chosen, notes, skipped = choose(plan, store, args)
     if plan.unclaimed and not (args.commit or args.steps):
-        shown = ", ".join(plan.unclaimed[:5]) + (f" and {len(plan.unclaimed) - 5} more" if len(plan.unclaimed) > 5 else "")
-        print(f"No step declares these changed files, so nothing counts as unchanged: {shown}. Add them to the inputs "
+        print(f"No step declares these changed files, so nothing counts as unchanged: {_some(plan.unclaimed)}. Add them to the inputs "
               "of the steps that read them, or to check.ignore in bkf.json when no step does.")
     for note in notes:
         print(note)
@@ -178,25 +203,19 @@ def check(root: Path, declaration: Declaration, args: argparse.Namespace) -> int
         for step in chosen:
             print(f"would run  {step.name}: {step.run}")
         return EXIT_OK
+    if landing_on and skipped:
+        print(f"Nothing lands with a step it needs left out: {', '.join(skipped)}. Install what is missing.")
+        return EXIT_RED
     if not chosen:
         print("Nothing to run.")
         return EXIT_OK
     started = time.monotonic()
-    results = run_steps(root, chosen, store, store.new_run(), default_jobs())
-    store.record([
-        {"at": int(time.time()), "step": result.step.name, "seconds": round(result.seconds, 1), "status": result.status}
-        for result in results
-    ])
-    edited = _prove(plan, store, results)
-    red = [result for result in results if result.status != "passed"]
+    results = run_steps(plan, chosen, store, default_jobs())
+    red = [result for result in results if result.status != PASSED]
     _report_failures(red)
-    if edited:
-        print(f"Files changed while these steps ran, so their pass does not count: {', '.join(edited)}. Run bkf check again.")
     total = time.monotonic() - started
     if red:
         print(f"{len(red)} of {len(results)} steps failed in {total:.0f}s: {', '.join(result.step.name for result in red)}")
-        return EXIT_RED
-    if edited:
         return EXIT_RED
     print(f"{len(results)} steps passed in {total:.0f}s.")
     return EXIT_OK
@@ -234,7 +253,7 @@ def _open_store(root: Path) -> Store:
     return store
 
 
-def main(argv: list[str] | None = None, directory: str | Path | None = None) -> int:
+def main(argv: list[str] | None = None, directory: str | Path | None = None, landing_on: str | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.steps and (args.fast or args.commit or args.all):
         print("bkf check: name steps, or pass --fast, --commit or --all, not both", file=sys.stderr)
@@ -259,7 +278,7 @@ def main(argv: list[str] | None = None, directory: str | Path | None = None) -> 
             return EXIT_REFUSED
         if args.times:
             return show_times(Store(bkf_store.repo_identity(root)))
-        return check(root, declaration, args)
+        return check(root, declaration, args, landing_on)
     except (CheckError, RunError, merge_git.GitError) as error:
         print(f"bkf check: {error}", file=sys.stderr)
         return EXIT_REFUSED

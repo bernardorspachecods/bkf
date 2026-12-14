@@ -8,8 +8,9 @@ import platform
 import shutil
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 import merge_git
 from bkf_common import DECLARATION_NAME
@@ -18,6 +19,8 @@ from unit_diffbase import snapshot_tree
 SECTION = "check"
 SECTION_VERSION = 1
 DEFAULT_TIMEOUT = 1800
+TOOLS_TIMEOUT = 60
+SUBMODULE_MODE = "160000 "
 WHOLE_REPOSITORY = "."
 SECTION_KEYS = {"version", "tools", "ignore", "steps"}
 STEP_KEYS = {"run", "inputs", "slow", "commit", "requires", "timeout"}
@@ -46,19 +49,14 @@ class Declaration:
 
 
 @dataclasses.dataclass(frozen=True)
-class Baseline:
-    name: str
-    tree: str
-    fingerprints: dict[str, str]
-
-
-@dataclasses.dataclass(frozen=True)
 class Plan:
     root: Path
     declaration: Declaration
+    tree: str
     fingerprints: dict[str, str]
     unchanged: dict[str, str]
     unclaimed: tuple[str, ...]
+    undeclared: str
     tools: str
 
 
@@ -153,11 +151,31 @@ def _declared_at(root: Path, tree: str) -> Declaration | None:
         return None
 
 
-def fingerprints(root: Path, tree: str, steps: tuple[Step, ...], *, strict: bool = False) -> dict[str, str]:
-    found: dict[str, str] = {}
+@contextmanager
+def _index_of(root: Path, tree: str) -> Iterator[dict[str, str]]:
     with tempfile.TemporaryDirectory(prefix="bkf-check.") as directory:
         environ = {**os.environ, "GIT_INDEX_FILE": str(Path(directory) / "index")}
         _git(root, "read-tree", tree, environ=environ)
+        yield environ
+
+
+def _hashed(listing: str) -> str:
+    return hashlib.sha256(listing.encode("utf-8", "surrogateescape")).hexdigest()
+
+
+def _fingerprint_undeclared(root: Path, tree: str, declaration: Declaration) -> str:
+    with _index_of(root, tree) as environ:
+        for entry in _git(root, "ls-files", "-s", "-z", environ=environ).split("\0"):
+            if entry.startswith(SUBMODULE_MODE):
+                raise CheckError(f"the submodule {entry.split(chr(9), 1)[1]} cannot be checked: bkf check does not see "
+                                 "the changes inside a submodule")
+        return _hashed(_git(root, "ls-files", "-s", "-z", "--", WHOLE_REPOSITORY, *_undeclared(declaration),
+                            environ=environ))
+
+
+def fingerprints(root: Path, tree: str, steps: tuple[Step, ...], *, strict: bool = False) -> dict[str, str]:
+    found: dict[str, str] = {}
+    with _index_of(root, tree) as environ:
         for step in steps:
             if strict:
                 for path in step.inputs:
@@ -167,16 +185,16 @@ def fingerprints(root: Path, tree: str, steps: tuple[Step, ...], *, strict: bool
                             "fix the path, or remove it if the step no longer reads it"
                         )
             listing = _git(root, "ls-files", "-s", "-z", "--", *step.inputs, environ=environ)
-            found[step.name] = hashlib.sha256(listing.encode("utf-8", "surrogateescape")).hexdigest()
+            found[step.name] = _hashed(listing)
     return found
 
 
-def _baseline_commits(root: Path) -> list[tuple[str, str]]:
+def _baseline_commits(root: Path, target: str | None) -> list[tuple[str, str]]:
     head = merge_git.head_of(root)
     if head is None:
         return []
     try:
-        target = merge_git.detect_target(root)
+        target = target or merge_git.detect_target(root)
     except merge_git.GitError:
         return []
     on_target = merge_git.branch_of(root) == target
@@ -197,33 +215,45 @@ def _baseline_commits(root: Path) -> list[tuple[str, str]]:
     return commits
 
 
-def _unclaimed(root: Path, base: str, tree: str, declaration: Declaration) -> tuple[str, ...]:
+def _undeclared(declaration: Declaration) -> list[str]:
     claimed = [
         path for step in declaration.steps for path in step.inputs
         if path != WHOLE_REPOSITORY and not path.startswith(":")
     ]
-    excluded = [f":(exclude){path}" for path in (*claimed, *declaration.ignore)]
-    listing = _git(root, "diff", "--name-only", "--no-renames", "-z", base, tree, "--", WHOLE_REPOSITORY, *excluded)
+    return [f":(exclude){path}" for path in (*claimed, *declaration.ignore)]
+
+
+def changed_files(root: Path, before: str, after: str, *paths: str) -> tuple[str, ...]:
+    listing = _git(root, "diff", "--name-only", "--no-renames", "-z", before, after, "--", *paths)
     return tuple(name for name in listing.split("\0") if name)
+
+
+def _unclaimed(root: Path, base: str, tree: str, declaration: Declaration) -> tuple[str, ...]:
+    return changed_files(root, base, tree, WHOLE_REPOSITORY, *_undeclared(declaration))
 
 
 def _tool_versions(root: Path, commands: tuple[str, ...]) -> str:
     lines = [platform.platform()]
     for command in commands:
-        result = subprocess.run(
-            ["bash", "-c", command], cwd=root, capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
-        )
+        try:
+            result = subprocess.run(
+                ["bash", "-c", command], cwd=root, capture_output=True, text=True, check=False,
+                stdin=subprocess.DEVNULL, timeout=TOOLS_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired:
+            raise CheckError(f"{DECLARATION_NAME}: the {SECTION}.tools command took over {TOOLS_TIMEOUT} seconds: "
+                             f"{command}") from None
         if result.returncode != 0:
             raise CheckError(f"{DECLARATION_NAME}: the {SECTION}.tools command failed: {command}: {result.stderr.strip()}")
         lines.append(f"{command}\n{result.stdout}")
     return hashlib.sha256("\n".join(lines).encode()).hexdigest()
 
 
-def build(root: Path, declaration: Declaration) -> Plan:
+def build(root: Path, declaration: Declaration, target: str | None = None) -> Plan:
     tree = snapshot_tree(root)
     current = fingerprints(root, tree, declaration.steps, strict=True)
     unchanged: dict[str, str] = {}
-    commits = _baseline_commits(root)
+    commits = _baseline_commits(root, target)
     for label, commit in commits:
         before = _declared_at(root, commit)
         if before is None or before.tools != declaration.tools:
@@ -238,21 +268,22 @@ def build(root: Path, declaration: Declaration) -> Plan:
         if len(commits) > 1 and unclaimed:
             from_tip = set(_unclaimed(root, commits[1][1], tree, declaration))
             unclaimed = tuple(name for name in unclaimed if name in from_tip)
-    return Plan(root, declaration, current, {} if unclaimed else unchanged, unclaimed,
-                _tool_versions(root, declaration.tools))
+    return Plan(root, declaration, tree, current, {} if unclaimed else unchanged, unclaimed,
+                _fingerprint_undeclared(root, tree, declaration), _tool_versions(root, declaration.tools))
 
 
 def key_of(plan: Plan, step: Step) -> str:
-    parts = [step.name, step.run, plan.fingerprints[step.name], plan.tools]
-    if plan.unclaimed:
-        unclaimed = hashlib.sha256()
-        for name in plan.unclaimed:
-            unclaimed.update(name.encode("utf-8", "surrogateescape") + b"\0")
-            path = plan.root / name
-            if path.is_file():
-                unclaimed.update(path.read_bytes())
-        parts.append(unclaimed.hexdigest())
+    parts = (step.name, step.run, plan.fingerprints[step.name], plan.undeclared, plan.tools)
     return hashlib.sha256("\0".join(parts).encode()).hexdigest()
+
+
+def edited_since(plan: Plan, step: Step) -> tuple[str, ...]:
+    tree = snapshot_tree(plan.root)
+    if tree == plan.tree:
+        return ()
+    read = changed_files(plan.root, plan.tree, tree, *step.inputs)
+    undeclared = changed_files(plan.root, plan.tree, tree, WHOLE_REPOSITORY, *_undeclared(plan.declaration))
+    return tuple(sorted({*read, *undeclared}))
 
 
 def missing_program(step: Step) -> bool:

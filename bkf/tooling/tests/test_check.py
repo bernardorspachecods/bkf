@@ -5,6 +5,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -201,7 +202,8 @@ class MemoryTests(CheckFixture):
         self.git(self.work, "merge", "-q", "main")
         code, ran, output = self.check()
         self.assertEqual((code, ran), (1, ["app"]))
-        self.assertIn("Files changed while", output)
+        self.assertIn("changed while it ran", output)
+        self.assertIn("shared/file.txt", output)
         self.write(self.work, "shared/file.txt", "two")
         self.assertEqual(self.check()[1], ["app"])
 
@@ -222,6 +224,71 @@ class MemoryTests(CheckFixture):
             code, ran, output = self.check()
         self.assertEqual((code, ran), (0, ["app"]))
         self.assertIn("not remembered", output)
+
+
+class FalseGreenTests(CheckFixture):
+    def land(self, checkout: Path, name: str, text: str) -> None:
+        self.write(checkout, name, text)
+        self.commit(checkout)
+
+    def test_an_undeclared_file_that_arrives_from_the_target_voids_the_memory(self) -> None:
+        self.write(self.work, "app/file.txt", "two")
+        self.commit(self.work)
+        self.assertEqual(self.check()[0], 0)
+        self.land(self.repo, "deps.lock", "new")
+        self.git(self.work, "merge", "-q", "main")
+        self.assertIn("app", self.check()[1])
+
+    def test_an_undeclared_file_edited_while_a_step_runs_voids_its_pass(self) -> None:
+        self.steps["app"] = self.step("app", ["app", "shared"], "; echo broken > undeclared.txt")
+        self.declare(self.repo)
+        self.land(self.repo, "undeclared.txt", "good")
+        self.git(self.work, "merge", "-q", "main")
+        self.write(self.work, "app/file.txt", "two")
+        code, _, output = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("undeclared.txt", output)
+
+    def test_an_undeclared_file_counts_by_mode_and_by_being_there(self) -> None:
+        self.write(self.work, "tool.sh", "exit 0")
+        (self.work / "flag").touch()
+        self.check()
+        self.assertEqual(self.check()[1], [])
+        (self.work / "tool.sh").chmod(0o755)
+        self.assertEqual(self.check()[1], ["app", "backend", "style"])
+        (self.work / "flag").unlink()
+        self.assertEqual(self.check()[1], ["app", "backend", "style"])
+
+    def test_a_submodule_is_refused(self) -> None:
+        head = self.git(self.work, "rev-parse", "HEAD")
+        self.git(self.work, "update-index", "--add", "--cacheinfo", f"160000,{head},vendor/lib")
+        self.git(self.work, "commit", "-q", "-m", "submodule")
+        (self.work / "vendor/lib").mkdir(parents=True)
+        code, _, output = self.check()
+        self.assertEqual(code, 2)
+        self.assertIn("vendor/lib", output)
+
+    def test_a_step_that_passed_is_remembered_when_the_run_is_interrupted(self) -> None:
+        self.steps["long"] = {"run": f"trap '' TERM; echo $$ > '{self.root}/pid'; sleep 30", "inputs": ["app"]}
+        self.declare(self.work)
+        self.write(self.work, "app/file.txt", "two")
+        process = subprocess.Popen(
+            [sys.executable, str(Path(bkf_check.__file__).with_name("bkf_cli.py")), "check"], cwd=self.work,
+            stdout=subprocess.PIPE, text=True, env={**os.environ, "PYTHONPATH": str(Path(bkf_check.__file__).parent)},
+        )
+        self.addCleanup(process.stdout.close)
+        for line in process.stdout:
+            if line.startswith("ok") and "app" in line:
+                break
+        while not (self.root / "pid").exists():
+            time.sleep(0.05)
+        process.terminate()
+        time.sleep(0.3)
+        process.terminate()
+        process.wait(20)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int((self.root / "pid").read_text()), 0)
+        self.assertIn("passed     app", self.check("--list")[2])
 
 
 class ModeTests(CheckFixture):
@@ -265,6 +332,16 @@ class ModeTests(CheckFixture):
         self.assertEqual((code, ran), (0, ["app", "style"]))
         self.assertIn("SKIPPED    backend", output)
         self.assertIn("SKIPPED    backend", self.check()[2])
+
+    def test_the_log_of_a_recent_run_survives_many_others(self) -> None:
+        store = check_store.Store("repo")
+        first = store.new_run()
+        for _ in range(check_store.KEPT_RUNS + 5):
+            store.new_run()
+        self.assertTrue(first.exists())
+        os.utime(first, (0, 0))
+        store.new_run()
+        self.assertFalse(first.exists())
 
     def test_a_step_past_its_time_limit_fails(self) -> None:
         self.steps["backend"] = {"run": "sleep 30", "inputs": ["backend"], "timeout": 0.3}

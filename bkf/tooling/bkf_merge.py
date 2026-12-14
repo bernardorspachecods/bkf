@@ -214,6 +214,7 @@ def _run_checks(ctx: Context) -> str | None:
         entry = _turn_entry(queue, ctx.branch)
         _check_here(ctx, entry)
         _require_clean(entry)
+        entry["verified"] = None
         main = merge_git.ref_sha(ctx.repo, f"refs/heads/{ctx.target}")
         if main is None or not merge_git.is_ancestor(ctx.repo, main, f"refs/heads/{entry['branch']}"):
             raise Stop(EXIT_MOVED, f"the branch does not contain {ctx.target}: git merge {ctx.target} into it, "
@@ -221,7 +222,7 @@ def _run_checks(ctx: Context) -> str | None:
 
     _mutate(ctx, ready)
     head = merge_git.head_of(worktree)
-    if bkf_check.main([], worktree) != bkf_check.EXIT_OK:
+    if bkf_check.main([], worktree, landing_on=ctx.target) != bkf_check.EXIT_OK:
         raise Stop(EXIT_REFUSED, "bkf check did not pass on the branch, so it cannot land: fix it, commit and run "
                                  "bkf merge verify again, or give up the turn with bkf merge fail --reason TEXT")
     return head

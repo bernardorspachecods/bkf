@@ -996,6 +996,35 @@ class ChecksMergeTests(MergeFixture):
         self.assertEqual(code, 1)
         self.assertIn("changed while bkf check ran", err)
 
+    def test_a_failed_verify_takes_back_an_earlier_one_of_the_same_commit(self) -> None:
+        wa = self.entered()
+        self.assertEqual(self.merge("verify", cwd=wa)[0], 0)
+        self.allowed.unlink()
+        with patch("check_store.Store.proof_age", return_value=None):
+            self.assertEqual(self.merge("verify", cwd=wa)[0], 1)
+        self.assertEqual(self.merge("land", cwd=wa)[0], 3)
+
+    def test_a_step_the_branch_needs_and_this_machine_cannot_run_is_refused(self) -> None:
+        wa = self.session("task/alpha")
+        step = {"run": "true", "inputs": ["source.txt"], "requires": "no-such-program"}
+        self.commit(wa, "bkf.json", json.dumps({"check": {"version": 1, "steps": {"app": step}}}))
+        self.merge("enter", cwd=wa)
+        code, out, _ = self.merge("verify", cwd=wa)
+        self.assertEqual(code, 1)
+        self.assertIn("no-such-program", out)
+
+    def test_the_comparison_is_with_the_target_of_the_queue(self) -> None:
+        self.git(self.repo, "branch", "dev")
+        wd = self.root / "dev"
+        self.git(self.repo, "worktree", "add", "-q", str(wd), "dev")
+        self.commit(wd, "source.txt", "dev")
+        wa = self.root / "alpha"
+        self.git(self.repo, "worktree", "add", "-q", "-b", "task/alpha", str(wa), "dev")
+        self.commit(wa, "source.txt", "one")
+        self.assertEqual(self.merge("enter", "--target", "dev", cwd=wa)[0], 0)
+        self.assertEqual(self.merge("verify", cwd=wa)[0], 0)
+        self.assertEqual(self.runs(), 1)
+
     def test_a_broken_declaration_is_refused(self) -> None:
         wa = self.entered()
         self.commit(wa, "bkf.json", json.dumps({"check": {"version": 1, "steps": {}}}))

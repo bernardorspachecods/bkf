@@ -401,7 +401,8 @@ One test file run by hand while you write it needs no `bkf check`.
 
 **What runs.** A step does not run when the content of its inputs is the same as
 in the target branch (at the merge base or at its tip), or when it already passed
-on that content in the last 24 hours, in any worktree of the repository. The
+on that content in the last 24 hours, in any worktree of the repository, with the
+same undeclared files. The
 content is what is on disk, committed or not, without the files git ignores. On
 the target branch itself the comparison is with `origin/<target>`, so commits made
 there directly are not taken as good. A changed step, or a changed output of a
@@ -432,7 +433,7 @@ step, nothing can tell, and the `--all` run in CI is what catches it.
   does not count as declaring a file.
 - `slow`, `commit`: `true` to leave the step out of `--fast`, or to run it at a commit.
 - `requires`: a program the step needs; without it the step is reported as
-  `SKIPPED` and does not count as passed.
+  `SKIPPED` and does not count as passed, and `bkf merge verify` refuses.
 - `timeout`: seconds before the step fails (default 1800).
 - `tools`: commands whose output identifies the tool versions.
 - `ignore`: pathspecs that no step reads.
@@ -440,7 +441,7 @@ step, nothing can tell, and the `--all` run in CI is what catches it.
 The steps run at the same time, so two steps must not write the same files. At
 most half the machine's cores and never more than 6 steps run at once, counted
 across all sessions. A pass does not count when a file the step reads changed while
-it ran. The memory, the last 20 runs' logs and the times that `--times` shows are in
+it ran. A repository with submodules is refused: a change inside one is not seen. The memory, the logs of the last day and the times that `--times` shows are in
 the `check` folder of the [state folder](/INSTALL.md); deleting it only makes steps run
 again.
 

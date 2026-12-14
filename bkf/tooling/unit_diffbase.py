@@ -54,7 +54,7 @@ def snapshot_tree(checkout):
             raise RunError("cannot snapshot the checkout {0}".format(checkout))
         result = _git(checkout, ["add", "-A"], env)
         if result.returncode != 0:
-            raise RunError("cannot snapshot the checkout {0}".format(checkout))
+            raise RunError("cannot snapshot the checkout {0}: {1}".format(checkout, result.stderr.strip()))
         result = _git(checkout, ["write-tree"], env)
         tree = result.stdout.strip()
         if result.returncode != 0 or not tree:

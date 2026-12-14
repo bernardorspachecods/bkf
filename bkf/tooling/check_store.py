@@ -15,6 +15,7 @@ import bkf_store
 
 PROOF_LIFETIME_SECONDS = 24 * 60 * 60
 KEPT_RUNS = 20
+RUN_LIFETIME_SECONDS = 24 * 60 * 60
 KEPT_HISTORY = 5000
 
 
@@ -46,13 +47,15 @@ class Store:
         self.runs.mkdir(parents=True, exist_ok=True)
         run = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=self.runs))
         for old in sorted(path for path in self.runs.iterdir() if path.is_dir())[:-KEPT_RUNS]:
-            shutil.rmtree(old, ignore_errors=True)
+            with contextlib.suppress(OSError):
+                if time.time() - old.stat().st_mtime > RUN_LIFETIME_SECONDS:
+                    shutil.rmtree(old, ignore_errors=True)
         return run
 
-    def record(self, entries: list[dict[str, Any]]) -> None:
+    def record(self, entry: dict[str, Any]) -> None:
         self.home.mkdir(parents=True, exist_ok=True)
         with bkf_store.locked(self.home):
-            lines = self._history_lines() + [json.dumps(entry, ensure_ascii=False) for entry in entries]
+            lines = [*self._history_lines(), json.dumps(entry, ensure_ascii=False)]
             bkf_store.write_atomic(self.history, "\n".join(lines[-KEPT_HISTORY:]) + "\n")
 
     def _history_lines(self) -> list[str]:
