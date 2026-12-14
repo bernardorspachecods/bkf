@@ -1033,6 +1033,23 @@ class AgyHookEventsTest(unittest.TestCase):
         self.assertEqual(claude_result["hookSpecificOutput"]["hookEventName"], "SessionStart")
         self.assertIn("MAP.md", claude_result["hookSpecificOutput"]["additionalContext"])
 
+    def test_orient_gives_a_subagent_only_the_document_rule(self) -> None:
+        import orient
+
+        subagent = {"session_id": "s1", "hook_event_name": "SubagentStart", "agent_type": "general-purpose"}
+        inner = self.root / "inner"
+        inner.mkdir()
+        code, out, err = self.invoke("orient", {**subagent, "cwd": str(inner)})
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(
+            json.loads(out),
+            {"hookSpecificOutput": {"hookEventName": "SubagentStart", "additionalContext": orient.document_rule()}},
+        )
+
+        outside = self.base / "elsewhere"
+        outside.mkdir()
+        self.assertEqual(self.invoke("orient", {**subagent, "cwd": str(outside)}), (0, "", ""))
+
     def test_orient_debug_error_raises_and_reports(self) -> None:
         import orient
 

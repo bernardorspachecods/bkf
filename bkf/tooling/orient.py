@@ -20,6 +20,10 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def document_rule() -> str:
+    return Path(__file__).with_name("document_rule.txt").read_text(encoding="utf-8").strip()
+
+
 def _git(cwd: Path, *arguments: str) -> str | None:
     try:
         result = subprocess.run(
@@ -81,6 +85,7 @@ def _render(
         lines = [f"orientation (from {relative_cwd})"]
         if worktree_line:
             lines.append(worktree_line)
+        lines.append(document_rule())
         for index, (map_path, entries) in enumerate(zip(map_paths, entries_by_map)):
             map_label = "/" + map_path.relative_to(root).as_posix()
             lines.append(map_label)

@@ -77,6 +77,27 @@ class OrientTests(unittest.TestCase):
         self.assertNotIn("bkf validate:", result.stdout)
         self.assertTrue(result.stdout.endswith('bkf search "<keywords>" (ranked passages; bkf search --help).\n'))
 
+    def test_document_rule_comes_before_the_maps_and_survives_the_size_cap(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "MAP.md").write_text(map_text(root=True), encoding="utf-8")
+            for index in range(100):
+                (root / f"guide-{index:03}.md").write_text(document(f"Guide {index}", "word " * 30), encoding="utf-8")
+
+            result = run("--cwd", root)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("more rows, read /MAP.md", result.stdout)
+        lines = result.stdout.splitlines()
+        self.assertTrue(lines[1].startswith("documents: "), lines[1])
+        self.assertIn("repo-maintenance skill", lines[1])
+        self.assertEqual(lines[2], "/MAP.md")
+
+    def test_document_rule_is_one_short_line(self) -> None:
+        rule = orient.document_rule()
+        self.assertNotIn("\n", rule)
+        self.assertLess(len(rule), 600)
+
     def test_nested_area_cwd_prints_map_chain(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -250,6 +271,7 @@ class LinkedWorktreeTests(unittest.TestCase):
         self.assertTrue(result.stdout.startswith(WORKTREE_PREFIX), result.stdout)
         self.assertIn(f"linked worktree {worktree.resolve()} on branch feature; ", result.stdout)
         self.assertNotIn("orientation", result.stdout)
+        self.assertNotIn("documents:", result.stdout)
         self.assertNotIn("bkf search", result.stdout)
 
     def test_detached_linked_worktree_names_the_commit(self) -> None:
