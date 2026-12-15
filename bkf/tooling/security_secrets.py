@@ -3,11 +3,13 @@ from __future__ import annotations
 import base64
 import binascii
 import dataclasses
+import hashlib
 import ipaddress
 import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import tomllib
 from collections.abc import Iterator
@@ -69,7 +71,8 @@ SHORTEST_PROOF = 12
 LONGEST_PATH = 1024
 LARGEST_MIRRORED = 256_000
 MOST_MIRRORED = 20_000
-RULES_PUBLIC_KEYS_MATCH = {"jwt", "jwt-base64", "generic-api-key", "gcp-api-key"}
+PUBLIC_BY_DESIGN = {"jwt", "jwt-base64", "gcp-api-key"}
+RULES_PUBLIC_KEYS_MATCH = {*PUBLIC_BY_DESIGN, "generic-api-key"}
 
 KEEP_OUT = ("keep it in the vault and have the command that needs it read it from there, or use a local service whose "
             "credentials are worth nothing")
@@ -356,7 +359,7 @@ def _gitleaks_report(root: Path, command: list[str], text: str | None = None) ->
     with tempfile.NamedTemporaryFile("w", suffix=".toml", prefix="bkf-gitleaks.") as config:
         config.write(gitleaks_config(root))
         config.flush()
-        report = run([program("gitleaks"), *command, "--config", config.name, "--gitleaks-ignore-path", str(root),
+        report = run([program("gitleaks"), *command, "--config", config.name, "--gitleaks-ignore-path", str(root), "--ignore-gitleaks-allow",
                       "--no-banner", "--log-level", "error", "--redact", "--report-format", "json", "--report-path", "-",
                       "--exit-code", "0"], root, text=text, errors=GITLEAKS_ERRORS)
     try:
@@ -435,11 +438,15 @@ def on_disk(root: Path, settings: Settings, base: str | None) -> list[Finding]:
 
 
 def in_staged(root: Path) -> list[Finding]:
+    merging = git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD", ok=(0, 1)).strip()
+    if merging:
+        return []
     return [
         Finding("credential-staged", str(entry["File"]), f"{entry['RuleID']}:{entry['StartLine']}",
                 f"line {entry['StartLine']} about to be committed has the shape of a credential ({entry['RuleID']})",
                 f"take it out of the file and {KEEP_OUT}; if it is not a credential, add its fingerprint to .gitleaksignore")
         for entry in _gitleaks_report(root, ["git", "--pre-commit", "--staged", "."])
+        if entry["RuleID"] not in PUBLIC_BY_DESIGN
     ]
 
 
@@ -453,7 +460,7 @@ def in_commits(root: Path, base: str | None) -> list[Finding]:
                 f"line {entry['StartLine']} of commit {str(entry['Commit'])[:12]} has the shape of a credential ({entry['RuleID']})",
                 "if it is real, replace it at its provider: deleting the line leaves it in the history; if it is not, add its "
                 f"fingerprint to .gitleaksignore: {entry['Fingerprint']}")
-        for entry in found
+        for entry in found if entry["RuleID"] not in PUBLIC_BY_DESIGN
     ]
     seen = {finding.path for finding in findings}
     return findings + [finding for finding in _in_result(root, base) if finding.path not in seen]
@@ -477,6 +484,16 @@ def _ignored_files(root: Path) -> set[tuple[str, str]]:
     return {(part[-3], part[-2]) for part in parts if len(part) >= 3}
 
 
+def _added_lines(root: Path, parent: str, merge: str, name: str) -> set[int]:
+    diff = git(root, "diff", "--no-color", "--no-ext-diff", "-U0", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/",
+               parent, merge, "--", f":(literal){name}")
+    added: set[int] = set()
+    for match in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", diff, re.MULTILINE):
+        start, count = int(match[1]), int(match[2] if match[2] is not None else 1)
+        added |= set(range(start, start + count))
+    return added
+
+
 def _in_result(root: Path, base: str | None) -> list[Finding]:
     span = f"{base}..HEAD" if base else "HEAD"
     merges = git(root, "rev-list", "--merges", span, "--").split()
@@ -485,23 +502,32 @@ def _in_result(root: Path, base: str | None) -> list[Finding]:
     findings = []
     for merge in merges:
         parents = git(root, "rev-list", "--parents", "-n", "1", merge).split()[1:]
-        touched = set.intersection(*(set(git(root, "diff", "--name-only", "-z", parent, merge, "--").split("\0")) - {""}
-                                     for parent in parents))
+        touched = set.intersection(*(set(git(root, "diff", "--name-only", "--no-renames", "-z", parent, merge, "--")
+                                         .split("\0")) - {""} for parent in parents))
         touched = {name for name in touched if not any(pattern.search(name) for pattern in allowed)}
-        if not touched:
+        present = [name for name in sorted(touched)
+                   if git(root, "cat-file", "-t", f"{merge}:{name}", ok=(0, 1, 128)).strip() == "blob"]
+        if not present:
             continue
-        diff = git(root, "diff", "--no-color", "--no-ext-diff", "-U0", "--no-renames", parents[0], merge, "--", *sorted(touched))
-        files: list[str] = []
-        current = ""
-        for line in diff.split("\n"):
-            if line.startswith("+++ "):
-                current = line[6:] if line.startswith("+++ b/") else ""
-            files.append(current)
-        for entry in _gitleaks_report(root, ["stdin"], diff):
-            where = files[int(entry["StartLine"]) - 1]
-            if where and (where, str(entry["RuleID"])) not in ignored:
+        with tempfile.TemporaryDirectory(prefix="bkf-merge.") as directory:
+            mirror = Path(directory).resolve()
+            for name in present:
+                target = mirror / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(subprocess.run(["git", "-C", str(root), "cat-file", "blob", f"{merge}:{name}"],
+                                                  capture_output=True, check=True).stdout)
+            found = _gitleaks_report(root, ["dir", str(mirror)])
+            for entry in found:
+                if entry["RuleID"] in PUBLIC_BY_DESIGN:
+                    continue
+                where = Path(str(entry["File"])).resolve().relative_to(mirror).as_posix()
+                line = int(entry["StartLine"])
+                if (where, str(entry["RuleID"])) in ignored or line not in _added_lines(root, parents[0], merge, where):
+                    continue
+                text = (mirror / where).read_text(encoding="utf-8", errors="replace").splitlines()[line - 1]
+                digest = hashlib.sha256(text.encode()).hexdigest()[:12]
                 findings.append(Finding(
-                    "credential-in-commit", where, f"{merge[:12]}:{entry['RuleID']}",
-                    f"merge commit {merge[:12]} brings a line with the shape of a credential ({entry['RuleID']})",
+                    "credential-in-commit", where, f"{merge[:12]}:{entry['RuleID']}:{digest}",
+                    f"merge commit {merge[:12]} brings, at line {line}, the shape of a credential ({entry['RuleID']})",
                     "if it is real, replace it at its provider; if it is not, add the file to an allowlist of .gitleaks.toml"))
     return findings

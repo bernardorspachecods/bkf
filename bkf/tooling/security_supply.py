@@ -341,7 +341,7 @@ def workflows(tree: Path) -> list[Finding]:
     present = [name for name in CI_PATHS if (tree / name).exists()]
     if not any((tree / ".github").rglob("*.y*ml")) and present in ([], [".github"]):
         return []
-    report = run([program("zizmor"), "--offline", "--no-config", "--no-progress", "--no-exit-codes", "--quiet", "--min-severity", "medium",
+    report = run([program("zizmor"), "--offline", "--no-config", "--no-ignores", "--no-progress", "--no-exit-codes", "--quiet", "--min-severity", "medium",
                   "--format", "json", *present], tree)
     findings: dict[Finding, None] = {}
     for entry in json.loads(report or "[]"):

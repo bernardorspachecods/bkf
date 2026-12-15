@@ -278,6 +278,38 @@ class CommitTests(SecurityFixture):
         self.commit()
         self.assertEqual(self.run_command("secrets")[0], 1)
 
+    def test_deleting_a_credential_is_not_blocked(self) -> None:
+        self.write("cfg.txt", f"k={STRIPE}\n")
+        self.commit()
+        self.git("switch", "-q", "-c", "task/x")
+        self.write("cfg.txt", "\n")
+        self.commit()
+        self.assertEqual(self.run_command("secrets")[0], 0)
+
+    def test_the_fingerprint_the_message_gives_accepts_the_finding(self) -> None:
+        self.git("switch", "-q", "-c", "task/x")
+        self.write("pay.py", f'key = "{STRIPE}"\n')
+        self.commit()
+        found = security_secrets.in_commits(self.repo, "main")
+        self.write(".gitleaksignore", found[0].fix.rsplit(": ", 1)[1] + "\n")
+        self.commit()
+        self.assertEqual(self.run_command("secrets")[0], 0)
+
+    def test_an_inline_allow_comment_does_not_hide_a_credential(self) -> None:
+        self.git("switch", "-q", "-c", "task/x")
+        self.write("pay.py", f'key = "{STRIPE}"  # gitleaks:allow\n')
+        self.commit()
+        self.assertEqual(self.run_command("secrets")[0], 1)
+
+    def test_a_merge_in_progress_is_not_blocked_by_what_the_target_had(self) -> None:
+        self.git("switch", "-q", "-c", "task/x")
+        self.git("switch", "-q", "main")
+        self.write("old.txt", f"k={STRIPE}\n")
+        self.commit()
+        self.git("switch", "-q", "task/x")
+        self.git("merge", "-q", "--no-commit", "--no-ff", "main")
+        self.assertEqual(security_secrets.in_staged(self.repo), [])
+
     def test_a_file_named_like_a_revision_does_not_hide_the_history(self) -> None:
         self.write("pay.py", f'key = "{STRIPE}"\n')
         self.commit()
