@@ -14,7 +14,7 @@ from ruamel.yaml import YAML
 from test_security import GIT_IDENTITY
 
 WORKFLOW = Path(__file__).resolve().parents[3] / ".github" / "workflows" / "release.yml"
-SIGNERS_LINE = "<<'SIGNERS'\nSIGNERS\n"
+SIGNERS_BLOCK = re.compile(r"<<'SIGNERS'\n.*?^SIGNERS\n", re.DOTALL | re.MULTILINE)
 
 
 def workflow() -> dict:
@@ -32,6 +32,13 @@ def verify_script() -> str:
 def stamp(hours_ago: float = 0) -> str:
     moment = datetime.now(timezone.utc) - timedelta(hours=hours_ago)
     return moment.strftime("%Y%m%dT%H%M%SZ")
+
+
+
+def with_signers(script: str, lines: str) -> str:
+    if len(SIGNERS_BLOCK.findall(script)) != 1:
+        raise AssertionError("the signers list must appear once in the verify script")
+    return SIGNERS_BLOCK.sub(lambda _: f"<<'SIGNERS'\n{lines}SIGNERS\n", script)
 
 
 class ReleaseFixture(unittest.TestCase):
@@ -65,10 +72,7 @@ class ReleaseFixture(unittest.TestCase):
         return path, f"{public[0]} {public[1]}"
 
     def script_with_key(self, public_key: str) -> str:
-        script = verify_script()
-        if script.count(SIGNERS_LINE) != 1:
-            raise AssertionError("the signers list must appear once in the verify script")
-        return script.replace(SIGNERS_LINE, f"<<'SIGNERS'\n* {public_key}\nSIGNERS\n")
+        return with_signers(verify_script(), f"* {public_key}\n")
 
     def git_repo(self, *arguments: str) -> str:
         return subprocess.run(["git", "-C", str(self.repo), *GIT_IDENTITY, *arguments], capture_output=True,
@@ -157,7 +161,7 @@ class VerifyTests(ReleaseFixture):
         name = self.tag_name()
         self.sign_tag(name)
         shipped = self.root / "shipped.sh"
-        shipped.write_text(verify_script(), encoding="utf-8")
+        shipped.write_text(with_signers(verify_script(), ""), encoding="utf-8")
         self.assertRefused(self.verify(ref=f"refs/tags/{name}", script=shipped), "signer list")
 
 

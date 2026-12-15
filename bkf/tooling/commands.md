@@ -1563,6 +1563,9 @@ repository from a workflow that runs on a push of a tag `release/**`. It pins th
 workflow by commit SHA, grants the calling job `permissions: id-token: write` and
 `contents: read`, and passes the `identity-id` and `project-id` inputs. The
 environment named in the tag is the Infisical environment the secrets come from.
+The workflow accepts only a tag signed by a key in its signer list; the key there
+lives in the Secure Enclave and signs only with Touch ID, so no process on the Mac
+approves a release without a finger.
 
 Exit status: `0` when the tag is pushed, `1` when the answer was not `y` (nothing
 was created), `2` when it refuses or a git step fails.

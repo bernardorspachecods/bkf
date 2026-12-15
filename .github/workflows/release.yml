@@ -62,8 +62,9 @@ jobs:
             fail "the tag is lightweight, not annotated" "create the annotated, signed tag with bkf release"
           fi
 
-          # Add the public SSH key that approves releases here, one per line: * ssh-ed25519 AAAA...
+          # The public SSH keys that approve releases, one per line: * namespaces="git" <type> <key>
           cat > "$RUNNER_TEMP/allowed_signers" <<'SIGNERS'
+          * namespaces="git" sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBAKTsedeVRyEwbB29cqNxQ1y0AwnKi5FasLBLdqG2BOJ9VhOQsLUhPFHojlN2FWJzEHhEGdDcMCQkrsQsXR8u50AAAAEc3NoOg==
           SIGNERS
           signers="$RUNNER_TEMP/allowed_signers"
           if [[ ! -s "$signers" ]]; then
