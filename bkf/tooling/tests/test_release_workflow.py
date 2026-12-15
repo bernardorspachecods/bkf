@@ -172,7 +172,13 @@ class WorkflowShapeTests(unittest.TestCase):
     def test_release_waits_for_verify_and_asks_for_an_identity_token(self) -> None:
         release = workflow()["jobs"]["release"]
         self.assertEqual(release["needs"], "verify")
-        self.assertEqual(release["permissions"], {"contents": "read", "id-token": "write"})
+        self.assertEqual(release["permissions"], {"contents": "write", "id-token": "write"})
+        checkout = next(
+            s for s in release["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")
+        )
+        self.assertEqual(checkout["with"]["fetch-depth"], 0)
+        run_step = next(s for s in release["steps"] if "run" in s)
+        self.assertEqual(run_step["env"]["GITHUB_TOKEN"], "${{ github.token }}")
 
     def test_expressions_never_enter_a_run_step(self) -> None:
         for name, job in workflow()["jobs"].items():

@@ -1561,7 +1561,10 @@ the git origin.
 A repository calls the reusable workflow `.github/workflows/release.yml` of this
 repository from a workflow that runs on a push of a tag `release/**`. It pins the
 workflow by commit SHA, grants the calling job `permissions: id-token: write` and
-`contents: read`, and passes the `identity-id` and `project-id` inputs. The
+`contents: write`, and passes the `identity-id` and `project-id` inputs. The `run`
+command gets the whole history and a `GITHUB_TOKEN` that may push tags, so it
+can tag what it published; the checkout keeps no credential, so a push passes
+the token itself. The
 environment named in the tag is the Infisical environment the secrets come from.
 The workflow accepts only a tag signed by a key in its signer list; the key there
 lives in the Secure Enclave and signs only with Touch ID, so no process on the Mac
