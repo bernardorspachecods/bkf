@@ -30,11 +30,7 @@ EXTERNAL_SCHEMES = {"http", "https", "mailto", "tel"}
 SUPPORTED_INTERFACE_FIELDS = {"display_name", "short_description"}
 SUPPORTED_POLICY_FIELDS = {"allow_implicit_invocation"}
 DISABLE_MODEL_INVOCATION = "disable-model-invocation"
-AGENT_INVOKED_SKILLS = {
-    "git-merge-queue": "the owner's To be merged message in the Agentic app names its steps",
-    "git-status-cleanup": "agent-skills/skills/git-worktree-cleanup/SKILL.md runs it as a step",
-    "git-worktree-cleanup": "agent-skills/skills/git-merge-queue/SKILL.md names it after a land",
-}
+AGENT_INVOKED_SKILLS: dict[str, str] = {}
 
 
 @dataclass(frozen=True)

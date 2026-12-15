@@ -2,11 +2,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 TOOLING = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLING))
 
+import skill_catalog_common  # noqa: E402
 from skill_catalog_common import validate_repository  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -52,17 +54,21 @@ class InvocationMarkerTests(unittest.TestCase):
             ["INVOCATION_MARKERS_MISMATCH"],
         )
 
+    def exempt_check(self, extra: str = "", metadata: str | None = None) -> list[str]:
+        with mock.patch.dict(skill_catalog_common.AGENT_INVOKED_SKILLS, {"exempt": "a test reference"}):
+            return self.check("exempt", extra, metadata)
+
     def test_exempt_agent_invoked_skill_keeps_the_codex_marker_alone(self):
-        self.assertEqual(self.check("git-merge-queue", "", OPEN_CODEX), [])
+        self.assertEqual(self.exempt_check("", OPEN_CODEX), [])
 
     def test_exempt_skill_with_the_claude_marker_is_stale(self):
         self.assertEqual(
-            self.check("git-merge-queue", "disable-model-invocation: true\n", OPEN_CODEX),
+            self.exempt_check("disable-model-invocation: true\n", OPEN_CODEX),
             ["INVOCATION_EXEMPTION_STALE"],
         )
 
     def test_exempt_skill_without_the_codex_marker_is_stale(self):
-        self.assertEqual(self.check("git-merge-queue"), ["INVOCATION_EXEMPTION_STALE"])
+        self.assertEqual(self.exempt_check(), ["INVOCATION_EXEMPTION_STALE"])
 
     def test_non_boolean_claude_marker_is_invalid(self):
         self.assertEqual(

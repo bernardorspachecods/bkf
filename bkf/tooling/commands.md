@@ -1387,9 +1387,7 @@ implementers run `gate` from their worktree. The flow itself is in the skill's
 The merge queue lands the finished branches of one repository on its target
 branch, one session at a time, so each session merges the target as it is at
 its turn and tests that result. A session lands its branch with the bare
-form, which runs the whole flow; the subcommands are its steps. The
-`git-merge-queue` skill (`agent-skills/skills/git-merge-queue/SKILL.md`) tells
-the main agent when to run it; this section owns the queue's rules and exit
+form, which runs the whole flow; the subcommands are its steps. This section owns the queue's rules and exit
 statuses. The queue of a repository is
 `<store>/.merge/<repo-key>/queue.json`, where the store is the
 machine-wide state directory and `<repo-key>` is a slug of the repository identity

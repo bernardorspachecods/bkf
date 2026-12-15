@@ -17,6 +17,7 @@ area's map: [BKF](/bkf/MAP.md), or the [skill catalog](/agent-skills/skill-archi
 | Decide whether BKF fits a repository | [Why BKF](/bkf/manual/why-bkf.md) |
 | Change a document in this or any BKF repository | [`repo-maintenance` skill](/agent-skills/skills/repo-maintenance/SKILL.md) |
 | Add or change a skill | [`skill-authoring` skill](/agent-skills/skills/skill-authoring/SKILL.md), then `bkf skills --write` |
+| Land or close this session's work | bare `bkf merge` ([bkf merge](/bkf/tooling/commands.md#bkf-merge)); `bkf merge --close` also removes the worktree and branch |
 | Add or change a hook or a `bkf` command | [Tooling map](/bkf/tooling/MAP.md): the files to change and the commands to run |
 | Change the format | [Specification](/bkf/format/format-specification.md) |
 | Install on a new machine, or after pulling new commands | [Install guide](/INSTALL.md) |

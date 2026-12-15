@@ -1,5 +1,0 @@
-interface:
-  display_name: "Git Worktree Cleanup"
-  short_description: "Delete merged branches and their worktrees"
-policy:
-  allow_implicit_invocation: false
