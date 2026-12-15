@@ -32,6 +32,7 @@ tags: [bkf, tooling, installation, validation, map-inventory]
 | Open an agent session in tmux with a composed prompt | [bkf launch](#bkf-launch) |
 | Create, approve, list or report agentic-work plans, log their decisions, set or drop the rules in force, and write their Resume | [bkf plan](#bkf-plan) |
 | Queue a session's branch to land on the target, one at a time | [bkf merge](#bkf-merge) |
+| Approve and push the signed release tag of an environment | [bkf release](#bkf-release) |
 | Begin, gate, check and record the units of an agentic-work run; a wave integrates them | [bkf unit](#bkf-unit) |
 | Start Claude Code with the bkfhand harness | [bkf hand](#bkf-hand) |
 | Send a message into another agent session's tmux pane, as if the user typed it | [bkf send](#bkf-send) |
@@ -1521,6 +1522,43 @@ is treated as absent; a schema 1 file with entries is refused, and its message
 says to delete the file once the sessions in it are finished.
 
 **Settings.** `BKF_MERGE_LEASE_MINUTES` sets the lease (default 60).
+
+## bkf release
+
+`bkf release <environment>` approves a release in your own terminal. It takes
+the commit of `main` that `origin/main` has, creates the annotated tag
+`release/<environment>/<UTC time>` on it with `git tag -s`, verifies it with
+`git verify-tag` and pushes only that tag to origin. The CI workflow runs the
+environment's `run` command from that tag. A release leaves only through CI
+because the code that reaches production is the signed commit, and secrets never
+pass through this Mac.
+
+```sh
+bkf release <environment>
+```
+
+Before it asks anything, it refuses, with the fix on standard error, unless:
+
+- the branch is `main`, with no changes to commit;
+- `HEAD` equals `origin/main` after `git fetch origin main`;
+- `bkf.json` at `HEAD` declares `release.version` `1` and
+  `release.environments.<environment>.run` (the [`release` section](/bkf/tooling/bkf-json.md));
+- git signs with an SSH key: `gpg.format` is `ssh` and `user.signingkey` is set.
+
+It then shows the commit, the last `release/<environment>/*` tag, and the
+commits and file changes since it, and asks for `y`. Anything else cancels. Without a
+terminal on standard input it refuses, because an agent cannot approve a release.
+It never runs the `run` command, reads secrets or contacts a service other than
+the git origin.
+
+A repository calls the reusable workflow `.github/workflows/release.yml` of this
+repository from a workflow that runs on a push of a tag `release/**`. It pins the
+workflow by commit SHA, grants the calling job `permissions: id-token: write` and
+`contents: read`, and passes the `identity-id` and `project-id` inputs. The
+environment named in the tag is the Infisical environment the secrets come from.
+
+Exit status: `0` when the tag is pushed, `1` when the answer was not `y` (nothing
+was created), `2` when it refuses or a git step fails.
 
 ## bkf launch
 

@@ -63,6 +63,12 @@ COMMANDS = {
         "to see one area or, with --all, what the target branch already had; bkf check runs it by itself",
         "after editing code",
     ),
+    "release": (
+        "bkf_release",
+        "Approve and push the signed release tag of an environment, after a check of what it holds",
+        "in your own terminal, to release an environment; an agent cannot confirm it",
+        "called by skills and sessions",
+    ),
     "visual": (
         "bkf_visual",
         "Capture before and after screenshots and write the visual-change report",

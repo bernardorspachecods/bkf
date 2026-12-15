@@ -1,0 +1,119 @@
+name: release
+
+on:
+  workflow_call:
+    inputs:
+      identity-id:
+        description: The Infisical identity, reached through OIDC, that may read the production secrets.
+        required: true
+        type: string
+      project-id:
+        description: The Infisical project that holds the secrets.
+        required: true
+        type: string
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      environment: ${{ steps.check.outputs.environment }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: check
+        env:
+          GITHUB_REF: ${{ github.ref }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "::error::release: $1" >&2
+            echo "To fix: $2" >&2
+            exit 1
+          }
+
+          ref="$GITHUB_REF"
+          if [[ ! "$ref" =~ ^refs/tags/release/([A-Za-z0-9_-]+)/([0-9]{8}T[0-9]{6}Z)$ ]]; then
+            fail "the ref '$ref' is not a tag refs/tags/release/<environment>/<stamp>" "create the tag with bkf release, as release/<environment>/YYYYMMDDTHHMMSSZ"
+          fi
+          environment="${BASH_REMATCH[1]}"
+          stamp="${BASH_REMATCH[2]}"
+
+          if [[ "$RUN_ATTEMPT" != "1" ]]; then
+            fail "this is attempt $RUN_ATTEMPT of the run; only the first attempt may release secrets" "create a new tag with bkf release instead of rerunning"
+          fi
+
+          stamp_epoch=$(python3 -c 'import sys, datetime as d; t = d.datetime.strptime(sys.argv[1], "%Y%m%dT%H%M%SZ"); print(int(t.replace(tzinfo=d.timezone.utc).timestamp()))' "$stamp" 2>/dev/null) \
+            || fail "the stamp '$stamp' is not a valid UTC time" "use the YYYYMMDDTHHMMSSZ form that bkf release writes"
+          age=$(( $(date -u +%s) - stamp_epoch ))
+          if (( age > 3600 )); then
+            fail "the tag is over an hour old ($age s)" "create a new tag with bkf release"
+          fi
+          if (( age < -300 )); then
+            fail "the tag's stamp is in the future" "check the clock of the machine that made it and create a new tag with bkf release"
+          fi
+
+          if [[ "$(git cat-file -t "$ref")" != "tag" ]]; then
+            fail "the tag is lightweight, not annotated" "create the annotated, signed tag with bkf release"
+          fi
+
+          # Add the public SSH key that approves releases here, one per line: * ssh-ed25519 AAAA...
+          cat > "$RUNNER_TEMP/allowed_signers" <<'SIGNERS'
+          SIGNERS
+          signers="$RUNNER_TEMP/allowed_signers"
+          if [[ ! -s "$signers" ]]; then
+            fail "the signer list in release.yml is empty, so no tag passes" "add the approver's public SSH key to the list in .github/workflows/release.yml"
+          fi
+          if ! git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$signers" verify-tag "$ref" 2>"$RUNNER_TEMP/verify.log"; then
+            cat "$RUNNER_TEMP/verify.log" >&2
+            fail "the tag has no valid SSH signature by a listed signer" "create it again with bkf release, signing with the key listed in release.yml"
+          fi
+
+          commit=$(git rev-parse "$ref^{commit}")
+          if ! git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then
+            fail "this checkout has no origin/main" "check out with fetch-depth: 0"
+          fi
+          if ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+            fail "the tagged commit is not on main" "land the commit on main before creating the tag"
+          fi
+
+          git show "$commit:bkf.json" > "$RUNNER_TEMP/bkf.json" \
+            || fail "the tagged commit has no bkf.json" "add a bkf.json with release.version and release.environments.$environment.run"
+          if ! jq -e '.release.version == 1' "$RUNNER_TEMP/bkf.json" >/dev/null; then
+            fail "bkf.json does not have release.version 1" "add \"release\": {\"version\": 1, ...} to bkf.json"
+          fi
+          if ! jq -e --arg environment "$environment" '.release.environments[$environment].run | type == "string" and length > 0' "$RUNNER_TEMP/bkf.json" >/dev/null; then
+            fail "bkf.json has no release.environments.$environment.run" "declare the release command of that environment in bkf.json, or use one that exists"
+          fi
+
+          echo "environment=$environment" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: Infisical/secrets-action@d2e351f16c6ca20d17c85e6c992e04bdeb64e87d # v1.0.18
+        with:
+          method: oidc
+          identity-id: ${{ inputs.identity-id }}
+          project-id: ${{ inputs.project-id }}
+          env-slug: ${{ needs.verify.outputs.environment }}
+          export-type: env
+      - env:
+          ENVIRONMENT: ${{ needs.verify.outputs.environment }}
+        run: |
+          set -euo pipefail
+          command=$(jq -er --arg environment "$ENVIRONMENT" '.release.environments[$environment].run' bkf.json)
+          bash -eo pipefail -c "$command"

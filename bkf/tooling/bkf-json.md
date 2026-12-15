@@ -33,6 +33,8 @@ Each section is one tool's contract; the document named here owns it.
   reason. Owned by [the commands](/bkf/tooling/commands.md#bkf-security).
 - `visual`: how the repository captures the screens `bkf visual` compares. Owned by
   [the commands](/bkf/tooling/commands.md#bkf-visual).
+- `release`: the environments a release can name, each with the `run` command the CI
+  workflow executes for it. Owned by [bkf release](/bkf/tooling/commands.md#bkf-release).
 
 ## Changing it
 

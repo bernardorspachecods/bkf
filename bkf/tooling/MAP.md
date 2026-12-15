@@ -89,6 +89,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [merge_store.py](/bkf/tooling/merge_store.py) — Holds the merge queue of a repository: its schema 2 file, the turn rules, and the recovery of a stale turn or a dormant waiter; changes no git state.
 - [merge_git.py](/bkf/tooling/merge_git.py) — Reads the git state the merge queue checks (heads, cleanliness, ancestry, the target branch) and fast-forwards the target on land.
 - [bkf_merge.py](/bkf/tooling/bkf_merge.py) — Implements `bkf merge`: the queue commands, their exit statuses, and the status JSON the app reads.
+- [bkf_release.py](/bkf/tooling/bkf_release.py) — Implements `bkf release`: refuses unless the release is ready, shows what leaves, asks for a typed `y` at a terminal, then creates, verifies and pushes the signed tag.
 - [bkf_plan.py](/bkf/tooling/bkf_plan.py) — Implements `bkf plan`: creates, approves, lists, reports and writes plan folders; open it when a plan lands in the wrong folder.
 - [bkf_unit.py](/bkf/tooling/bkf_unit.py) — Implements the `bkf unit` driver; the `unit_*` modules hold its gate, receipt, worktree, bridge, prepare, and agent parts.
 - [unit_launch.py](/bkf/tooling/unit_launch.py) — Implements `bkf unit launch`: builds the launch prompt, runs `agy` or `codex` with bridge support, and records launch artifacts.
