@@ -486,7 +486,8 @@ programs it runs are pinned by version and checksum in
 use; changing a version there changes it for every repository.
 
 What it cannot see: a credential declared `public` that does not have the shape
-of a known credential, and files outside the repository folder.
+of a known credential, files outside the repository folder, and vulnerabilities
+of the packages in a `deno.lock`, which osv-scanner cannot read.
 
 The section, all of it optional:
 

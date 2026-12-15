@@ -35,7 +35,7 @@ LOCKS = {
     "Gemfile": ("Gemfile.lock",),
 }
 SCANNED_LOCKS = {"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "pubspec.lock",
-                 "uv.lock", "poetry.lock", "pdm.lock", "deno.lock", "Gemfile.lock", "Package.resolved", "requirements.txt"}
+                 "uv.lock", "poetry.lock", "pdm.lock", "Gemfile.lock", "Package.resolved", "requirements.txt"}
 READ_NAMES = {*LOCKS, *(lock for locks in LOCKS.values() for lock in locks), *SCANNED_LOCKS,
               "pnpm-workspace.yaml", ".npmrc", ".yarnrc.yml", "bunfig.toml", "uv.toml", "osv-scanner.toml"}
 CI_PATHS = (".github", "action.yml", "action.yaml")
