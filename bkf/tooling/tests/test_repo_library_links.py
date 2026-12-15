@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from bundle_declaration import write_declaration
+
 
 TOOLING = Path(__file__).resolve().parents[1]
 VALIDATOR = TOOLING / "validate_bundle.py"
@@ -30,6 +32,7 @@ def run(script: Path, *args: object) -> subprocess.CompletedProcess[str]:
 
 
 def make_bundle(root: Path, *, library_map: bool = False) -> Path:
+    write_declaration(root)
     root.mkdir(parents=True, exist_ok=True)
     (root / "MAP.md").write_text(ROOT_MAP, encoding="utf-8")
     library = root / "repo-library"
@@ -60,6 +63,7 @@ def add_document(root: Path, name: str, body: str) -> None:
 
 
 def validate(root: Path) -> subprocess.CompletedProcess[str]:
+    write_declaration(root)
     return run(VALIDATOR, root)
 
 

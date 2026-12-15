@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from bundle_declaration import write_declaration
+
 
 TOOLING = Path(__file__).resolve().parents[1]
 VALIDATOR = TOOLING / "validate_bundle.py"
@@ -15,6 +17,7 @@ LIMIT = 160
 def validate(*entries: tuple[str, str]) -> str:
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
+        write_declaration(root)
         lines = []
         for name, rest in entries:
             (root / name).write_text("content\n", encoding="utf-8")

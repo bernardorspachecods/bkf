@@ -19,7 +19,7 @@ import bkf_security
 import security_secrets
 import security_supply
 import security_tools
-from security_rules import Finding, SecurityError, settings
+from security_rules import Finding, SecurityError, Settings, settings
 
 REAL_STATE = {key: os.environ.get(key) for key in ("BKF_STATE_DIR", "XDG_STATE_HOME")}
 GIT_IDENTITY = ["-c", "user.email=security@example.invalid", "-c", "user.name=test", "-c", "commit.gpgsign=false"]
@@ -697,6 +697,26 @@ class SettingsTests(SecurityFixture):
             with self.subTest(section=section):
                 self.write("bkf.json", json.dumps({"security": section}))
                 self.assertEqual(self.run_command("secrets")[0], 2)
+
+
+class OffSettingsTests(unittest.TestCase):
+    def read(self, content: str) -> object:
+        with tempfile.TemporaryDirectory() as root:
+            Path(root, "bkf.json").write_text(content, encoding="utf-8")
+            return settings(Path(root))
+
+    def test_an_off_security_section_is_refused_with_the_security_error(self) -> None:
+        with self.assertRaisesRegex(SecurityError, "security cannot be off"):
+            self.read(json.dumps({"security": {"off": "no review"}}))
+
+    def test_a_malformed_security_off_is_refused_with_the_security_error(self) -> None:
+        for section in ({"version": 1, "off": ""}, {"off": "no review", "version": 1}):
+            with self.subTest(section=section):
+                with self.assertRaisesRegex(SecurityError, "security cannot be off"):
+                    self.read(json.dumps({"security": section}))
+
+    def test_an_absent_security_section_is_the_empty_settings(self) -> None:
+        self.assertEqual(self.read(json.dumps({"check": {"off": "x"}})), Settings())
 
 
 class CheckTests(SecurityFixture):

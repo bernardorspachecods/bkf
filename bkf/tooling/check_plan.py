@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 import merge_git
+import bkf_common
 from bkf_common import DECLARATION_NAME
 from unit_diffbase import snapshot_tree
 
@@ -24,6 +25,8 @@ DEFAULT_TIMEOUT = 1800
 TOOLS_TIMEOUT = 60
 SUBMODULE_MODE = "160000 "
 WHOLE_REPOSITORY = "."
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+FAST = "fast"
 SECTION_KEYS = {"version", "tools", "ignore", "steps"}
 STEP_KEYS = {"run", "inputs", "slow", "commit", "requires", "timeout"}
 
@@ -61,6 +64,8 @@ class Plan:
     unclaimed: tuple[str, ...]
     undeclared: str
     tools: str
+    fast: bool = False
+    changed: tuple[str, ...] = ()
 
 
 def _git(root: Path, *arguments: str, environ: dict[str, str] | None = None) -> str:
@@ -133,7 +138,10 @@ def parse(text: str) -> Declaration | None:
         raise CheckError(f"{DECLARATION_NAME} is not valid JSON: {error}") from None
     if not isinstance(content, dict):
         raise CheckError(f"{DECLARATION_NAME} must hold an object")
-    section = content.get(SECTION)
+    try:
+        section = bkf_common.section(content, SECTION)
+    except ValueError as error:
+        raise CheckError(str(error)) from None
     if section is None:
         return None
     if not isinstance(section, dict):
@@ -207,14 +215,14 @@ def fingerprints(root: Path, tree: str, steps: tuple[Step, ...], *, strict: bool
     return found
 
 
-def _baseline_commits(root: Path, target: str | None) -> list[tuple[str, str]]:
+def _target_tip(root: Path, target: str | None) -> tuple[str, str, str] | None:
     head = merge_git.head_of(root)
     if head is None:
-        return []
+        return None
     try:
         target = target or merge_git.detect_target(root)
     except merge_git.GitError:
-        return []
+        return None
     on_target = merge_git.branch_of(root) == target
     reference = f"refs/remotes/origin/{target}" if on_target else f"refs/heads/{target}"
     label = f"origin/{target}" if on_target else target
@@ -223,10 +231,22 @@ def _baseline_commits(root: Path, target: str | None) -> list[tuple[str, str]]:
         label = f"origin/{target}"
         tip = merge_git.ref_sha(root, f"refs/remotes/origin/{target}")
     if tip is None:
-        return []
-    base = subprocess.run(
+        return None
+    return head, label, tip
+
+
+def _merge_base(root: Path, head: str, tip: str) -> str:
+    return subprocess.run(
         ["git", "-C", str(root), "merge-base", head, tip], capture_output=True, text=True, check=False,
     ).stdout.strip()
+
+
+def _baseline_commits(root: Path, target: str | None) -> list[tuple[str, str]]:
+    found = _target_tip(root, target)
+    if found is None:
+        return []
+    head, label, tip = found
+    base = _merge_base(root, head, tip)
     commits = [(label, base)] if base else []
     if tip != base:
         commits.append((label, tip))
@@ -267,7 +287,13 @@ def _tool_versions(root: Path, commands: tuple[str, ...]) -> str:
     return hashlib.sha256("\n".join(lines).encode()).hexdigest()
 
 
-def build(root: Path, declaration: Declaration, target: str | None = None) -> Plan:
+def _changed_since_base(root: Path, target: str | None, tree: str) -> tuple[str, ...]:
+    found = _target_tip(root, target)
+    base = _merge_base(root, found[0], found[2]) if found else ""
+    return changed_files(root, base or EMPTY_TREE, tree, WHOLE_REPOSITORY)
+
+
+def build(root: Path, declaration: Declaration, target: str | None = None, fast: bool = False) -> Plan:
     tree = snapshot_tree(root)
     current = fingerprints(root, tree, declaration.steps, strict=True)
     unchanged: dict[str, str] = {}
@@ -282,12 +308,16 @@ def build(root: Path, declaration: Declaration, target: str | None = None) -> Pl
             if value == current[name]:
                 unchanged.setdefault(name, label)
     nothing_unchanged_for = unclaimed_since[0] if unclaimed_since and all(unclaimed_since) else ()
+    changed = _changed_since_base(root, target, tree) if fast else ()
     return Plan(root, declaration, tree, current, unchanged, nothing_unchanged_for,
-                _fingerprint_undeclared(root, tree, declaration), _tool_versions(root, declaration.tools))
+                _fingerprint_undeclared(root, tree, declaration), _tool_versions(root, declaration.tools),
+                fast=fast, changed=changed)
 
 
-def key_of(plan: Plan, step: Step) -> str:
+def key_of(plan: Plan, step: Step, fast: bool = False) -> str:
     parts = (step.name, step.run, plan.fingerprints[step.name], plan.undeclared, plan.tools)
+    if fast:
+        parts = (*parts, FAST, _hashed("\n".join(plan.changed)))
     return hashlib.sha256("\0".join(parts).encode()).hexdigest()
 
 

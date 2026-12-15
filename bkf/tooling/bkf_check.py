@@ -33,6 +33,8 @@ MOST_JOBS = 6
 SECURITY_TIMEOUT = 1200
 NOTE = "Note: "
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
+CHANGED_VARIABLE = "BKF_CHANGED"
+CHANGED_FILE = "changed.txt"
 
 
 @dataclasses.dataclass
@@ -104,6 +106,8 @@ def choose(plan: Plan, store: Store, args: argparse.Namespace) -> tuple[list[Ste
             continue
         forced = args.all or bool(args.steps)
         age = None if forced else store.proof_age(check_plan.key_of(plan, step))
+        if age is None and plan.fast:
+            age = store.proof_age(check_plan.key_of(plan, step, fast=True))
         if not forced and step.name in plan.unchanged:
             notes.append(f"unchanged  {step.name}: same as {plan.unchanged[step.name]}")
         elif age is not None:
@@ -118,11 +122,14 @@ def choose(plan: Plan, store: Store, args: argparse.Namespace) -> tuple[list[Ste
     return chosen, notes, skipped
 
 
-def _start(root: Path, step: Step, log: Path, slot: int) -> Running:
+def _start(root: Path, step: Step, log: Path, slot: int, changed: Path | None) -> Running:
+    environ = {name: value for name, value in os.environ.items() if name != CHANGED_VARIABLE}
+    if changed is not None:
+        environ[CHANGED_VARIABLE] = str(changed)
     with open(log, "wb") as output:
         process = subprocess.Popen(
             ["bash", "-c", step.run], cwd=root, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
-            start_new_session=True,
+            start_new_session=True, env=environ,
         )
     return Running(step, process, log, slot, time.monotonic())
 
@@ -137,6 +144,10 @@ def _finish(store: Store, item: Running, timed_out: bool) -> Result:
 
 def run_steps(plan: Plan, steps: list[Step], store: Store, jobs: int) -> list[Result]:
     logs = store.new_run()
+    changed = None
+    if plan.fast:
+        changed = logs / CHANGED_FILE
+        changed.write_text("".join(f"{path}\n" for path in plan.changed), encoding="utf-8", errors="surrogateescape")
     waiting = sorted(steps, key=lambda step: not step.slow)
     running: list[Running] = []
     results: list[Result] = []
@@ -151,7 +162,7 @@ def run_steps(plan: Plan, steps: list[Step], store: Store, jobs: int) -> list[Re
                         told = True
                     break
                 step = waiting.pop(0)
-                running.append(_start(plan.root, step, logs / f"{step.name.replace('/', '-')}.log", slot))
+                running.append(_start(plan.root, step, logs / f"{step.name.replace('/', '-')}.log", slot, changed))
             for item in list(running):
                 timed_out = time.monotonic() - item.started > item.step.timeout
                 if item.process.poll() is None and not timed_out:
@@ -183,9 +194,9 @@ def _settle(plan: Plan, store: Store, result: Result) -> Result:
         if edited:
             result = dataclasses.replace(result, status=EDITED, edited=edited)
         else:
-            store.prove(check_plan.key_of(plan, result.step))
+            store.prove(check_plan.key_of(plan, result.step, fast=plan.fast))
     elif result.status != PASSED:
-        store.forget(check_plan.key_of(plan, result.step))
+        store.forget(check_plan.key_of(plan, result.step, fast=plan.fast))
     store.record({"at": int(time.time()), "step": result.step.name, "seconds": round(result.seconds, 1),
                   "status": result.status})
     print(f"{'ok' if result.status == PASSED else 'FAILED':<10} {result.step.name} ({result.seconds:.0f}s)", flush=True)
@@ -221,7 +232,7 @@ def _report_failures(results: list[Result]) -> None:
 
 def check(root: Path, declaration: Declaration, args: argparse.Namespace, landing_on: str | None = None) -> int:
     store = _open_store(root)
-    plan = check_plan.build(root, declaration, landing_on)
+    plan = check_plan.build(root, declaration, landing_on, args.fast)
     chosen, notes, skipped = choose(plan, store, args)
     declares = any(not step.name.startswith(check_plan.OWN_PREFIX) for step in declaration.steps)
     if declares and plan.unclaimed and not (args.commit or args.steps):
@@ -287,6 +298,9 @@ def main(argv: list[str] | None = None, directory: str | Path | None = None, lan
     args = build_parser().parse_args(argv)
     if args.steps and (args.fast or args.commit or args.all):
         print("bkf check: name steps, or pass --fast, --commit or --all, not both", file=sys.stderr)
+        return EXIT_REFUSED
+    if args.fast and (args.commit or args.all):
+        print("bkf check: --fast runs some steps with less work, so it cannot be combined with --commit or --all", file=sys.stderr)
         return EXIT_REFUSED
     for name in [name for name in os.environ if name.startswith("GIT_")]:
         del os.environ[name]

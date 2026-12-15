@@ -50,6 +50,10 @@ class Stop(Exception):
         self.message = message
 
 
+class CheckFailed(Stop):
+    pass
+
+
 class LiveProbe:
     def __init__(self, store: Path, repo: str, target: str, environ: Mapping[str, str]) -> None:
         self.store = store
@@ -222,8 +226,8 @@ def _run_checks(ctx: Context) -> str | None:
     _mutate(ctx, ready)
     head = merge_git.head_of(worktree)
     if bkf_check.main([], worktree, landing_on=ctx.target) != bkf_check.EXIT_OK:
-        raise Stop(EXIT_REFUSED, "bkf check did not pass on the branch, so it cannot land: fix it, commit and run "
-                                 "bkf merge verify again, or give up the turn with bkf merge fail --reason TEXT")
+        raise CheckFailed(EXIT_REFUSED, "bkf check did not pass on the branch, so it cannot land: fix it, commit and "
+                                        "run bkf merge verify again, or give up the turn with bkf merge fail --reason TEXT")
     return head
 
 
@@ -361,10 +365,10 @@ def _gone_message(kind: str, reason: str) -> str:
             "to land; it joins the back of the queue")
 
 
-def cmd_verify(args: argparse.Namespace, store: Path, environ: Mapping[str, str]) -> int:
+def cmd_verify(args: argparse.Namespace, store: Path, environ: Mapping[str, str], *, checks: bool = True) -> int:
     ctx = _context(args, store, environ)
     scan = _scan_comments(ctx)
-    checked = _run_checks(ctx) if scan is None or scan.refusal is None else None
+    checked = _run_checks(ctx) if checks and (scan is None or scan.refusal is None) else None
 
     def action(queue: dict[str, Any], now: datetime) -> int:
         entry = _turn_entry(queue, ctx.branch)
@@ -422,7 +426,7 @@ def cmd_land(args: argparse.Namespace, store: Path, environ: Mapping[str, str]) 
         merge_store.log(queue, now, ctx.branch, "landed", landed)
         merge_store.promote(queue, now, ctx.lease)
         print(f"Landed {entry['branch']} on {ctx.target}. To land more work, commit and run bkf merge enter again; "
-              "to clean up, use git-worktree-cleanup.")
+              "to clean up, bkf merge --close.")
         return EXIT_OK
 
     return _mutate(ctx, action) or EXIT_OK
@@ -556,8 +560,13 @@ def _print_status(payload: dict[str, Any], branch: str | None) -> None:
 
 
 def main(argv: list[str] | None = None, environ: Mapping[str, str] = os.environ, store: Path | None = None) -> int:
+    arguments = sys.argv[1:] if argv is None else list(argv)
+    if not arguments or arguments[0].startswith("-"):
+        import merge_flow
+
+        return merge_flow.run(arguments, environ, store or bkf_store.store_dir(environ))
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(arguments)
     handlers = {
         "enter": cmd_enter, "wait": cmd_wait, "verify": cmd_verify, "land": cmd_land,
         "fail": cmd_fail, "leave": cmd_leave, "status": cmd_status,

@@ -4,6 +4,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import bkf_common
 from bkf_common import DECLARATION_NAME
 from unit_errors import RunError
 from unit_gate import run_gate
@@ -42,12 +43,23 @@ def _declared(repo, strict=False):
         if strict:
             raise RunError("cannot read {0} at HEAD of {1}: {2}".format(name, repo, result.stderr.strip()))
         return None, [], [], False
+    bad = "{0} is not valid JSON with a `worktree` object".format(name)
     try:
-        section = json.loads(result.stdout).get("worktree", {})
-        copy, prepare = section.get("copy", []), section.get("prepare", [])
-        launch = section.get("launch", True)
-    except (ValueError, AttributeError):
-        raise RunError("{0} is not valid JSON with a `worktree` object".format(name))
+        content = json.loads(result.stdout)
+    except ValueError:
+        content = None
+    if not isinstance(content, dict) or content.get("worktree", {}) is None:
+        raise RunError(bad)
+    try:
+        section = bkf_common.section(content, "worktree")
+    except ValueError as error:
+        raise RunError(str(error)) from None
+    if section is None:
+        section = {}
+    if not isinstance(section, dict):
+        raise RunError(bad)
+    copy, prepare = section.get("copy", []), section.get("prepare", [])
+    launch = section.get("launch", True)
     if not (isinstance(copy, list) and isinstance(prepare, list)
             and all(isinstance(item, str) for item in copy + prepare)):
         raise RunError("{0}: worktree.copy and worktree.prepare must be lists of strings".format(name))

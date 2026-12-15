@@ -109,7 +109,13 @@ def _declared(root: Path) -> dict[str, Target]:
         raise VisualError(f"{name} must hold a JSON object")
     if "visual" not in settings:
         raise VisualError(f"{name}: no visual section")
-    section = settings["visual"]
+    try:
+        reason = bkf_common.off_reason(settings, "visual")
+        section = bkf_common.section(settings, "visual")
+    except ValueError as exc:
+        raise VisualError(str(exc)) from None
+    if reason is not None:
+        raise VisualError(f"{name}: the repository turned visual off: {reason}")
     if not isinstance(section, dict):
         raise VisualError(f"{name}: visual must be an object")
     _unknown(name, "visual", section, TOP_KEYS)

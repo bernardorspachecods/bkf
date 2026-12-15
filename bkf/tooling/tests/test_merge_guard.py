@@ -48,6 +48,20 @@ class MergeGuardTest(unittest.TestCase):
         self.assertFalse(self.denied("bkf merges land"))
         self.assertFalse(self.denied("xbkf merge land"))
 
+    def test_the_bare_form_is_denied_to_a_delegated_agent_and_status_and_help_are_not(self) -> None:
+        self.delegate()
+        for command in ("bkf merge", "bkf merge --close", "bkf merge --target main", "bkf merge; echo done"):
+            with self.subTest(command):
+                self.assertTrue(self.denied(command))
+        for command in ("bkf merge --help", "bkf merge status --json", "bkf merges"):
+            with self.subTest(command):
+                self.assertFalse(self.denied(command))
+
+    def test_the_bare_form_is_allowed_to_the_main_agent(self) -> None:
+        for command in ("bkf merge", "bkf merge --close"):
+            with self.subTest(command):
+                self.assertFalse(self.denied(command))
+
     def test_the_main_agent_is_allowed(self) -> None:
         for name in merge_guard.CHANGING:
             with self.subTest(name):

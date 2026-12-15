@@ -143,7 +143,13 @@ def _skip_patterns(root: Path) -> list[str]:
         raise CommentsError(f"{name} must hold a JSON object")
     if "comments" not in settings:
         return []
-    comments = settings["comments"]
+    try:
+        comments = bkf_common.section(settings, "comments")
+        reason = bkf_common.off_reason(settings, "comments")
+    except ValueError as exc:
+        raise CommentsError(str(exc)) from None
+    if reason is not None:
+        return []
     if not isinstance(comments, dict):
         raise CommentsError(f"{name}: comments must be an object")
     unknown = sorted(set(comments) - {"skip"})

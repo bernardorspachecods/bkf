@@ -34,10 +34,10 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(status, 0)
                 self.assertEqual(error, "")
                 for name, summary, when in expected_commands:
-                    indent = "  " if name == "help" else "    "
+                    indent = "    "
                     self.assertIn(f"{indent}{name.ljust(width)}  {summary}", output)
                     self.assertIn(f"{indent}{' ' * width}  use: {when}", output)
-                for _, (_, _, _, group) in bkf_cli.COMMANDS.items():
+                for group in bkf_cli.HELP_GROUPS:
                     self.assertIn(f"  {group}:\n", output)
 
     def test_every_command_has_a_help_group(self) -> None:
@@ -48,7 +48,7 @@ class CliTests(unittest.TestCase):
         for group in bkf_cli.HELP_GROUPS:
             with self.subTest(group=group):
                 self.assertTrue(
-                    any(command_group == group for _, (_, _, _, command_group) in bkf_cli.COMMANDS.items())
+                    any(command_group == group for _, _, _, command_group in bkf_cli._everything())
                 )
 
     def test_help_for_each_command_shows_bkf_usage(self) -> None:

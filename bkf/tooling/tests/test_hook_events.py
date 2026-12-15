@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 TOOLING = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLING))
+from bundle_declaration import write_declaration
 import bkf_comments
 import bkf_store
 import comments_hook
@@ -43,6 +44,7 @@ class HookEventsTest(unittest.TestCase):
         self.root = self.base / "bundle"
         self.root.mkdir()
         (self.root / "MAP.md").write_text(MAP)
+        write_declaration(self.root)
         (self.root / "guide.md").write_text(DOC)
         (self.root / "ideas.md").write_text("---\nbkf: ideas\ndescription: User ideas.\n---\n\n# Ideas\n")
         (self.root / "feedback.md").write_text("---\nbkf: feedback\ndescription: User feedback.\n---\n\n# Feedback\n")
@@ -445,6 +447,7 @@ class HookEventsTest(unittest.TestCase):
         other = self.base / "b2"
         other.mkdir()
         (other / "MAP.md").write_text(MAP)
+        write_declaration(other)
         (other / "guide.md").write_text(DOC.replace("A guide.", "A different guide."))
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(generate_inventory.main([str(other), "--write"]), 0)
@@ -509,6 +512,7 @@ class HookEventsTest(unittest.TestCase):
         bundle = outside / "bundle"
         bundle.mkdir(parents=True)
         (bundle / "MAP.md").write_text(MAP)
+        write_declaration(bundle)
         (bundle / "guide.md").write_text(DOC)
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(generate_inventory.main([str(bundle), "--write"]), 0)
@@ -819,6 +823,7 @@ class StopCommentsTest(unittest.TestCase):
         self.root = self.base / "bundle"
         self.root.mkdir()
         (self.root / "MAP.md").write_text(MAP)
+        write_declaration(self.root)
         (self.root / "guide.md").write_text(DOC)
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(generate_inventory.main([str(self.root), "--write"]), 0)
@@ -981,6 +986,7 @@ class AgyHookEventsTest(unittest.TestCase):
         self.root = self.base / "bundle"
         self.root.mkdir()
         (self.root / "MAP.md").write_text(MAP)
+        write_declaration(self.root)
         (self.root / "guide.md").write_text(DOC)
         (self.root / "ideas.md").write_text("---\nbkf: ideas\ndescription: User ideas.\n---\n\n# Ideas\n")
         (self.root / "feedback.md").write_text("---\nbkf: feedback\ndescription: User feedback.\n---\n\n# Feedback\n")

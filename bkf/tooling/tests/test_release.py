@@ -127,6 +127,16 @@ class RefusalTests(ReleaseFixture):
                 self.publish_commit(name)
                 self.assert_refused("does not declare this release")
 
+    def test_refuses_a_bkf_json_that_turns_the_release_off_with_its_reason(self) -> None:
+        self.write("bkf.json", json.dumps({"release": {"off": "no deploys"}}))
+        self.publish_commit("off")
+        self.assert_refused("the repository turned the release off (no deploys)")
+
+    def test_refuses_a_malformed_release_off_with_the_reason_error(self) -> None:
+        self.write("bkf.json", json.dumps({"release": {"off": ""}}))
+        self.publish_commit("malformed off")
+        self.assert_refused('release must be {"off": "<reason>"} with a non-empty reason')
+
     def test_refuses_git_that_does_not_sign_with_an_ssh_key(self) -> None:
         for key, value in (("gpg.format", "openpgp"), ("gpg.format", ""), ("user.signingkey", "")):
             with self.subTest(key=key, value=value):

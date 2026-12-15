@@ -7,7 +7,7 @@ from launch_guard import _without_heredoc_bodies, agy_tool_call, is_agy
 
 CHANGING = ("enter", "wait", "verify", "land", "fail", "leave")
 CHANGING_CALL = re.compile(
-    r"(?<![\w.-])(?:[\w.~-]*/)*bkf\s+merge\s+(?:" + "|".join(CHANGING) + r")(?![\w-])"
+    r"(?<![\w.-])(?:[\w.~-]*/)*bkf\s+merge(?![\w.-])(?!\s+(?:status|-h|--help)(?![\w.-]))"
 )
 REASON = (
     "A delegated agent or subagent does not merge: bkf merge enter, wait, verify, land, fail and leave belong to the main agent, "

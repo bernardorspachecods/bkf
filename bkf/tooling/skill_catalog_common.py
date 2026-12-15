@@ -33,7 +33,7 @@ DISABLE_MODEL_INVOCATION = "disable-model-invocation"
 AGENT_INVOKED_SKILLS = {
     "git-merge-queue": "the owner's To be merged message in the Agentic app names its steps",
     "git-status-cleanup": "agent-skills/skills/git-worktree-cleanup/SKILL.md runs it as a step",
-    "git-worktree-cleanup": "bkf/tooling/bkf_merge.py (land message) tells the agent to use it after a land",
+    "git-worktree-cleanup": "agent-skills/skills/git-merge-queue/SKILL.md names it after a land",
 }
 
 

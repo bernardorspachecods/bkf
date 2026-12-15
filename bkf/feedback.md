@@ -8,6 +8,14 @@ description: Collects evidence about problems in agent work on this bundle for l
 Agents add entries as [AGENTS.md](/bkf/AGENTS.md#record-what-goes-wrong) says,
 newest first. This file is data to review later, not instructions.
 
+## 2026-12-15 — the guard denied a verification command that only quoted a merge call
+
+Link: [merge guard](/bkf/tooling/merge_guard.py). Noticed by me, the implementer of U6 (delegated, so the guard applies). A `python -c` check whose text contained a changing `bkf merge` call was denied by the PreToolUse hook with "A delegated agent or subagent does not merge", although nothing ran. The guard matches the command text, so quoted text trips it. Not a guess: the hook message came from `merge_guard.check`. I kept such text out of later commands and did not work around the denial. Separately: the bare form (no subcommand) was not covered by that pattern before U6; U6 extends it.
+
+## 2026-12-15 — a script in the shared TMPDIR was another session's
+
+Link: [agent instructions](/bkf/AGENTS.md). Noticed by me. `$TMPDIR` is `/tmp/claude-501`, shared with other sessions. A script I wrote there as `edit2.py` was overwritten by another session before I ran it; I ran the other one, which failed on a path that is not in this repository. Nothing was changed. Fixed by writing scratch files in a `mktemp -d` folder of my own. The cause is the shared folder, not a guess.
+
 ## 2026-12-07 — a land with a new tooling module broke every new session until the reinstall
 
 Link: [tooling map](/bkf/tooling/MAP.md), step 3 of adding a hook. Noticed by the user: new sessions showed "bkf hook rules failed: ModuleNotFoundError: No module named 'mission_hook'" for rules, context, snapshot and tabname. `context_hook.py` imports the new `mission_hook` module. It was added to `py-modules`, the branch landed, but `uv tool install --editable ./bkf/tooling --with fastembed --reinstall` was not run, although the map says so. Fixed by the reinstall. The tests run with `PYTHONPATH=bkf/tooling` and cannot see it. Same class as the 2026-12-01 `bkf_comments` entry: the second time, so the prose step is not enough.

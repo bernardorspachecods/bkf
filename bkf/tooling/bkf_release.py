@@ -10,6 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import bkf_common
 import merge_git
 
 EXIT_OK = 0
@@ -77,21 +78,29 @@ def _short(sha: str | None) -> str:
     return sha[:12] if sha else "(none)"
 
 
-def _declared_run(root: Path, environment: str) -> str | None:
+def _declared_run(root: Path, environment: str) -> tuple[str | None, str | None]:
     shown = _git(root, "show", "HEAD:bkf.json")
     if shown.returncode != 0:
-        return None
+        return None, None
     try:
         data = json.loads(shown.stdout)
     except ValueError:
-        return None
-    release = data.get("release") if isinstance(data, dict) else None
+        return None, None
+    if not isinstance(data, dict):
+        return None, None
+    try:
+        reason = bkf_common.off_reason(data, "release")
+    except ValueError as exc:
+        raise ReleaseError(str(exc)) from None
+    if reason is not None:
+        return None, reason
+    release = data.get("release")
     if not isinstance(release, dict) or type(release.get("version")) is not int or release["version"] != 1:
-        return None
+        return None, None
     environments = release.get("environments")
     entry = environments.get(environment) if isinstance(environments, dict) else None
     run = entry.get("run") if isinstance(entry, dict) else None
-    return run if isinstance(run, str) and run.strip() else None
+    return (run if isinstance(run, str) and run.strip() else None), None
 
 
 def _refusals(root: Path, environment: str) -> tuple[list[str], str | None]:
@@ -110,8 +119,10 @@ def _refusals(root: Path, environment: str) -> tuple[list[str], str | None]:
         if head is None or head != remote:
             problems.append(f"HEAD {_short(head)} is not origin/{TARGET} {_short(remote)}: push with `git push origin {TARGET}`, "
                             f"or update with `git pull --ff-only origin {TARGET}`, then run this again")
-    run = _declared_run(root, environment)
-    if run is None:
+    run, off = _declared_run(root, environment)
+    if off is not None:
+        problems.append(f"the repository turned the release off ({off}): there is nothing to release")
+    elif run is None:
         problems.append(f"bkf.json at HEAD does not declare this release: add {RELEASE_EXAMPLE} with "
                         f"environments.{environment}, commit it on {TARGET}, push it and run this again")
     if _config(root, "gpg.format") != "ssh" or not _config(root, "user.signingkey"):

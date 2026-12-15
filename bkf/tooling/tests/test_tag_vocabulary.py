@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from bundle_declaration import write_declaration
+
 
 TOOLING = Path(__file__).resolve().parents[1]
 VALIDATOR = TOOLING / "validate_bundle.py"
@@ -18,6 +20,7 @@ thesis: []
 
 
 def make_bundle(root: Path, vocabulary: str | None = VOCABULARY) -> None:
+    write_declaration(root)
     (root / "MAP.md").write_text(
         "---\nbkf_version: \"0.3\"\n---\n\n# Bundle\n\n## Member inventory\n\n"
         "<!-- BKF:GENERATED-MEMBER-INVENTORY:START -->\n"
@@ -37,6 +40,7 @@ def write_document(root: Path, tags: str, name: str = "topic.md") -> None:
 
 
 def validate(root: Path, *arguments: str) -> str:
+    write_declaration(root)
     result = subprocess.run(
         [sys.executable, str(VALIDATOR), str(root), *arguments], check=False, capture_output=True, text=True
     )

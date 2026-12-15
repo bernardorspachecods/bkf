@@ -486,7 +486,7 @@ class LandCycleTests(MergeFixture):
         code, out, err = self.merge("land", cwd=wa)
         self.assertEqual((code, err), (0, ""), out)
         self.assertEqual(out, "Landed task/alpha on main. To land more work, commit and run bkf merge enter again; "
-                              "to clean up, use git-worktree-cleanup.\n")
+                              "to clean up, bkf merge --close.\n")
         self.assertEqual(self.states(), [])
         landed = self.events("landed")
         self.assertEqual(landed[-1]["reason"], f"task/alpha at {self.git(wa, 'rev-parse', 'HEAD')[:12]}")

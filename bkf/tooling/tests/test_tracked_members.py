@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from bundle_declaration import write_declaration
+
 
 TOOLING = Path(__file__).resolve().parents[1]
 VALIDATOR = TOOLING / "validate_bundle.py"
@@ -14,6 +16,7 @@ HOME_DESCRIPTION = "Starts navigation from the bundle root."
 
 
 def make_bundle(root: Path) -> None:
+    write_declaration(root)
     (root / "MAP.md").write_text(
         "---\nbkf_version: \"0.3\"\n---\n\n# Bundle\n\n"
         "## Member inventory\n\n"

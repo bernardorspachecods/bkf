@@ -11,6 +11,7 @@ import subprocess
 import threading
 import time
 
+import bkf_common
 from bkf_common import DECLARATION_NAME
 from unit_errors import RunError
 from unit_receipt import receipt_gate_file, write_receipt
@@ -76,7 +77,10 @@ def _pnpm_patterns(checkout, base_file):
     config = _json_bytes(raw)
     if not isinstance(config, dict):
         return None, name, unusable
-    bridge_config = config.get("bridge")
+    try:
+        bridge_config = bkf_common.section(config, "bridge")
+    except ValueError as error:
+        raise RunError(str(error)) from None
     if not isinstance(bridge_config, dict):
         return None, name, unusable
     patterns = bridge_config.get("pnpmScripts")

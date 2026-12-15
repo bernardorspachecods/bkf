@@ -1,0 +1,31 @@
+{
+  "worktree": {
+    "off": "sessions need no preparation: the tooling runs from the installed bkf tool and the checkout needs no setup"
+  },
+  "bridge": {
+    "off": "this repository has no pnpm scripts for a launched unit to run outside its sandbox"
+  },
+  "check": {
+    "version": 1,
+    "steps": {
+      "tooling-tests": {
+        "run": "PYTHONPATH=bkf/tooling \"$(uv tool dir)/bkf-tooling/bin/python3\" bkf/tooling/tests/changed_tests.py",
+        "inputs": [
+          "bkf/tooling"
+        ]
+      }
+    }
+  },
+  "comments": {
+    "skip": []
+  },
+  "security": {
+    "version": 1
+  },
+  "visual": {
+    "off": "this repository has no screens to capture"
+  },
+  "release": {
+    "off": "nothing is released from this repository"
+  }
+}

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import json
 import os
 import re
 import sys
@@ -22,7 +23,11 @@ from ruamel.yaml.error import YAMLError
 
 from bkf_common import (
     BKFInputError,
+    DECLARATION_NAME,
     MAP_NAME,
+    OFF_KEY,
+    SECTIONS,
+    section,
     NOTES_NAME_RE,
     ParsedMarkdown,
     README_NAME,
@@ -167,6 +172,7 @@ class Validator:
         maps = discover_maps(self.root)
         version = self._validate_root_map(root_map)
         self._check_version(version, root_map)
+        self._validate_declaration()
 
         self._load_tag_vocabulary()
         self._load_search_config()
@@ -188,6 +194,38 @@ class Validator:
             self._validate_links(map_path, body)
 
         self._validate_repo_library_links()
+
+    def _validate_declaration(self) -> None:
+        path = self.root / DECLARATION_NAME
+        if not path.is_file():
+            self.error(
+                "BKF_JSON_SECTION_MISSING",
+                self.root,
+                f"{DECLARATION_NAME} is missing: declare each section ({', '.join(SECTIONS)}), "
+                f'or turn each one off with {{"{OFF_KEY}": "<reason>"}}',
+            )
+            return
+        try:
+            content = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            self.error("BKF_JSON_SECTION_INVALID", self.root, f"{DECLARATION_NAME} is not readable JSON: {exc}")
+            return
+        if not isinstance(content, dict):
+            self.error("BKF_JSON_SECTION_INVALID", self.root, f"{DECLARATION_NAME} must hold an object")
+            return
+        for name in SECTIONS:
+            if name not in content:
+                self.error(
+                    "BKF_JSON_SECTION_MISSING",
+                    self.root,
+                    f'{DECLARATION_NAME} has no "{name}" section: declare it, or turn it off with '
+                    f'{{"{OFF_KEY}": "<reason>"}}',
+                )
+                continue
+            try:
+                section(content, name)
+            except ValueError as exc:
+                self.error("BKF_JSON_SECTION_INVALID", self.root, str(exc))
 
     def _load_tag_vocabulary(self) -> None:
         try:

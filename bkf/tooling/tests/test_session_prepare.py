@@ -243,6 +243,10 @@ class PrepareTests(unittest.TestCase):
         self.declare(declaration(["true"], launch=False))
         self.assertFalse(session_prepare.declared(str(self.repo)))
 
+    def test_worktree_off_is_not_declared_like_an_absent_section(self) -> None:
+        self.declare(json.dumps({"worktree": {"off": "no preparation"}}))
+        self.assertFalse(session_prepare.declared(str(self.repo)))
+
     def test_declared_is_true_when_launch_is_absent_and_commands_are_listed(self) -> None:
         self.declare(declaration(["true"], launch=None))
         self.assertTrue(session_prepare.declared(str(self.repo)))

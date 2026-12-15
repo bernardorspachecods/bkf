@@ -331,7 +331,7 @@ class ModeTests(CheckFixture):
         code, ran, output = self.check("--fast")
         self.assertEqual((code, ran), (0, ["style"]))
         self.assertIn("left out   backend", output)
-        self.assertEqual(self.check()[1], ["backend"])
+        self.assertEqual(self.check()[1], ["backend", "style"])
 
     def test_commit_runs_only_the_steps_marked_for_it(self) -> None:
         self.assertEqual(self.check("--commit")[:2], (0, ["style"]))
@@ -436,6 +436,62 @@ class DeclarationTests(CheckFixture):
         code, _, output = self.check("nope")
         self.assertEqual(code, 2)
         self.assertIn("backend", output)
+
+
+class DeclarationOffTests(unittest.TestCase):
+    def test_an_off_check_section_declares_nothing(self) -> None:
+        self.assertIsNone(check_plan.parse(json.dumps({"check": {"off": "no steps yet"}})))
+
+    def test_a_malformed_off_check_section_is_refused_with_the_check_error(self) -> None:
+        for section in ({"off": ""}, {"off": "no", "steps": {}}):
+            with self.subTest(section=section):
+                with self.assertRaisesRegex(check_plan.CheckError, "bkf.json: check must be"):
+                    check_plan.parse(json.dumps({"check": section}))
+
+
+
+
+class FastTests(CheckFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        self.seen = self.root / "seen"
+        self.listed = self.root / "listed"
+        self.section["steps"]["probe"] = {
+            "run": f"echo probe >> '{self.ran}'; printf '%s\\n' \"${{BKF_CHANGED-unset}}\" > '{self.seen}'; "
+                   f"if [ -n \"${{BKF_CHANGED+x}}\" ]; then cp \"$BKF_CHANGED\" '{self.listed}'; fi",
+            "inputs": ["app"],
+        }
+        self.declare(self.work)
+        self.write(self.work, "app/file.txt", "two")
+
+    def test_only_a_fast_run_sets_the_variable(self) -> None:
+        self.assertIn("probe", self.check("--fast")[1])
+        self.assertTrue(self.listed.exists())
+        self.listed.unlink()
+        self.assertIn("probe", self.check()[1])
+        self.assertEqual(self.seen.read_text().strip(), "unset")
+        self.assertFalse(self.listed.exists())
+
+    def test_the_listed_file_holds_the_changed_paths(self) -> None:
+        self.write(self.work, "app/new.txt", "new")
+        self.check("--fast")
+        self.assertEqual(set(self.listed.read_text().split()), {"app/file.txt", "app/new.txt", "bkf.json"})
+
+    def test_a_fast_pass_does_not_skip_the_step_in_a_full_run(self) -> None:
+        self.assertIn("probe", self.check("--fast")[1])
+        self.assertIn("probe", self.check()[1])
+
+    def test_a_full_pass_counts_for_a_later_fast_run(self) -> None:
+        self.assertIn("probe", self.check()[1])
+        self.assertNotIn("probe", self.check("--fast")[1])
+
+    def test_a_fast_pass_counts_for_a_later_fast_run(self) -> None:
+        self.assertIn("probe", self.check("--fast")[1])
+        self.assertNotIn("probe", self.check("--fast")[1])
+
+    def test_fast_is_refused_with_all_or_commit(self) -> None:
+        self.assertEqual(self.check("--fast", "--all")[0], 2)
+        self.assertEqual(self.check("--fast", "--commit")[0], 2)
 
 
 if __name__ == "__main__":

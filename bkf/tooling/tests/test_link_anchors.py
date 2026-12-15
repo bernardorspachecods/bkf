@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from bundle_declaration import write_declaration
+
 
 TOOLING = Path(__file__).resolve().parents[1]
 CLI = TOOLING / "bkf_cli.py"
@@ -47,6 +49,7 @@ def document(body: str) -> str:
 
 
 def make_bundle(root: Path, files: dict[str, str]) -> None:
+    write_declaration(root)
     (root / "MAP.md").write_text(ROOT_MAP, encoding="utf-8")
     for name, text in files.items():
         path = root / name

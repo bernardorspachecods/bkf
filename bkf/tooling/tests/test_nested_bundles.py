@@ -12,6 +12,7 @@ VALIDATOR = TOOLING / "validate_bundle.py"
 INVENTORY = TOOLING / "generate_inventory.py"
 sys.path.insert(0, str(TOOLING))
 from bkf_common import find_bundle_root  # noqa: E402
+from bundle_declaration import write_declaration  # noqa: E402
 
 MAP_TEXT = (
     "{front}# Bundle\n\n"
@@ -41,6 +42,7 @@ def build(root: Path, *, area_front: str = AREA_FRONT, area_body: str = "# Area\
     area = root / "area"
     area.mkdir()
     (root / "MAP.md").write_text(MAP_TEXT.format(front=ROOT_FRONT), encoding="utf-8")
+    write_declaration(root)
     (root / "outer.md").write_text(document("Outer document."), encoding="utf-8")
     (area / "MAP.md").write_text(MAP_TEXT.format(front=area_front), encoding="utf-8")
     (area / "AGENTS.md").write_text(document("Area agent entry."), encoding="utf-8")
@@ -122,6 +124,7 @@ class BundleRemovedTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "MAP.md").write_text(MAP_TEXT.format(front=ROOT_FRONT), encoding="utf-8")
+            write_declaration(root)
             (root / "outer.md").write_text(document("Outer document."), encoding="utf-8")
             self.assertEqual(run(INVENTORY, "--write", root).returncode, 0)
             copy = root / ".claude" / "worktrees" / "feature"

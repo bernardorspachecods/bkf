@@ -36,6 +36,7 @@ tags: [bkf, tooling, installation, validation, map-inventory]
 | Begin, gate, check and record the units of an agentic-work run; a wave integrates them | [bkf unit](#bkf-unit) |
 | Start Claude Code with the bkfhand harness | [bkf hand](#bkf-hand) |
 | Send a message into another agent session's tmux pane, as if the user typed it | [bkf send](#bkf-send) |
+| Delete merged branches and their clean worktrees, after a preview | [bkf prune](#bkf-prune) |
 
 ## Install
 
@@ -63,14 +64,18 @@ machine.
 
 ## bkf help
 
-`bkf help` lists commands, summaries, and usage guidance grouped by situation:
-after editing documents, session start and lookup, install, and called by
-skills and the app. The `help` command appears at the end. `bkf help <command>` shows
-that command's options. Both exit with `0`; an unknown command or `help` target
-exits with `2`. `COMMANDS` in [bkf_cli.py](/bkf/tooling/bkf_cli.py) owns the list,
-group assignments, summaries, and `use:` lines. `HELP_GROUPS` in the same file
-owns the known groups and their display order; use `bkf help` for the current
-list instead of repeating it here.
+`bkf help` lists the commands grouped by the task an agent has in hand, each with
+its summary and a `use:` line that says when to run it. `bkf help <command>`
+shows that command's options. `bkf help <words...>` lists the commands whose name,
+summary or `use:` line contains every word, case-insensitively; with no match it
+prints the full list to stderr and exits `2`. Every form exits `0` otherwise; an
+unknown command, or `help` itself as the target, exits `2`.
+
+When the current git repository's root `bkf.json` turns a section off, the command
+that reads it shows `off here (<section>): <reason>` under its `use:` line. A `bkf.json` that
+cannot be read adds nothing and does not fail help. `COMMANDS` in
+[bkf_cli.py](/bkf/tooling/bkf_cli.py) owns the list, groups and `use:` lines;
+`OFF_SECTIONS` there maps each command to its section.
 
 ## bkf validate
 
@@ -84,6 +89,12 @@ only). A fragment that names no anchor of its Markdown target is the error
 [specification §5.1](/bkf/format/format-specification.md#51-links-between-documents)
 says which anchors count.
 
+- The repository's [`bkf.json`](/bkf/tooling/bkf-json.md) at the bundle root must
+  declare every section: a missing file is the error `BKF_JSON_SECTION_MISSING`
+  listing all sections, and each missing section is one such error saying to
+  declare it or turn it off with `{"off": "<reason>"}`. A section that its
+  reader rejects, or a file that is not a JSON object, is the error
+  `BKF_JSON_SECTION_INVALID`.
 - Exit `0`: conformant with the supported version. `1`: non-conformant. `2`: the
   bundle path was invalid, or the declared version is unsupported and
   best-effort checks could not establish conformance.
@@ -403,6 +414,8 @@ bkf check [STEP ...] [--fast] [--commit | --all] [--list] [--times]
 | In CI and before a release | `bkf check --all`: every step, whatever changed or passed |
 
 One test file run by hand while you write it needs no `bkf check`.
+
+**With `--fast`.** Each step receives `BKF_CHANGED`, the path of a file that lists the changed paths, one per line, from the repository root. How a step uses it, if at all, is the repository's choice. A pass with it does not count for the full run; a full pass does count for a later `--fast`.
 
 **What runs.** A step does not run when the content of its inputs is the same as
 in the target branch (at the merge base or at its tip), or when it already passed
@@ -1373,13 +1386,47 @@ implementers run `gate` from their worktree. The flow itself is in the skill's
 
 The merge queue lands the finished branches of one repository on its target
 branch, one session at a time, so each session merges the target as it is at
-its turn and tests that result. The steps a session runs are in the
-`git-merge-queue` skill (`agent-skills/skills/git-merge-queue/SKILL.md`); this
-section owns the queue's rules and exit statuses. The queue of a repository is
+its turn and tests that result. A session lands its branch with the bare
+form, which runs the whole flow; the subcommands are its steps. The
+`git-merge-queue` skill (`agent-skills/skills/git-merge-queue/SKILL.md`) tells
+the main agent when to run it; this section owns the queue's rules and exit
+statuses. The queue of a repository is
 `<store>/.merge/<repo-key>/queue.json`, where the store is the
 machine-wide state directory and `<repo-key>` is a slug of the repository identity
 with a hash.
 Each change runs under the store's lock.
+
+**The way to land.** Run `bkf merge` with no subcommand from the session's
+worktree. It runs the flow below in order and stops at the first step that
+cannot pass:
+
+1. It refuses a worktree with uncommitted changes, before it touches the queue:
+   commit only the session's paths, or everything with `git add -A && git commit`,
+   then run it again.
+2. When the branch is already contained in the target, it does not join the queue:
+   it says so, and with `--close` removes the worktree and branch.
+3. It joins the queue, or keeps the entry it already has (a rerun continues from
+   there).
+4. It waits for the turn, polling until the turn is its own.
+5. It runs `git merge <target>` in the worktree as a merge commit, with no
+   rebase. A conflict leaves the merge in progress and exits 1: resolve it,
+   commit, then run `bkf merge` again.
+6. It verifies. When the `bkf.json` `check` section is off (`{"off": "<reason>"}`),
+   it prints `checks off: <reason>` and skips the checks. Otherwise a failed check
+   gives the turn up with `fail` and exits 1: fix it, commit, then run
+   `bkf merge` again.
+7. It lands. When the target moved after the merge, it merges the target again
+   and verifies again, at most three times; then it exits 1.
+8. With `--close`, it removes the worktree and deletes the branch. In the main
+   checkout there is nothing to remove, and it says so.
+
+Exit statuses of the bare form: `0` landed; `1` refused or failed, with one
+message on standard error that names the next step; `2` the entry left the queue
+(the message of `bkf merge wait`, exit 2).
+
+```sh
+bkf merge [--target BRANCH] [--close]
+```
 
 ```sh
 bkf merge enter [--worktree PATH] [--target BRANCH]
@@ -1437,10 +1484,10 @@ uncommitted changes. Before it moves the target it writes phase `landing` to dis
 then fast-forwards the target only: `git merge --ff-only <branch>` in the target's
 checkout, or a compare-and-swap of the ref when no worktree has the target checked
 out. On success the entry is removed, a `landed` event is written, and the next
-entry takes the turn. Nothing deletes the worktree or the branch. The standard
-output says what is next:
+entry takes the turn. `land` deletes nothing: the worktree and the
+branch go only with `bkf merge --close`. The standard output says what is next:
 
-    Landed <branch> on <target>. To land more work, commit and run bkf merge enter again; to clean up, use git-worktree-cleanup.
+    Landed <branch> on <target>. To land more work, commit and run bkf merge enter again; to clean up, bkf merge --close.
 
 To land more work, the session commits and runs `bkf merge enter` again, then the
 same wait, verify and land. Each land needs its own `verify`; in a repository
@@ -1716,6 +1763,24 @@ sent after a short delay; it never goes through `send-keys`. Text already typed 
 can answer when the message asks for an answer, without reading it as an order to reply. The reply line is added only when the target is on the same tmux server as the sender.
 
 **Exit status.** `0` sent. `1` refused or a tmux step failed. `2` usage: a bad target, a bad message source (none or several, or an unreadable file), or an empty or control-character message.
+
+## bkf prune
+
+`bkf prune` lists what it would delete; `bkf prune --write` deletes it. Both run the same
+plan, so the preview and the write delete the same set. A local branch is a candidate when it
+is merged into the default branch and, if a worktree has it checked out, that worktree has no
+uncommitted or untracked changes. The worktree is removed with `git worktree remove` and the
+branch with a compare-and-delete on the tip the preview saw; a branch that moved since the
+preview is kept. A branch whose reflog holds only its creation, such as a fresh session
+worktree, is kept with `no commit of its own yet`.
+
+Never deleted: the default branch, the branch checked out in the current worktree, the branch
+checked out in the main checkout, a branch with a dirty or unreadable worktree, and remote
+branches. A branch whose tip is not an ancestor of the default branch (a squash or rebase
+merge) counts as merged only when `gh pr list --state merged --head <branch> --json headRefOid`
+returns that tip. Without gh, or when gh fails, the branch is kept and listed under
+`unknown merge status`. Exit `0` on success, `1` when a `--write` step was refused by git, `2` when
+run outside a repository or when no default branch can be found.
 
 ## bkf hand
 

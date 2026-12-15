@@ -43,6 +43,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [skills.py](/bkf/tooling/skills.py) — Combines inventory, injected-text, and skill-catalog checks and writes for `bkf skills`.
 - [skill_catalog_common.py](/bkf/tooling/skill_catalog_common.py) — Validates skill packages and generates the skill catalog.
 - [relink.py](/bkf/tooling/relink.py) — Shares the link rewriting for `bkf mv` and `bkf relink`: Markdown and HTML link rules, bundle file discovery, and the move application.
+- [bkf_git.py](/bkf/tooling/bkf_git.py) — Implements `bkf prune`: the preview or write of merged branches and their clean worktrees.
 - [bkf_mv.py](/bkf/tooling/bkf_mv.py) — Implements `bkf mv`: validates the move, runs `git mv`, rewrites links, and refreshes inventories.
 - [bkf_check.py](/bkf/tooling/bkf_check.py) — Implements `bkf check`: runs the chosen steps at the same time, reports them and remembers what passed.
 - [check_plan.py](/bkf/tooling/check_plan.py) — Reads the `check` section and decides what changed; open it when a step runs, or is skipped, and should not be.
@@ -89,6 +90,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [merge_store.py](/bkf/tooling/merge_store.py) — Holds the merge queue of a repository: its schema 2 file, the turn rules, and the recovery of a stale turn or a dormant waiter; changes no git state.
 - [merge_git.py](/bkf/tooling/merge_git.py) — Reads the git state the merge queue checks (heads, cleanliness, ancestry, the target branch) and fast-forwards the target on land.
 - [bkf_merge.py](/bkf/tooling/bkf_merge.py) — Implements `bkf merge`: the queue commands, their exit statuses, and the status JSON the app reads.
+- [merge_flow.py](/bkf/tooling/merge_flow.py) — Runs the bare `bkf merge` flow; open it when that flow stops at the wrong step.
 - [bkf_release.py](/bkf/tooling/bkf_release.py) — Open to change what `bkf release` checks, shows or signs before it pushes a release tag.
 - [bkf_plan.py](/bkf/tooling/bkf_plan.py) — Implements `bkf plan`: creates, approves, lists, reports and writes plan folders; open it when a plan lands in the wrong folder.
 - [bkf_unit.py](/bkf/tooling/bkf_unit.py) — Implements the `bkf unit` driver; the `unit_*` modules hold its gate, receipt, worktree, bridge, prepare, and agent parts.

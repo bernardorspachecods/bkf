@@ -87,3 +87,32 @@ def branch_tip(repo: str | Path, branch: str) -> str:
     if tip is None:
         raise GitError(f"the branch {branch} does not exist")
     return tip
+
+
+def main_checkout(path: str | Path) -> str | None:
+    listing = _output(path, "worktree", "list", "--porcelain") or ""
+    for line in listing.splitlines():
+        if line.startswith("worktree "):
+            return line[len("worktree "):]
+    return None
+
+
+def merge_into(path: str | Path, target: str) -> bool:
+    result = _git(path, "merge", "--no-ff", "--no-edit", target)
+    if result.returncode == 0:
+        return False
+    if _output(path, "rev-parse", "-q", "--verify", "MERGE_HEAD") is not None:
+        return True
+    raise GitError(f"git merge {target} failed in {path}: {(result.stderr or result.stdout).strip()}")
+
+
+def remove_worktree(main: str | Path, worktree: str | Path) -> None:
+    result = _git(main, "worktree", "remove", str(worktree))
+    if result.returncode != 0:
+        raise GitError(f"git worktree remove {worktree} failed: {(result.stderr or result.stdout).strip()}")
+
+
+def delete_branch(main: str | Path, branch: str) -> None:
+    result = _git(main, "branch", "-d", branch)
+    if result.returncode != 0:
+        raise GitError(f"git branch -d {branch} failed: {(result.stderr or result.stdout).strip()}")

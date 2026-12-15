@@ -100,6 +100,22 @@ class BridgeTests(unittest.TestCase):
                     (None, "the bkf.json at the unit's base is not usable: only gate commands run"),
                 )
 
+    def test_an_off_bridge_is_the_same_as_an_absent_one(self):
+        self.write_config({"bridge": {"off": "no pnpm scripts here"}})
+        self.base_file.write_text(self.tree() + "\n", encoding="utf-8")
+        self.assertEqual(
+            self.allowed(["pnpm", "db:test"]),
+            (None, "the bkf.json at the unit's base is not usable: only gate commands run"),
+        )
+
+    def test_a_malformed_off_bridge_is_refused_with_the_bridge_error(self):
+        for config in ({"bridge": {"off": "  "}}, {"bridge": {"off": "no", "pnpmScripts": ["^db:test$"]}}):
+            with self.subTest(config=config):
+                self.write_config(config)
+                self.base_file.write_text(self.tree() + "\n", encoding="utf-8")
+                with self.assertRaisesRegex(bridge.RunError, "bkf.json: bridge must be"):
+                    self.allowed(["pnpm", "db:test"])
+
     def test_checkout_only_config_is_ignored(self):
         self.git("rm", "--cached", "bkf.json")
         self.base_file.write_text(self.git("write-tree") + "\n", encoding="utf-8")

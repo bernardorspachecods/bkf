@@ -177,6 +177,25 @@ class BKFVisualTest(unittest.TestCase):
         self.assertIn("bkf.json", error)
         self.assertIn("no visual section", error)
 
+    def test_off_visual_section_is_refused_with_its_reason(self) -> None:
+        self.declare({"off": "no screens"})
+
+        status, out, error = self.run_visual("capture", "antes", "--dir", str(self.base))
+
+        self.assertEqual((status, out), (2, ""))
+        self.assertIn("the repository turned visual off: no screens", error)
+        self.assertNotIn("no visual section", error)
+
+    def test_malformed_off_visual_section_is_refused_with_the_reason_error(self) -> None:
+        for value in ({"off": ""}, {"off": "no screens", "targets": {}}):
+            with self.subTest(value=value):
+                self.declare(value)
+
+                status, out, error = self.run_visual("capture", "antes", "--dir", str(self.base))
+
+                self.assertEqual((status, out), (2, ""))
+                self.assertIn('visual must be {"off": "<reason>"} with a non-empty reason', error)
+
     def test_plan_run_file_alone_is_treated_as_undeclared(self) -> None:
         self.declare({"version": 1, "targets": {"pagina": {"capture": snap()}}}, name=".plan-run.json")
 

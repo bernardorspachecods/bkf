@@ -7,10 +7,22 @@ import sys
 HELP_GROUPS = (
     "after editing documents",
     "after editing code",
-    "session start and lookup",
-    "install",
-    "called by skills and sessions",
+    "close the work",
+    "talk to other sessions",
+    "delegated work",
+    "look up",
+    "install and repository setup",
 )
+
+OFF_SECTIONS = {
+    "check": "check",
+    "security": "security",
+    "comments": "comments",
+    "visual": "visual",
+    "release": "release",
+    "prepare": "worktree",
+    "unit": "bridge",
+}
 
 PASSTHROUGH = frozenset({"hand"})
 
@@ -67,7 +79,7 @@ COMMANDS = {
         "bkf_release",
         "Approve and push the signed release tag of an environment, after a check of what it holds",
         "in your own terminal, to release an environment; an agent cannot confirm it",
-        "called by skills and sessions",
+        "install and repository setup",
     ),
     "visual": (
         "bkf_visual",
@@ -79,112 +91,174 @@ COMMANDS = {
         "orient",
         "Print session-start bundle orientation",
         "at session start (the orient hook runs it) or to re-read the map chain",
-        "session start and lookup",
+        "look up",
     ),
     "search": (
         "search",
         "Search indexed bundle sections",
         "before writing or moving a rule, to see where it already lives",
-        "session start and lookup",
+        "look up",
     ),
     "search-eval": (
         "search_eval",
         "Evaluate search rankings against questions and relevance judgments",
         "to compare search modes or heading weights on a labeled question set",
-        "session start and lookup",
+        "look up",
     ),
     "log": (
         "log_entry",
         "Append an idea or feedback entry to the nearest bundle file",
         "to record an idea or a problem without acting on it now",
-        "session start and lookup",
+        "look up",
     ),
     "upgrade": (
         "bkf_upgrade",
         "Migrate bundles to the current BKF format version",
         "when bkf validate or bkf updates says a bundle is behind",
-        "install",
+        "install and repository setup",
     ),
     "updates": (
         "updates",
         "Print the BKF format updates needed by a bundle",
         "when validate reports an older bundle version, or to see what an upgrade needs",
-        "session start and lookup",
+        "look up",
+    ),
+    "prune": (
+        "bkf_git:prune_main",
+        "Delete the local branches merged into the default branch and their clean worktrees (preview, then --write)",
+        "to clean up merged branches and worktrees; never deletes unmerged or dirty work",
+        "close the work",
     ),
     "hooks": (
         "bkf_hooks",
         "Preview, install, or check the agent prefix-mode and orientation hooks",
         "on a new machine, or when a hook seems missing or stale",
-        "install",
+        "install and repository setup",
     ),
     "merge": (
         "bkf_merge",
-        "Queue a session's branch to land on the target, one at a time",
-        "called by sessions when their branch is to be merged, and by skills; not by hand",
-        "called by skills and sessions",
+        "Land this session's branch on the target through the queue, one at a time",
+        "when the work is committed: 'bkf merge' runs the whole flow, 'bkf merge --close' also removes the worktree and branch",
+        "close the work",
     ),
     "prepare": (
         "session_prepare",
         "Prepare a folder with what its repository declares in bkf.json",
         "after a failed preparation notice, to run it again in the folder",
-        "called by skills and sessions",
+        "install and repository setup",
     ),
     "launch": (
         "bkf_launch",
         "Open an interactive agent session in tmux",
-        "called by the handoff skill and skills that start a session; not by hand",
-        "called by skills and sessions",
+        "to start another agent session in tmux with a composed prompt, when work moves to a new session",
+        "talk to other sessions",
     ),
     "hand": (
         "claude_harness",
         "Start Claude Code with the bkfhand harness, passing the arguments on to claude",
         "to open an interactive Claude session with the BKF system prompt, skill index and tool limits: 'bkf hand [claude arguments]'",
-        "called by skills and sessions",
+        "talk to other sessions",
     ),
     "plan": (
         "bkf_plan",
         "Create, approve, list and report agentic-work plans, and write their decisions and Resume",
         "by the agentic-work coordinator, and to see where a plan stands",
-        "called by skills and sessions",
+        "delegated work",
     ),
     "send": (
         "bkf_send",
         "Send a message into another agent session's tmux pane, as if the user typed it",
         "to tell or ask another session something: 'bkf send --to %N -'",
-        "called by skills and sessions",
+        "talk to other sessions",
     ),
     "unit": (
         "bkf_unit",
         "Begin, gate, check and record the units of an agentic-work run; the wave integrates them",
         "called by the agentic-work coordinator and its implementers",
-        "called by skills and sessions",
+        "delegated work",
     ),
 }
 
 HELP_COMMAND = (
     "help",
     "List the commands, or show one command's options",
-    "to discover what bkf can do: 'bkf help' or 'bkf help <command>'",
+    "to discover what bkf can do: 'bkf help', 'bkf help <command>', or 'bkf help <words>' to find a command by what it does",
 )
+HELP_GROUP = "look up"
+
+
+def _everything() -> list[tuple[str, str, str, str]]:
+    entries = [(name, summary, when, group) for name, (_, summary, when, group) in COMMANDS.items()]
+    return [*entries, (*HELP_COMMAND, HELP_GROUP)]
+
+
+def _off_here() -> dict[str, str]:
+    try:
+        import json
+        import subprocess
+        from pathlib import Path
+
+        from bkf_common import DECLARATION_NAME, off_reason
+
+        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False)
+        if top.returncode != 0:
+            return {}
+        content = json.loads((Path(top.stdout.strip()) / DECLARATION_NAME).read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(content, dict):
+        return {}
+    reasons: dict[str, str] = {}
+    for command, section in OFF_SECTIONS.items():
+        try:
+            reason = off_reason(content, section)
+        except Exception:
+            continue
+        if reason is not None:
+            reasons[command] = reason
+    return reasons
+
+
+def _listing(names: set[str] | None = None) -> list[str]:
+    entries = _everything()
+    width = max(len(name) for name, *_ in entries)
+    off = _off_here()
+    lines: list[str] = []
+    for group in HELP_GROUPS:
+        members = [entry for entry in entries if entry[3] == group and (names is None or entry[0] in names)]
+        if not members:
+            continue
+        lines.append(f"  {group}:")
+        for name, description, when, _ in members:
+            lines.append(f"    {name.ljust(width)}  {description}")
+            lines.append(f"    {' ' * width}  use: {when}")
+            if name in off:
+                lines.append(f"    {' ' * width}  off here ({OFF_SECTIONS[name]}): {off[name]}")
+    return lines
 
 
 def _usage() -> str:
-    lines = ["usage: bkf <command> [arguments]", "", "commands:"]
-    width = max(len(name) for name in (*COMMANDS, HELP_COMMAND[0]))
-    groups: dict[str, list[tuple[str, str, str]]] = {group: [] for group in HELP_GROUPS}
-    for name, (_, summary, when, group) in COMMANDS.items():
-        groups[group].append((name, summary, when))
-    for group in HELP_GROUPS:
-        entries = groups[group]
-        lines.append(f"  {group}:")
-        for name, description, when in entries:
-            lines.append(f"    {name.ljust(width)}  {description}")
-            lines.append(f"    {' ' * width}  use: {when}")
-    name, description, when = HELP_COMMAND
-    lines.append(f"  {name.ljust(width)}  {description}")
-    lines.append(f"  {' ' * width}  use: {when}")
+    lines = ["usage: bkf <command> [arguments]", "", "commands:", *_listing()]
     lines.extend(["", "Run 'bkf help <command>' or 'bkf <command> --help' for options."])
     return "\n".join(lines) + "\n"
+
+
+def _search(words: list[str]) -> int:
+    needles = [word.lower() for word in words]
+    text = " ".join(words)
+    matched = {
+        name
+        for name, summary, when, _ in _everything()
+        if all(needle in f"{name} {summary} {when}".lower() for needle in needles)
+    }
+    if not matched:
+        print(f"bkf: no command matches {text!r}\n", file=sys.stderr)
+        sys.stderr.write(_usage())
+        return 2
+    lines = [f"commands matching {text!r}:", "", *_listing(matched)]
+    lines.extend(["", "Run 'bkf help <command>' or 'bkf <command> --help' for options."])
+    sys.stdout.write("\n".join(lines) + "\n")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -197,7 +271,9 @@ def main(argv: list[str] | None = None) -> int:
         if len(arguments) == 1:
             sys.stdout.write(_usage())
             return 0
-        if len(arguments) > 2 or arguments[1] == "help" or arguments[1] not in COMMANDS:
+        if arguments[1] not in COMMANDS and arguments[1] != HELP_COMMAND[0]:
+            return _search(arguments[1:])
+        if len(arguments) > 2 or arguments[1] == "help":
             print(f"bkf: no help for {' '.join(arguments[1:])!r}\n", file=sys.stderr)
             sys.stderr.write(_usage())
             return 2
@@ -216,8 +292,9 @@ def main(argv: list[str] | None = None) -> int:
 
     hook_run = command == "hooks" and bool(arguments) and arguments[0] == "run"
     try:
-        module = importlib.import_module(selected[0])
-        return module.main(arguments)
+        module_name, _, function = selected[0].partition(":")
+        module = importlib.import_module(module_name)
+        return getattr(module, function or "main")(arguments)
     except Exception as exc:
         if not hook_run:
             raise

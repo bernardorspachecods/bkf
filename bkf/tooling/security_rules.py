@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import bkf_common
 from bkf_common import DECLARATION_NAME
 
 SECTION = "security"
@@ -71,7 +72,13 @@ def settings(root: Path) -> Settings:
         return Settings()
     except ValueError as error:
         raise SecurityError(f"{DECLARATION_NAME} is not valid JSON: {error}") from None
-    section = content.get(SECTION) if isinstance(content, dict) else None
+    if not isinstance(content, dict):
+        section = None
+    else:
+        try:
+            section = bkf_common.section(content, SECTION)
+        except ValueError as error:
+            raise SecurityError(str(error)) from None
     if section is None:
         return Settings()
     if not isinstance(section, dict) or section.get("version") != SECTION_VERSION:

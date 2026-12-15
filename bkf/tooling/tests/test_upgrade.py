@@ -211,11 +211,11 @@ class UpgradeTests(unittest.TestCase):
         main_upgrade(self.root, str(self.root))
         self.assertNotIn("/bkf/bkf/", (self.root / "bkf" / "guide.md").read_text(encoding="utf-8"))
 
-    def test_command_is_registered_in_install_group(self) -> None:
+    def test_command_is_registered_in_install_and_setup_group(self) -> None:
         import bkf_cli
 
         self.assertEqual(bkf_cli.COMMANDS["upgrade"][0], "bkf_upgrade")
-        self.assertEqual(bkf_cli.COMMANDS["upgrade"][3], "install")
+        self.assertEqual(bkf_cli.COMMANDS["upgrade"][3], "install and repository setup")
 
 
 if __name__ == "__main__":

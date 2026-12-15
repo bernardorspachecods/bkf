@@ -66,6 +66,21 @@ class CheckoutTests(unittest.TestCase):
             _declared(self.repo, strict=True)
         self.assertEqual(str(error.exception), "bkf.json: worktree.launch must be true or false")
 
+    def test_an_off_worktree_section_gives_the_defaults_of_an_absent_one(self):
+        self.declare_as("bkf.json", {"off": "nothing to copy here"})
+        self.assertEqual(_declared(self.repo, strict=True), ("bkf.json", [], [], True))
+
+    def test_a_malformed_off_worktree_section_names_the_file_and_the_rule(self):
+        for section in ({"off": ""}, {"off": "no", "copy": []}):
+            with self.subTest(section=section):
+                self.declare_as("bkf.json", section)
+                with self.assertRaises(RunError) as error:
+                    _declared(self.repo, strict=True)
+                self.assertEqual(
+                    str(error.exception),
+                    'bkf.json: worktree must be {"off": "<reason>"} with a non-empty reason',
+                )
+
     def test_a_folder_that_is_not_a_repository_reads_nothing_unless_strict(self):
         plain = self.root / "plain"
         plain.mkdir()

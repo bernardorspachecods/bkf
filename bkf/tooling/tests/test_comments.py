@@ -385,12 +385,21 @@ class CommentsTests(unittest.TestCase):
 
         self.assertEqual([f.path for f in find_comments(self.root)], ["gen/a.py"])
 
+    def test_off_comments_section_skips_nothing_like_an_absent_one(self) -> None:
+        self.write("bkf.json", json.dumps({"comments": {"off": "generated code"}}))
+        self.assertEqual(bkf_comments._skip_patterns(self.root), [])
+        self.write("bkf.json", json.dumps({"comments": {"off": ""}}))
+        with self.assertRaisesRegex(bkf_comments.CommentsError, 'comments must be {"off": "<reason>"}'):
+            bkf_comments._skip_patterns(self.root)
+
     def test_settings_errors_exit_two(self) -> None:
         cases = {
             "invalid": "{not json",
             "not-object": json.dumps({"comments": []}),
             "unknown-key": json.dumps({"comments": {"skip": [], "other": 1}}),
             "wrong-type": json.dumps({"comments": {"skip": "gen/**"}}),
+            "off-without-reason": json.dumps({"comments": {"off": " "}}),
+            "off-with-skip": json.dumps({"comments": {"off": "generated", "skip": []}}),
         }
         for label, text in cases.items():
             with self.subTest(case=label):

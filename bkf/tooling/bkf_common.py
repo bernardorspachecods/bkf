@@ -13,6 +13,32 @@ README_NAME = "readme.md"
 TAG_VOCABULARY_NAME = "tag-vocabulary.yaml"
 SEARCH_CONFIG_NAME = "search.yaml"
 DECLARATION_NAME = "bkf.json"
+SECTIONS = ("worktree", "bridge", "check", "comments", "security", "visual", "release")
+OFF_KEY = "off"
+
+
+def _off_reason(content: dict, name: str) -> str | None:
+    if name not in SECTIONS:
+        raise ValueError(f"{DECLARATION_NAME}: {name} is not a section")
+    value = content.get(name)
+    if not isinstance(value, dict) or OFF_KEY not in value:
+        return None
+    if name == "security":
+        raise ValueError(f'{DECLARATION_NAME}: security cannot be off; declare {{"version": 1}}')
+    reason = value.get(OFF_KEY)
+    if set(value) != {OFF_KEY} or not isinstance(reason, str) or not reason.strip():
+        raise ValueError(f'{DECLARATION_NAME}: {name} must be {{"off": "<reason>"}} with a non-empty reason')
+    return reason
+
+
+def section(content: dict, name: str) -> object | None:
+    if _off_reason(content, name) is not None:
+        return None
+    return content.get(name)
+
+
+def off_reason(content: dict, name: str) -> str | None:
+    return _off_reason(content, name)
 NOTES_NAME_RE = re.compile(r"notes(?:[2-9]|[1-9][0-9]+)?\.md")
 
 

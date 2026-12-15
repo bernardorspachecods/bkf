@@ -15,6 +15,10 @@ Each repository changes only its declaration, its own `bkf.json`.
 
 Each section is one tool's contract; the document named here owns it.
 
+Every section must be present. A section the repository does not use is
+`{"off": "<reason>"}`, and the readers treat it as an absent section. `security`
+cannot be off.
+
 - `worktree`: how a session or a unit's worktree is prepared: `prepare` commands, `copy`
   paths (applied only by `bkf unit worktree`, never to a session), and `launch`, `true` by
   default, which `false` turns off for a session. Owned by
