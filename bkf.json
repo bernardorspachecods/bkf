@@ -13,8 +13,24 @@
         "inputs": [
           "bkf/tooling"
         ]
+      },
+      "documents": {
+        "run": "PYTHONPATH=bkf/tooling \"$(uv tool dir)/bkf-tooling/bin/python3\" bkf/tooling/bkf_cli.py validate . && PYTHONPATH=bkf/tooling \"$(uv tool dir)/bkf-tooling/bin/python3\" bkf/tooling/bkf_cli.py skills --check",
+        "inputs": [
+          "*.md",
+          "agent-skills",
+          "bkf",
+          "bkfhand",
+          "records"
+        ]
       }
-    }
+    },
+    "ignore": [
+      ".github",
+      ".gitignore",
+      ".gitleaksignore",
+      "LICENSE"
+    ]
   },
   "comments": {
     "skip": []
