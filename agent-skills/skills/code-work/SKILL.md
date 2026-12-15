@@ -39,6 +39,6 @@ description: "Use whenever you write or fix code: the principles for building it
 - A change people see (an app screen, a page) is shown with [bkf visual](../../../bkf/tooling/commands.md#bkf-visual): `capture antes` from the base, `capture depois` when done, then `report`.
   - The `antes` capture does not hold up the first edit: it runs from that second worktree. The default folder is one per worktree, so give both captures and the report the same `--dir`.
   - Deliver only the `relatorio.html` path the report prints: never loose images, a PDF, a markdown report or a montage from your own script.
-  - A repository whose `bkf.json` has no `visual` section uses the folder mode (`report --antes … --depois …`) on captures made however the repository can.
+  - A repository whose `bkf.json` turns `visual` off uses the folder mode (`report --antes … --depois …`) on captures made however the repository can.
   - An agent whose sandbox cannot write the state folder passes `--dir` inside its worktree.
 - Exempt: prototypes, exploration, documentation, visual experiments, trivial config.
