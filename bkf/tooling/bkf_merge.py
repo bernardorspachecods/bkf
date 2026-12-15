@@ -204,8 +204,7 @@ def _run_checks(ctx: Context) -> str | None:
 
     worktree = Path(ctx.worktree)
     try:
-        if check_plan.declared(worktree) is None:
-            return None
+        check_plan.declared(worktree)
     except check_plan.CheckError as error:
         raise Stop(EXIT_REFUSED, str(error)) from None
     import bkf_check

@@ -31,6 +31,7 @@ def fake_where(environ, runner=None):
 
 class MergeFixture(unittest.TestCase):
     fake_window = True
+    own_steps: tuple[object, ...] = ()
 
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
@@ -49,6 +50,9 @@ class MergeFixture(unittest.TestCase):
         patcher = patch.dict(os.environ, {"HOME": str(home)})
         patcher.start()
         self.addCleanup(patcher.stop)
+        own = patch("bkf_check.own_steps", side_effect=lambda everything, target: self.own_steps)
+        own.start()
+        self.addCleanup(own.stop)
         if self.fake_window:
             for target, fake in (
                 ("session_tmux.where", fake_where),
@@ -231,13 +235,12 @@ class LandRefusalTests(MergeFixture):
         self.assertEqual(self.merge("land", cwd=wa)[0], 0)
         self.assertEqual(self.git(self.repo, "show", "main:alpha.txt"), "alpha")
 
-    def test_a_branch_without_the_target_is_refused_with_exit_three(self) -> None:
+    def test_a_branch_without_the_target_is_refused_before_its_checks_run_with_exit_three(self) -> None:
         wa = self.session("task/alpha")
         self.commit(self.repo, "other.txt", "other")
         self.commit(wa, "alpha.txt", "alpha")
         self.merge("enter", cwd=wa)
-        self.merge("verify", cwd=wa)
-        code, _, err = self.merge("land", cwd=wa)
+        code, _, err = self.merge("verify", cwd=wa)
         self.assertEqual(code, 3)
         self.assertIn("does not contain main", err)
 
@@ -526,8 +529,7 @@ class LandCycleTests(MergeFixture):
         self.assertEqual(self.merge("land", cwd=wb)[0], 0)
 
         self.assertEqual(self.merge("wait", "--timeout", "0", cwd=wa)[0], 0)
-        self.assertEqual(self.merge("verify", cwd=wa)[0], 0)
-        code, _, err = self.merge("land", cwd=wa)
+        code, _, err = self.merge("verify", cwd=wa)
         self.assertEqual(code, 3)
         self.assertIn("does not contain main", err)
         self.assertEqual(self.states(), [("task/alpha", "turn")], "the entry keeps the turn")

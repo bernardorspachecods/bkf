@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import bkf_check
+import check_plan
 import check_store
 
 GIT_IDENTITY = ["-c", "user.email=check@example.invalid", "-c", "user.name=test", "-c", "commit.gpgsign=false"]
@@ -30,6 +31,9 @@ class CheckFixture(unittest.TestCase):
         environ = patch.dict(os.environ, {"BKF_STATE_DIR": str(self.root / "state")})
         environ.start()
         self.addCleanup(environ.stop)
+        own = patch.object(bkf_check, "own_steps", lambda everything, target: ())
+        own.start()
+        self.addCleanup(own.stop)
         self.repo.mkdir()
         self.git(self.repo, "init", "-q", "-b", "main")
         self.steps = {
@@ -389,9 +393,11 @@ class DeclarationTests(CheckFixture):
         for word in words:
             self.assertIn(word, output)
 
-    def test_a_repository_without_the_section_is_refused(self) -> None:
+    def test_a_repository_without_the_section_runs_only_the_steps_bkf_adds(self) -> None:
         self.write(self.work, "bkf.json", "{}")
-        self.assertEqual(self.check()[0], 2)
+        own = check_plan.Step("bkf-own", f"echo own >> '{self.ran}'", (".",))
+        with patch.object(bkf_check, "own_steps", lambda everything, target: (own,)):
+            self.assertEqual(self.check()[:2], (0, ["own"]))
 
     def test_an_input_that_holds_no_file_is_refused(self) -> None:
         self.steps["app"]["inputs"] = ["app", "moved"]

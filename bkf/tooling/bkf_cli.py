@@ -57,6 +57,12 @@ COMMANDS = {
         "when the work is finished, or with --fast in the middle of it; bkf merge verify runs it by itself",
         "after editing code",
     ),
+    "security": (
+        "bkf_security",
+        "Prove that nothing on disk is worth stealing and that dependencies and workflows are safe",
+        "to see one area or, with --all, what the target branch already had; bkf check runs it by itself",
+        "after editing code",
+    ),
     "visual": (
         "bkf_visual",
         "Capture before and after screenshots and write the visual-change report",

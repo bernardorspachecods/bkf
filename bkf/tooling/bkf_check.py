@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import os
+import shlex
 import signal
 import statistics
 import subprocess
@@ -11,6 +12,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import bkf_security
 import bkf_store
 import check_plan
 import merge_git
@@ -28,6 +30,7 @@ POLL_SECONDS = 0.05
 SHOWN_FILES = 5
 FAILURE_LINES = 60
 MOST_JOBS = 6
+SECURITY_TIMEOUT = 1200
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 
 
@@ -53,7 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="bkf check",
         description="Run the checks this work needs: the steps of bkf.json whose inputs changed and that have not "
-                    "already passed on the same content. Run it without options when the work is finished.",
+                    "already passed on the same content, and the security checks every repository gets. Run it without options when the work is finished.",
     )
     parser.add_argument("steps", nargs="*", metavar="STEP", help="run only these steps, also when they already passed")
     parser.add_argument("--fast", action="store_true", help="leave the slow steps out, for a check in the middle of the work")
@@ -63,6 +66,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--list", action="store_true", help="say what would run and why, and run nothing")
     parser.add_argument("--times", action="store_true", help="show how long each step has taken in this repository")
     return parser
+
+
+def own_steps(everything: bool, target: str | None) -> tuple[Step, ...]:
+    options = (["--all"] if everything else []) + (["--target", target] if target else [])
+    command = [sys.executable, str(Path(bkf_security.__file__).resolve()), *options]
+    return (
+        Step(check_plan.OWN_PREFIX + "secrets", shlex.join([*command, "secrets"]), (check_plan.WHOLE_REPOSITORY,),
+             timeout=SECURITY_TIMEOUT, always=True),
+        Step(check_plan.OWN_PREFIX + "dependencies", shlex.join([*command, "dependencies", "ci"]),
+             (check_plan.WHOLE_REPOSITORY,), slow=True, timeout=SECURITY_TIMEOUT),
+    )
 
 
 def default_jobs() -> int:
@@ -162,13 +176,13 @@ def _stop_all(store: Store, running: list[Running]) -> None:
 
 
 def _settle(plan: Plan, store: Store, result: Result) -> Result:
-    if result.status == PASSED:
+    if result.status == PASSED and not result.step.always:
         edited = check_plan.edited_since(plan, result.step)
         if edited:
             result = dataclasses.replace(result, status=EDITED, edited=edited)
         else:
             store.prove(check_plan.key_of(plan, result.step))
-    else:
+    elif result.status != PASSED:
         store.forget(check_plan.key_of(plan, result.step))
     store.record({"at": int(time.time()), "step": result.step.name, "seconds": round(result.seconds, 1),
                   "status": result.status})
@@ -196,7 +210,8 @@ def check(root: Path, declaration: Declaration, args: argparse.Namespace, landin
     store = _open_store(root)
     plan = check_plan.build(root, declaration, landing_on)
     chosen, notes, skipped = choose(plan, store, args)
-    if plan.unclaimed and not (args.commit or args.steps):
+    declares = any(not step.name.startswith(check_plan.OWN_PREFIX) for step in declaration.steps)
+    if declares and plan.unclaimed and not (args.commit or args.steps):
         print(f"No step declares these changed files, so nothing counts as unchanged: {_some(plan.unclaimed)}. Add them to the inputs "
               "of the steps that read them, or to check.ignore in bkf.json when no step does.")
     for note in notes:
@@ -269,10 +284,8 @@ def main(argv: list[str] | None = None, directory: str | Path | None = None, lan
     root = Path(top).resolve()
     previous = {number: signal.signal(number, _interrupted) for number in STOP_SIGNALS}
     try:
-        declaration = check_plan.declared(root)
-        if declaration is None:
-            print("bkf check: this repository declares no checks (a check section in bkf.json)", file=sys.stderr)
-            return EXIT_REFUSED
+        declaration = check_plan.declared(root) or Declaration(())
+        declaration = dataclasses.replace(declaration, steps=(*declaration.steps, *own_steps(args.all, landing_on)))
         unknown = [name for name in args.steps if name not in {step.name for step in declaration.steps}]
         if unknown:
             print(f"bkf check: no step named {', '.join(unknown)}; the steps are "

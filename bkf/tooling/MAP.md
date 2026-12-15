@@ -47,6 +47,11 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [bkf_check.py](/bkf/tooling/bkf_check.py) — Implements `bkf check`: runs the chosen steps at the same time, reports them and remembers what passed.
 - [check_plan.py](/bkf/tooling/check_plan.py) — Reads the `check` section and decides what changed; open it when a step runs, or is skipped, and should not be.
 - [check_store.py](/bkf/tooling/check_store.py) — Keeps what passed, the logs, the times and the machine-wide limit of steps for `bkf check`.
+- [bkf_security.py](/bkf/tooling/bkf_security.py) — Implements `bkf security`: runs the checks of each area and separates what the branch brings from what the target already had.
+- [security_rules.py](/bkf/tooling/security_rules.py) — Reads the `security` section of `bkf.json` and holds what every security check shares: the finding and how commands are run.
+- [security_secrets.py](/bkf/tooling/security_secrets.py) — Decides whether a value in an env file is worth stealing, and finds private keys on disk and credentials in commits.
+- [security_supply.py](/bkf/tooling/security_supply.py) — Checks lockfiles, release age, floating versions, tools run without a version, known vulnerabilities and workflows.
+- [security_tools.py](/bkf/tooling/security_tools.py) — Pins the version and checksum of gitleaks, osv-scanner and zizmor, and installs them in the state folder on first use.
 - [bkf_comments.py](/bkf/tooling/bkf_comments.py) — Implements `bkf comments`: finds code comments with tree-sitter and reports those outside the allowed list.
 - [bkf_upgrade.py](/bkf/tooling/bkf_upgrade.py) — Implements `bkf upgrade`: migrates bundles to format 0.3, removing the `bkf_version` of each former nested folder.
 - [bkf_relink.py](/bkf/tooling/bkf_relink.py) — Implements `bkf relink`: finds moves by git rename detection, applies `--map` moves, reports unresolved links, and sets its exit statuses.

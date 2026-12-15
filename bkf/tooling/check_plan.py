@@ -19,6 +19,7 @@ from unit_diffbase import snapshot_tree
 
 SECTION = "check"
 SECTION_VERSION = 1
+OWN_PREFIX = "bkf-"
 DEFAULT_TIMEOUT = 1800
 TOOLS_TIMEOUT = 60
 SUBMODULE_MODE = "160000 "
@@ -40,6 +41,7 @@ class Step:
     commit: bool = False
     requires: str | None = None
     timeout: float = DEFAULT_TIMEOUT
+    always: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -107,6 +109,8 @@ def _step(name: str, entry: Any) -> Step:
     if not isinstance(entry, dict):
         raise CheckError(f"{DECLARATION_NAME}: {where} must be an object")
     _known(entry, STEP_KEYS, where)
+    if name.startswith(OWN_PREFIX):
+        raise CheckError(f"{DECLARATION_NAME}: {where}: names that start with {OWN_PREFIX} are the steps bkf adds itself")
     run = entry.get("run")
     if not isinstance(run, str) or not run.strip():
         raise CheckError(f"{DECLARATION_NAME}: {where}.run must be a command")

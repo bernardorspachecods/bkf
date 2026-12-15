@@ -46,7 +46,7 @@ def _group_exists(process_group):
 def stop_group(process, process_group):
     try:
         os.killpg(process_group, signal.SIGTERM)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
         pass
 
     deadline = time.monotonic() + _TERM_GRACE_SECONDS

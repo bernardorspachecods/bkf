@@ -28,6 +28,7 @@ tags: [bkf, tooling, installation, validation, map-inventory]
 | Evaluate search rankings against questions and relevance judgments | [bkf search-eval](#bkf-search-eval) |
 | Prepare a folder with what its repository declares | [bkf prepare](#bkf-prepare) |
 | Run the tests and checks the current work needs, and only those | [bkf check](#bkf-check) |
+| Prove that nothing on disk is worth stealing and that dependencies and workflows are safe | [bkf security](#bkf-security) |
 | Open an agent session in tmux with a composed prompt | [bkf launch](#bkf-launch) |
 | Create, approve, list or report agentic-work plans, log their decisions, set or drop the rules in force, and write their Resume | [bkf plan](#bkf-plan) |
 | Queue a session's branch to land on the target, one at a time | [bkf merge](#bkf-merge) |
@@ -383,7 +384,10 @@ raises `CommentsError` instead of printing or exiting.
 `bkf check` runs the tests and checks the current work needs, so an agent does
 not choose them. The repository declares its steps in the `check` section of
 [`bkf.json`](/bkf/tooling/bkf-json.md); the command decides which of them run,
-runs them at the same time and prints only what failed.
+runs them at the same time and prints only what failed. To those it adds, in
+every repository, the [security](#bkf-security) steps: `bkf-secrets`, which runs
+every time because it reads files git ignores, and `bkf-dependencies`, which is
+slow. A repository's own step cannot take a name that starts with `bkf-`.
 
 ```sh
 bkf check [STEP ...] [--fast] [--commit | --all] [--list] [--times]
@@ -447,7 +451,63 @@ the `check` folder of the [state folder](/INSTALL.md); deleting it only makes st
 again.
 
 Exit status: `0` when nothing failed, `1` when a step failed or files changed while
-it ran, `2` when the repository has no `check` section or the section is wrong.
+it ran, `2` when the section is wrong.
+
+## bkf security
+
+`bkf security` proves what makes a repository safe to hand to an agent: that
+nothing in its folder is worth stealing, so reading a file costs nothing, rather
+than forbidding the reading. It also proves that dependencies and workflows
+cannot bring in code nobody chose. Every repository gets it, through `bkf check`
+and so through `bkf merge verify`, without declaring anything.
+
+```sh
+bkf security [secrets] [dependencies] [ci] [--all] [--target BRANCH] [--json]
+```
+
+- `secrets`: every env file in the folder, those git ignores included, holds only
+  values that prove they are worthless: empty, plain words and numbers under a
+  name that is not a credential's, loopback addresses, a bare origin, a value
+  already committed, or a variable the section declares. Private keys on disk and
+  credentials in the commits of the branch fail too. Values are never printed.
+- `dependencies`: every manifest with dependencies has its lockfile, each package
+  manager waits seven days before it takes a new release, no version floats, no
+  script downloads a tool without its version, and no locked package has a known
+  vulnerability of severity 7 or more that a newer version fixes.
+- `ci`: the GitHub workflows, checked by zizmor.
+
+Without `--all` it fails only on what the branch brings and on what is on disk;
+what the target branch already had is counted, so turning the check on stops no
+repository. CI and releases run `--all`. The vulnerability list is downloaded
+once a day into the [state folder](/INSTALL.md), so the names of the packages
+never leave the machine; when it cannot be updated, the last one is used. The
+programs it runs are pinned by version and checksum in
+[security_tools.py](/bkf/tooling/security_tools.py) and installed there on first
+use; changing a version there changes it for every repository.
+
+What it cannot see: a credential declared `public` that does not have the shape
+of a known credential, and files outside the repository folder.
+
+The section, all of it optional:
+
+```json
+"security": {
+  "version": 1,
+  "local": ["JOBS_SECRET"],
+  "public": ["SUPABASE_URL"],
+  "accepted": [{"rule": "floating-version", "path": "package.json", "subject": "own-tool", "reason": "..."}]
+}
+```
+
+- `local`: variables whose value works only against the local services; any value
+  passes unless it points at another machine.
+- `public`: variables whose value anyone may see; a value with the shape of a
+  credential still fails.
+- `accepted`: findings that do not apply, each with the rule, path and reason the
+  output names; `subject` limits it to one finding of that rule in that file.
+
+Exit status: `0` when nothing fails, `1` when something does, `2` when the section
+is wrong or a program it needs cannot be installed.
 
 ## bkf visual
 

@@ -28,6 +28,9 @@ Each section is one tool's contract; the document named here owns it.
   [the commands](/bkf/tooling/commands.md#bkf-check).
 - `comments`: the paths `bkf comments` and the comments hook pass over. Owned by
   [the commands](/bkf/tooling/commands.md#bkf-comments).
+- `security`: the variables an env file may hold that `bkf security` cannot prove
+  worthless by their value, and the findings the repository accepts, each with its
+  reason. Owned by [the commands](/bkf/tooling/commands.md#bkf-security).
 - `visual`: how the repository captures the screens `bkf visual` compares. Owned by
   [the commands](/bkf/tooling/commands.md#bkf-visual).
 
