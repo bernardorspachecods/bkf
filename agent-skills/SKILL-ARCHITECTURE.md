@@ -21,7 +21,7 @@ It contains only package metadata and supported runtime metadata derived from th
 | [mac-app-testing](skills/mac-app-testing/SKILL.md) | See and drive a running macOS app in the background with the Peekaboo CLI (window screenshots, accessibility tree, clicks, values, menus) while the user keeps working in their own apps. Use when a change to a native Mac app must be checked in the real app, for its look or its behavior. Do not use for web pages (use a browser skill) or for checks that tests in the repository already cover. |  |
 | [mission](skills/mission/SKILL.md) | Run a task as a mission: agree the intent with the user, then work alone and without messages through the repository's workflow and checks, and hand back one final report with the weak points. Use only when the user invokes it, at the start of a task or midway when they leave; do not use for small or quick sessions. | yes |
 | [own-words](skills/own-words/SKILL.md) | Restate in your own words what you think the user's goals are and what problem they are trying to solve. Use only when the user invokes it. | yes |
-| [prototype](skills/prototype/SKILL.md) | Build throwaway page variants that answer what a page should look like, then carry the decision into the real code. Use when the user asks for a prototype, a demo to try, or design variants to compare; do not use for code that will ship. |  |
+| [prototype](skills/prototype/SKILL.md) | Try variants of a screen or a short flow on the repository's kept prototype harness, building the harness the first time, then carry the decision into the real code. Use when the user asks for a prototype, a demo to try, or design variants to compare; do not use for code that will ship. |  |
 | [repo-library](skills/repo-library/SKILL.md) | Use when adding or reviewing an entry of a repository's repo-library: a procedure or rule set that the repository applies repeatedly. |  |
 | [repo-maintenance](skills/repo-maintenance/SKILL.md) | Use when your change makes a repository's document false or you are about to add to one, when organizing, restructuring or pruning them, or when writing or revising a document that other agents will act on, mostly under BKF. |  |
 | [retrieval-chat-audit](skills/retrieval-chat-audit/SKILL.md) | Report what repository material an agent inspected during a task, what it contributed, and where retrieval was inefficient. Use only when the user explicitly asks for a read or retrieval audit; do not add reports to ordinary task responses. | yes |
@@ -177,12 +177,12 @@ It contains only package metadata and supported runtime metadata derived from th
 
 ## prototype
 
-- Description: Build throwaway page variants that answer what a page should look like, then carry the decision into the real code. Use when the user asks for a prototype, a demo to try, or design variants to compare; do not use for code that will ship.
+- Description: Try variants of a screen or a short flow on the repository's kept prototype harness, building the harness the first time, then carry the decision into the real code. Use when the user asks for a prototype, a demo to try, or design variants to compare; do not use for code that will ship.
 - Package: [`agent-skills/skills/prototype`](skills/prototype/SKILL.md)
 - Runtime metadata: `present`
 - Supported UI metadata:
   - `display_name`: Prototype
-  - `short_description`: Throwaway prototype to answer a logic or UI design question
+  - `short_description`: Variants of a screen or flow on the kept prototype harness
 
 ## repo-library
 
