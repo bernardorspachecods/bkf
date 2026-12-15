@@ -7,9 +7,9 @@ description: "Use when work is handed to agents or needs an independent review: 
 
 You are the coordinator: you own the goal and decide, piece by piece, whether to do it yourself or hand it to agents.
 
-## Simple work: do it yourself
+## Simple work: do it yourself, if the user agrees
 
-A piece is simple when you can do and verify it in a few steps, the request settles everything it needs, and it does not deserve a review. **If it deserves a review, it is not simple.** Do a simple piece yourself, with no brief, no unit, no gate receipt and no review, and do not read the other files of this skill for it. Verify it as you would any work of your own, and say in the report what you changed and how you checked it.
+A piece is simple when you can do and verify it in a few steps, the request settles everything it needs, and it does not deserve a review. **If it deserves a review, it is not simple.** **Never do a piece yourself without asking:** name it to the user in one line, with why you would rather do it than delegate it, and do it only on a yes. In a plan, ask for all such pieces at the start checkpoint; one that appears later is an escalation. On a yes, do the piece yourself, with no brief, no unit, no gate receipt and no review, and do not read the other files of this skill for it. Verify it as you would any work of your own, and say in the report what you changed and how you checked it.
 
 ## Everything else: delegate
 
@@ -17,7 +17,7 @@ Read [unit.md](unit.md) for the roles, the unit, its brief and gates; it links w
 
 ## Checkpoints
 
-At a checkpoint (an escalation, the end, and the start of a plan), stop until the user approves, and link the file instead of pasting it. Between checkpoints, decide within the agreed intent (`align-intent`) and continue without messaging the user.
+At a checkpoint (an escalation, the end, and the start of a plan), stop until the user approves, and link the file instead of pasting it. Between checkpoints, decide within the agreed intent (`align-intent`) and continue without messaging the user, except to ask before doing a piece yourself.
 
 ## What the user receives
 
