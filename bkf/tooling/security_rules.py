@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -89,7 +90,7 @@ def settings(root: Path) -> Settings:
 
 
 def run(command: list[str], cwd: Path, *, ok: tuple[int, ...] = (0,), text: str | None = None,
-        environ: dict[str, str] | None = None, timeout: float = 600) -> str:
+        environ: dict[str, str] | None = None, timeout: float = 600, errors: re.Pattern[str] | None = None) -> str:
     try:
         result = subprocess.run(
             command, cwd=cwd, input=text if text is not None else "", capture_output=True, text=True, check=False,
@@ -99,7 +100,7 @@ def run(command: list[str], cwd: Path, *, ok: tuple[int, ...] = (0,), text: str 
         raise SecurityError(f"{command[0]} is not installed") from None
     except subprocess.TimeoutExpired:
         raise SecurityError(f"{command[0]} took over {timeout:.0f} seconds") from None
-    if result.returncode not in ok:
+    if result.returncode not in ok or errors is not None and errors.search(result.stderr):
         raise SecurityError(f"{' '.join(command[:2])} failed with exit {result.returncode}: {result.stderr.strip()[-800:]}")
     return result.stdout
 

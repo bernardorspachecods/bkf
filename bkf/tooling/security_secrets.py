@@ -2,67 +2,137 @@ from __future__ import annotations
 
 import base64
 import binascii
+import dataclasses
 import ipaddress
 import json
 import os
 import re
+import shutil
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from security_rules import Finding, Settings, git, run
+from security_rules import Finding, SecurityError, Settings, git, run
 from security_tools import program
 
-ENV_NAME = re.compile(r"(\.env(\..+)?|.+\.env|\.envrc|\.dev\.vars(\..+)?)")
-KEY_NAME = re.compile(r".+\.(pem|key|p8)")
+GITLEAKS_ERRORS = re.compile(r"\bERR\b|fatal:")
+CONFIG = "[extend]\nuseDefault = true\n"
+
+ENV_NAME = re.compile(r"\.env([.-][\w.-]+)?|env\.local|[\w.-]+\.env|\.envrc|\.dev\.vars([.-][\w.-]+)?")
+CODE_NAME = re.compile(r".*\.(js|mjs|cjs|ts|mts|tsx|jsx|py|json|ya?ml|toml|md|sh|go|rb|swift|dart|kt|java|php|lock)")
+TEMPLATE_NAME = re.compile(r".*[.-](example|sample|template|dist|defaults?)([.-].*)?")
+SHELL_NAME = ".envrc"
 KEY_STORE_NAME = re.compile(r".+\.(p12|pfx|jks|keystore)")
 HARMLESS_KEY_STORE = "debug.keystore"
 PRUNED = {".git", "node_modules", "Pods", ".venv", "venv", ".dart_tool", ".pnpm-store", "DerivedData"}
-ASSIGNMENT = re.compile(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.]*)\s*=(.*)")
+NOT_MIRRORED = {".next", ".turbo", ".cache", "coverage", ".gradle", "build", "dist", "out", "target"}
+NAME = r"[A-Za-z_][A-Za-z0-9_.-]*"
+ASSIGNMENT = re.compile(rf"(?:export\s+)?({NAME})\s*(=|:\s)(.*)")
+COMMENTED = re.compile(rf"#\s*(?:export\s+)?({NAME})=(.*)")
+SHELL_EXPORT = re.compile(rf"(?:^|[\s;&|(])export\s+({NAME})=(\"[^\"]*\"|'[^']*'|[^\s;&|)]*)")
+SHOWN_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 PUBLIC_PREFIX = re.compile(r"(NEXT_PUBLIC|VITE|EXPO_PUBLIC|REACT_APP|PUBLIC|NUXT_PUBLIC|GATSBY)_.+")
-SENSITIVE_NAME = re.compile(r"secret|token|passw|pwd|passphrase|credential|private|api_?key|_key$|^key$|otp|_pin$|salt|dsn",
-                            re.IGNORECASE)
-CLEARLY_SECRET_NAME = re.compile(r"secret|passw|service_role|private_key", re.IGNORECASE)
+SENSITIVE_NAME = re.compile(
+    r"secret|token|pass|pwd|credential|private|api_?key|key$|^key|_key_|otp|pin$|^pin|salt|dsn|auth|seed|cookie|"
+    r"session|senha|cert|pat$|signing|webhook", re.IGNORECASE)
+CLEARLY_SECRET_NAME = re.compile(r"secret|passw|service_role|private_key|token|credential", re.IGNORECASE)
 PLAIN_VALUE = re.compile(r"[a-z][a-z_-]{0,23}|[A-Z][A-Z_]{0,23}|[0-9]{1,8}|[0-9]{1,3}(\.[0-9]+){1,3}|true|false", re.ASCII)
+TRIVIAL_VALUE = re.compile(r"[0-9]{1,8}|true|false", re.ASCII)
 RELATIVE_FILE = re.compile(r"[\w.-]+(/[\w.-]+)+\.[a-z]{2,6}", re.ASCII)
 URL = re.compile(r"[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
+HOST = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)+(:\d{1,5})?", re.IGNORECASE)
 JWT = re.compile(r"eyJ[\w-]+\.(eyJ[\w-]+)\.[\w-]*")
+NPM_TOKEN = re.compile(r"_authToken\s*=\s*(?!\$\{)\S+")
 LOCAL_HOSTS = {"localhost", "host.docker.internal", "10.0.2.2", "0.0.0.0", "::1"}
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 SHORTEST_PROOF = 12
-LARGEST_KEY = 100_000
+LONGEST_PATH = 1024
+LARGEST_MIRRORED = 256_000
+MOST_MIRRORED = 20_000
 RULES_PUBLIC_KEYS_MATCH = {"jwt", "jwt-base64", "generic-api-key", "gcp-api-key"}
 
 KEEP_OUT = ("keep it in the vault and have the command that needs it read it from there, or use a local service whose "
             "credentials are worth nothing")
 
 
+@dataclasses.dataclass(frozen=True)
+class Assignment:
+    line: int
+    name: str
+    value: str
+
+
+@dataclasses.dataclass(frozen=True)
+class Unreadable:
+    line: int
+
+
 def _files(root: Path) -> Iterator[Path]:
     for folder, folders, names in os.walk(root):
         here = Path(folder)
         folders[:] = sorted(name for name in folders if name not in PRUNED and not (here / name / ".git").exists())
-        yield from (here / name for name in sorted(names))
+        yield from (here / name for name in sorted(names) if not (here / name).is_symlink())
 
 
-def assignments(text: str) -> Iterator[tuple[int, str, str]]:
+def is_env_file(path: Path) -> bool:
+    return bool(ENV_NAME.fullmatch(path.name)) and not CODE_NAME.fullmatch(path.name)
+
+
+def _quoted(lines: list[str], start: int, first: str) -> tuple[str, int] | None:
+    quote, text, index = first[0], first[1:], start
+    while True:
+        position, escaped = 0, False
+        while position < len(text):
+            character = text[position]
+            if escaped:
+                escaped = False
+            elif character == "\\" and quote == '"':
+                escaped = True
+            elif character == quote:
+                return text[:position], index
+            position += 1
+        index += 1
+        if index >= len(lines):
+            return None
+        text += "\n" + lines[index]
+
+
+def assignments(text: str, shell: bool = False) -> Iterator[Assignment | Unreadable]:
     lines = text.splitlines()
-    number = 0
-    while number < len(lines):
-        start = number
-        match = ASSIGNMENT.fullmatch(lines[number])
-        number += 1
-        if not match:
+    index = 0
+    while index < len(lines):
+        line = lines[index].strip()
+        start = index
+        index += 1
+        if shell:
+            for name, value in SHELL_EXPORT.findall(line):
+                yield Assignment(start + 1, name, value.strip("\"'"))
             continue
-        name, value = match[1], match[2].strip()
-        quote = value[:1]
-        if quote in ("'", '"', "`"):
-            while value.count(quote) < 2 and number < len(lines):
-                value += "\n" + lines[number]
-                number += 1
-            end = value.find(quote, 1)
-            value = value[1:end] if end > 0 else value[1:]
+        if not line:
+            continue
+        commented = COMMENTED.fullmatch(line)
+        match = commented or ASSIGNMENT.fullmatch(line)
+        if line.startswith("#") and not commented:
+            continue
+        if not match:
+            yield Unreadable(start + 1)
+            continue
+        name, value = match[1], match[match.lastindex].strip()
+        if value[:1] in ("'", '"', "`"):
+            found = _quoted(lines, start, value)
+            if found is None:
+                yield Unreadable(start + 1)
+                continue
+            value, last = found
+            index = last + 1
+        elif value.startswith("-----BEGIN"):
+            while "-----END" not in value.split("\n")[-1][5:] and index < len(lines):
+                value += "\n" + lines[index]
+                index += 1
         else:
-            value = re.split(r"(?:^|\s)#", value, maxsplit=1)[0].strip()
-        yield start + 1, name, value
+            value = re.split(r"\s#", value, maxsplit=1)[0].strip()
+        yield Assignment(start + 1, name, value)
 
 
 def is_local_host(host: str | None) -> bool:
@@ -71,28 +141,35 @@ def is_local_host(host: str | None) -> bool:
     if host in LOCAL_HOSTS or host.endswith(".localhost"):
         return True
     try:
-        return ipaddress.ip_address(host).is_loopback
+        address = ipaddress.ip_address(host)
     except ValueError:
         return False
+    return address.is_loopback or address.is_private and not address.is_link_local
+
+
+def _url(value: str) -> tuple[str | None, bool] | None:
+    if not URL.fullmatch(value) or any(mark in value for mark in (";", ",", "{", "}", "\"", "'")):
+        return None
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname
+        login = parts.password is not None
+    except ValueError:
+        return None
+    origin = not login and "@" not in parts.netloc and parts.path in ("", "/") and not parts.query and not parts.fragment
+    return host, origin
 
 
 def _hosts(value: str) -> list[str | None]:
     found: list[str | None] = []
     for url in URL.findall(value):
         try:
-            found.append(urlsplit(url.rstrip("\"',")).hostname)
+            found.append(urlsplit(url.rstrip("\"',;")).hostname)
         except ValueError:
             found.append(None)
+    if HOST.fullmatch(value):
+        found.append(value.split(":")[0])
     return found
-
-
-def _is_origin(value: str) -> bool:
-    try:
-        parts = urlsplit(value)
-    except ValueError:
-        return False
-    return parts.scheme in ("http", "https", "ws", "wss") and "@" not in parts.netloc and parts.path in ("", "/") \
-        and not parts.query and not parts.fragment
 
 
 def _claims(value: str) -> dict[str, object]:
@@ -107,68 +184,7 @@ def _claims(value: str) -> dict[str, object]:
     return claims if isinstance(claims, dict) else {}
 
 
-def proves_itself_harmless(name: str, value: str) -> bool:
-    if not value:
-        return True
-    if _claims(value).get("iss") == "supabase-demo":
-        return True
-    hosts = _hosts(value)
-    if hosts:
-        return all(is_local_host(host) for host in hosts) or _is_origin(value)
-    if SENSITIVE_NAME.search(name):
-        return False
-    if PLAIN_VALUE.fullmatch(value) or is_local_host(value.rsplit(":", 1)[0]):
-        return True
-    if RELATIVE_FILE.fullmatch(value):
-        return True
-    return value.startswith(("/", "./", "../", "~/")) and Path(value).expanduser().exists()
-
-
-def _is_in_git(root: Path, value: str) -> bool:
-    if len(value) < SHORTEST_PROOF or "\n" in value:
-        return False
-    return bool(git(root, "grep", "-lIFw", "-f", "-", ok=(0, 1), text=value + "\n").strip())
-
-
-def _template_values(root: Path, tracked: set[str]) -> set[tuple[str, str]]:
-    found: set[tuple[str, str]] = set()
-    for name in tracked:
-        path = root / name
-        if ENV_NAME.fullmatch(path.name) and path.is_file():
-            found |= {(variable, value) for _, variable, value in assignments(_text(path))}
-    return found
-
-
-def _text(path: Path) -> str:
-    return path.read_text(encoding="utf-8", errors="replace")
-
-
-def _scan_shapes(root: Path, lines: list[str]) -> set[int]:
-    if not lines:
-        return set()
-    report = run([program("gitleaks"), "stdin", "--no-banner", "--log-level", "error", "--redact", "--report-format", "json",
-                  "--report-path", "-", "--exit-code", "0"], root, text="\n".join(lines) + "\n")
-    return {entry["StartLine"] for entry in json.loads(report or "[]") if entry["RuleID"] not in RULES_PUBLIC_KEYS_MATCH}
-
-
-def _judge(root: Path, settings: Settings, name: str, value: str, templates: set[tuple[str, str]],
-           tracked: bool) -> str | None:
-    claims = _claims(value)
-    public = name in settings.public or bool(PUBLIC_PREFIX.fullmatch(name))
-    if public and (CLEARLY_SECRET_NAME.search(name) or claims.get("role") == "service_role"):
-        return "public-secret"
-    if public or proves_itself_harmless(name, value):
-        return None
-    if tracked:
-        return "committed-credential" if _has_remote_login(value) or claims.get("role") == "service_role" else None
-    if name in settings.local:
-        return "local-points-outside" if any(not is_local_host(host) for host in _hosts(value)) else None
-    if (name, value) in templates or _is_in_git(root, value):
-        return None
-    return "secret-on-disk"
-
-
-def _has_remote_login(value: str) -> bool:
+def _remote_login(value: str) -> bool:
     for url in URL.findall(value):
         try:
             parts = urlsplit(url)
@@ -177,6 +193,78 @@ def _has_remote_login(value: str) -> bool:
         if parts.password and "." in (parts.hostname or "") and not is_local_host(parts.hostname):
             return True
     return False
+
+
+def _key_material(value: str) -> bool:
+    claims = _claims(value)
+    service = claims.get("role") == "service_role" and claims.get("iss") != "supabase-demo"
+    return "PRIVATE KEY-----" in value or value.startswith("sb_secret_") or service
+
+
+def always_secret(value: str) -> bool:
+    return _key_material(value) or _remote_login(value)
+
+
+def _trivial(value: str) -> bool:
+    if not value or TRIVIAL_VALUE.fullmatch(value):
+        return True
+    url = _url(value)
+    return url is not None and is_local_host(url[0])
+
+
+def _existing_path(value: str) -> bool:
+    if len(value) > LONGEST_PATH or not value.startswith(("/", "./", "../", "~/")):
+        return False
+    try:
+        return Path(value).expanduser().exists()
+    except (OSError, ValueError):
+        return False
+
+
+def proves_itself_harmless(name: str, value: str) -> bool:
+    url = _url(value)
+    if not value or url is not None and is_local_host(url[0]) or _claims(value).get("iss") == "supabase-demo":
+        return True
+    if url is not None:
+        return url[1]
+    if SENSITIVE_NAME.search(name) or "\n" in value:
+        return False
+    if PLAIN_VALUE.fullmatch(value) or RELATIVE_FILE.fullmatch(value):
+        return True
+    host = value.rsplit(":", 1)[0]
+    return is_local_host(host) or _existing_path(value)
+
+
+def _committed(root: Path, tree: str, value: str) -> bool:
+    if len(value) < SHORTEST_PROOF or "\n" in value:
+        return False
+    return bool(git(root, "grep", "-lIFw", "-f", "-", tree, "--", ".", ok=(0, 1), text=value + "\n").strip())
+
+
+def _template_values(root: Path, tree: str) -> set[tuple[str, str]]:
+    found: set[tuple[str, str]] = set()
+    for name in git(root, "ls-tree", "-r", "-z", "--name-only", tree).split("\0"):
+        if name and is_env_file(Path(name)):
+            text = git(root, "show", f"{tree}:{name}")
+            found |= {(item.name, item.value) for item in assignments(text, Path(name).name == SHELL_NAME)
+                      if isinstance(item, Assignment)}
+    return found
+
+
+def judge(settings: Settings, name: str, value: str, template: bool) -> str | None:
+    public = name in settings.public or bool(PUBLIC_PREFIX.fullmatch(name))
+    if public:
+        clearly = CLEARLY_SECRET_NAME.search(name) and not _trivial(value)
+        return "public-secret" if always_secret(value) or clearly else None
+    if template:
+        return "committed-credential" if always_secret(value) else None
+    if name in settings.local:
+        if _key_material(value):
+            return "secret-on-disk"
+        return "local-points-outside" if any(not is_local_host(host) for host in _hosts(value)) else None
+    if always_secret(value):
+        return "secret-on-disk"
+    return None if proves_itself_harmless(name, value) else "unproven"
 
 
 ENV_MESSAGES = {
@@ -194,56 +282,171 @@ ENV_MESSAGES = {
         "rename it without the public prefix, read it only on the server, and replace the secret, which may already be out",
     ),
     "committed-credential": (
-        "is committed with a credential for another machine",
+        "is committed with a credential for another machine or a private key",
         "replace the credential, then leave the value empty in the committed file",
     ),
 }
 
 
-def on_disk(root: Path, settings: Settings) -> list[Finding]:
-    tracked = set(git(root, "ls-files", "-z").split("\0")) - {""}
-    templates = _template_values(root, tracked)
+def _shown(settings: Settings, item: Assignment) -> str:
+    named = SHOWN_NAME.fullmatch(item.name) or item.name in settings.local | settings.public
+    return item.name if named else f"line {item.line}"
+
+
+def _read(path: Path) -> str | None:
+    try:
+        content = path.read_bytes()
+    except OSError:
+        return None
+    for encoding in ("utf-8-sig", "utf-16") if content[:2] not in (b"\xff\xfe", b"\xfe\xff") else ("utf-16",):
+        try:
+            return content.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return None
+
+
+def _env_findings(root: Path, settings: Settings, where: str, path: Path, tree: str,
+                  templates: set[tuple[str, str]], to_scan: list[tuple[str, str]]) -> list[Finding]:
+    text = _read(path)
+    if text is None:
+        return [Finding("unreadable-file", where, path.name, "cannot be read as text",
+                        "make it readable, or delete it if nothing uses it")]
     findings: list[Finding] = []
-    to_scan: list[tuple[str, str, str]] = []
-    for path in _files(root):
-        where = path.relative_to(root).as_posix()
-        if ENV_NAME.fullmatch(path.name):
-            for _, name, value in assignments(_text(path)):
-                rule = _judge(root, settings, name, value, templates, where in tracked)
-                if rule:
-                    message, fix = ENV_MESSAGES[rule]
-                    findings.append(Finding(rule, where, name, f"{name} {message}", fix))
-                elif where not in tracked and value and "\n" not in value and not _is_in_git(root, value):
-                    to_scan.append((where, name, value))
-        elif _is_key(path):
-            findings.append(Finding("key-on-disk", where, path.name, "is a private key kept in the repository folder",
-                                    f"{KEEP_OUT}, then delete this file"))
-    for line in _scan_shapes(root, [f"{name}={value}" for _, name, value in to_scan]):
-        where, name, _ = to_scan[line - 1]
-        findings.append(Finding("credential-shape", where, name, f"{name} has the shape of a real credential",
+    template = bool(TEMPLATE_NAME.fullmatch(path.name))
+    for item in assignments(text, path.name == SHELL_NAME):
+        if isinstance(item, Unreadable):
+            findings.append(Finding("unreadable-line", where, f"line {item.line}",
+                                    f"line {item.line} is not NAME=value, so nothing can say what it holds",
+                                    "write it as NAME=value, with a closed quote, or delete it"))
+            continue
+        rule = judge(settings, item.name, item.value, template)
+        if rule == "unproven":
+            known = (item.name, item.value) in templates or _committed(root, tree, item.value)
+            rule = None if known else "secret-on-disk"
+        shown = _shown(settings, item)
+        if rule:
+            message, fix = ENV_MESSAGES[rule]
+            findings.append(Finding(rule, where, shown, f"{shown} {message}", fix))
+        elif item.value and "\n" not in item.value and not template:
+            to_scan.append((where, shown, f"{item.name}={item.value}"))
+    return findings
+
+
+def _gitleaks_report(root: Path, command: list[str], text: str | None = None) -> list[dict[str, object]]:
+    with tempfile.NamedTemporaryFile("w", suffix=".toml", prefix="bkf-gitleaks.") as config:
+        config.write(CONFIG)
+        config.flush()
+        report = run([program("gitleaks"), *command, "--config", config.name, "--gitleaks-ignore-path", str(root),
+                      "--no-banner", "--log-level", "error", "--redact", "--report-format", "json", "--report-path", "-",
+                      "--exit-code", "0"], root, text=text, errors=GITLEAKS_ERRORS)
+    try:
+        found = json.loads(report or "[]")
+    except ValueError:
+        raise SecurityError("gitleaks gave a report that is not JSON") from None
+    return found if isinstance(found, list) else []
+
+
+def _scan_lines(root: Path, items: list[tuple[str, str, str]]) -> list[Finding]:
+    if not items:
+        return []
+    found = _gitleaks_report(root, ["stdin"], "\n".join(line for _, _, line in items) + "\n")
+    findings: list[Finding] = []
+    for entry in found:
+        if entry["RuleID"] in RULES_PUBLIC_KEYS_MATCH:
+            continue
+        where, shown, _ = items[int(entry["StartLine"]) - 1]
+        findings.append(Finding("credential-shape", where, shown, f"{shown} has the shape of a real credential",
                                 f"replace it at its provider, then {KEEP_OUT}"))
     return findings
 
 
-def _is_key(path: Path) -> bool:
-    if KEY_STORE_NAME.fullmatch(path.name):
-        return path.name != HARMLESS_KEY_STORE
-    if not KEY_NAME.fullmatch(path.name) or path.stat().st_size > LARGEST_KEY:
-        return False
-    return "PRIVATE KEY-----" in _text(path)
+def _scan_files(root: Path, files: list[tuple[str, Path]]) -> list[Finding]:
+    if not files:
+        return []
+    with tempfile.TemporaryDirectory(prefix="bkf-secrets.") as directory:
+        mirror = Path(directory).resolve()
+        for where, path in files:
+            target = mirror / where
+            target.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                shutil.copyfile(path, target)
+            except OSError:
+                continue
+        found = _gitleaks_report(root, ["dir", str(mirror)])
+        findings = []
+        for entry in found:
+            if entry["RuleID"] in RULES_PUBLIC_KEYS_MATCH:
+                continue
+            where = Path(str(entry["File"])).resolve().relative_to(mirror).as_posix()
+            findings.append(Finding(
+                "credential-in-file", where, f"{entry['RuleID']}:{entry['StartLine']}",
+                f"line {entry['StartLine']} has the shape of a credential ({entry['RuleID']})",
+                f"{KEEP_OUT}, then delete it from this file; if it is real, replace it at its provider"))
+    return findings
+
+
+def on_disk(root: Path, settings: Settings, base: str | None) -> list[Finding]:
+    tracked = set(git(root, "ls-files", "-z").split("\0")) - {""}
+    tree = base or ("HEAD" if git(root, "rev-parse", "-q", "--verify", "HEAD", ok=(0, 1)).strip() else None)
+    templates = _template_values(root, tree) if tree else set()
+    findings: list[Finding] = []
+    to_scan: list[tuple[str, str, str]] = []
+    mirrored: list[tuple[str, Path]] = []
+    for path in _files(root):
+        where = path.relative_to(root).as_posix()
+        if is_env_file(path):
+            scanned: list[tuple[str, str]] = []
+            findings += _env_findings(root, settings, where, path, tree or "HEAD", templates, scanned)
+            to_scan += scanned
+        elif KEY_STORE_NAME.fullmatch(path.name) and path.name != HARMLESS_KEY_STORE:
+            findings.append(Finding("key-on-disk", where, path.name, "is a key store kept in the repository folder",
+                                    f"{KEEP_OUT}, then delete this file"))
+        elif path.name == ".npmrc" and NPM_TOKEN.search(_read(path) or ""):
+            findings.append(Finding("credential-in-file", where, "_authToken", "holds a registry token written out",
+                                    "write _authToken=${NPM_TOKEN} and keep the token in the vault"))
+        elif where not in tracked and len(mirrored) < MOST_MIRRORED and not NOT_MIRRORED & set(Path(where).parts[:-1]):
+            try:
+                small = path.stat().st_size <= LARGEST_MIRRORED
+            except OSError:
+                small = False
+            if small:
+                mirrored.append((where, path))
+    return findings + _scan_lines(root, to_scan) + _scan_files(root, mirrored)
 
 
 def in_commits(root: Path, base: str | None) -> list[Finding]:
     if not git(root, "rev-parse", "-q", "--verify", "HEAD", ok=(0, 1)).strip():
         return []
-    command = [program("gitleaks"), "git", "--no-banner", "--log-level", "error", "--redact", "--report-format", "json",
-               "--report-path", "-", "--exit-code", "0"]
-    command += ["--log-opts", f"{base}..HEAD" if base else "HEAD"]
-    report = run([*command, "."], root)
-    return [
-        Finding("credential-in-commit", entry["File"], f"{entry['RuleID']}:{entry['StartLine']}",
-                f"line {entry['StartLine']} of commit {entry['Commit'][:12]} has the shape of a credential ({entry['RuleID']})",
+    span = f"{base}..HEAD" if base else "HEAD"
+    found = _gitleaks_report(root, ["git", "--log-opts", f"{span} --", "."])
+    findings = [
+        Finding("credential-in-commit", str(entry["File"]), f"{str(entry['Commit'])[:12]}:{entry['RuleID']}:{entry['StartLine']}",
+                f"line {entry['StartLine']} of commit {str(entry['Commit'])[:12]} has the shape of a credential ({entry['RuleID']})",
                 "if it is real, replace it at its provider: deleting the line leaves it in the history; if it is not, add its "
                 f"fingerprint to .gitleaksignore: {entry['Fingerprint']}")
-        for entry in json.loads(report or "[]")
+        for entry in found
     ]
+    seen = {finding.path for finding in findings}
+    return findings + [finding for finding in _in_result(root, base) if finding.path not in seen]
+
+
+def _in_result(root: Path, base: str | None) -> list[Finding]:
+    diff = git(root, "diff", "--no-color", "--no-ext-diff", "-U0", "--no-renames", base or EMPTY_TREE, "HEAD", "--")
+    lines = diff.split("\n")
+    files: list[str] = []
+    current = ""
+    for line in lines:
+        if line.startswith("+++ "):
+            current = line[6:] if line.startswith("+++ b/") else ""
+        files.append(current)
+    findings = []
+    for entry in _gitleaks_report(root, ["stdin"], diff):
+        where = files[int(entry["StartLine"]) - 1]
+        if where:
+            findings.append(Finding(
+                "credential-in-commit", where, f"result:{entry['RuleID']}",
+                f"the branch leaves a line with the shape of a credential ({entry['RuleID']}), brought in by a merge",
+                "if it is real, replace it at its provider; if it is not, add the fingerprint that gitleaks git prints "
+                "for it to .gitleaksignore"))
+    return findings

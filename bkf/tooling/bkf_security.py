@@ -82,7 +82,7 @@ def inspect(root: Path, rules: Settings, areas: tuple[str, ...] = AREAS, target:
     base = base_of(root, target)
     always: list[Finding] = []
     if "secrets" in areas:
-        always = security_secrets.on_disk(root, rules) + security_secrets.in_commits(root, None if everything else base)
+        always = security_secrets.on_disk(root, rules, base) + security_secrets.in_commits(root, None if everything else base)
     current = _of_tree(root, snapshot_tree(root), areas)
     before = set(_of_tree(root, base, areas)) if base and current else set()
     found = sorted({*always, *current})

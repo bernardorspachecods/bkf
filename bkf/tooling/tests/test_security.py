@@ -67,7 +67,7 @@ class SecurityFixture(unittest.TestCase):
 
     def disk(self) -> list[tuple[str, str]]:
         return sorted((finding.rule, finding.subject) for finding in
-                      security_secrets.on_disk(self.repo, settings(self.repo)))
+                      security_secrets.on_disk(self.repo, settings(self.repo), bkf_security.base_of(self.repo)))
 
     def tree(self, rule: str) -> list[tuple[str, str]]:
         found = bkf_security.inspect(self.repo, settings(self.repo), ("dependencies", "ci"))
@@ -109,13 +109,13 @@ class EnvironmentFileTests(SecurityFixture):
     def test_a_value_that_is_already_in_git_is_worth_nothing(self) -> None:
         self.write(".env.example", "LOCAL_PASSWORD=short\n")
         self.write("compose.yml", f"password: {RANDOM}\n")
-        self.git("add", "-A")
+        self.commit()
         self.write(".env", f"LOCAL_PASSWORD=short\nOTHER_PASSWORD={RANDOM}\n")
         self.assertEqual(self.disk(), [])
 
     def test_a_changed_value_is_not_covered_by_the_example(self) -> None:
         self.write(".env.example", "LOCAL_PASSWORD=short\n")
-        self.git("add", "-A")
+        self.commit()
         self.write(".env", "LOCAL_PASSWORD=other\n")
         self.assertEqual(self.disk(), [("secret-on-disk", "LOCAL_PASSWORD")])
 
@@ -152,13 +152,139 @@ class EnvironmentFileTests(SecurityFixture):
 
     def test_private_keys_on_disk_are_found_and_certificates_are_not(self) -> None:
         self.write("ios/app.p12", "binary")
-        self.write("server.pem", "-----BEGIN " + "PRIVATE KEY-----\nabc\n")
+        self.write("server.pem", private_key(self.root))
         self.write("ca.pem", "-----BEGIN CERTIFICATE-----\nabc\n")
         self.write("android/debug.keystore", "binary")
-        self.assertEqual(self.disk(), [("key-on-disk", "app.p12"), ("key-on-disk", "server.pem")])
+        self.assertEqual(self.disk(), [("credential-in-file", "private-key:1"), ("key-on-disk", "app.p12")])
+
+
+def private_key(folder: Path) -> str:
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(folder / "id")], check=True)
+    return (folder / "id").read_text()
+
+
+class ReviewedEnvironmentTests(SecurityFixture):
+    def test_a_long_value_and_lines_that_are_not_names_never_reach_the_output(self) -> None:
+        self.write(".env", f"ASSET=/{'q' * 400}\nPRIVATE=-----BEGIN KEY\nq7ZkTailOfTheKey9x==\n-----END KEY\n"
+                           'CERT="abc\\"def\nsecondLineMaterialXyz==\n"\n')
+        code, output = self.run_command("secrets")
+        self.assertEqual(code, 1)
+        self.assertNotIn("q7ZkTail", output)
+        self.assertNotIn("secondLine", output)
+        self.assertNotIn("qqqq", output)
+
+    def test_lines_written_in_other_ways_are_still_judged(self) -> None:
+        cases = {
+            ".env": f"\ufeffSESSION_SECRET={RANDOM}\n",
+            ".env.local": f"# OLD_SECRET={RANDOM}\n",
+            ".env.test": f"API_SECRET: {RANDOM}\n",
+            ".envrc": f'[ -n "$CI" ] || export API_SECRET={RANDOM}\n',
+        }
+        for name, text in cases.items():
+            self.write(name, text)
+        (self.repo / ".env.utf16").write_bytes(f"UTF_SECRET={RANDOM}\n".encode("utf-16"))
+        self.write(".env.dash", f"SESSION-SECRET={RANDOM}\n")
+        found = self.disk()
+        for name in ("SESSION_SECRET", "OLD_SECRET", "API_SECRET", "UTF_SECRET", "line 1"):
+            self.assertIn(("secret-on-disk", name), found)
+        self.assertEqual(len([item for item in found if item[1] == "API_SECRET"]), 2)
+
+    def test_a_line_that_cannot_be_read_is_a_finding(self) -> None:
+        self.write(".env", f'NOTE="http://localhost\nAPI_SECRET={RANDOM}\nnot an assignment\n')
+        self.assertEqual(self.disk(), [("secret-on-disk", "API_SECRET"), ("unreadable-line", "line 1"),
+                                       ("unreadable-line", "line 3")])
+
+    def test_a_local_address_somewhere_in_the_value_does_not_clear_it(self) -> None:
+        self.write(".env", "\n".join([
+            f"MY_SECRET={RANDOM} http://localhost", f'CONFIG={{"url": "http://localhost:3000", "apiKey": "{RANDOM}"}}',
+            f"API_SECRET=https://example.com {RANDOM}", f"API_TOKEN=https://db.example.com;Password={RANDOM}",
+        ]) + "\n")
+        self.assertEqual([name for _, name in self.disk()], ["API_SECRET", "API_TOKEN", "CONFIG", "MY_SECRET"])
+
+    def test_more_names_of_credentials_are_known(self) -> None:
+        self.write(".env", "GMAIL_PASS=abcdefghqrstuvwx\nDB_PASS=correct-horse\nPIN=4829x\nDB_AUTH=12345678x\n")
+        self.assertEqual(len(self.disk()), 4)
+
+    def test_only_what_the_target_branch_committed_proves_a_value_worthless(self) -> None:
+        self.git("switch", "-q", "-c", "task/x")
+        self.write("cfg.js", f'const a = "{RANDOM}"\n')
+        self.git("add", "-A")
+        self.write("app.env", f"SESSION_SECRET={RANDOM}\n")
+        self.git("add", "-f", "app.env")
+        self.commit()
+        self.assertEqual(self.disk(), [("secret-on-disk", "SESSION_SECRET")])
+
+    def test_keys_tokens_and_other_env_names_are_found(self) -> None:
+        key = private_key(self.root)
+        self.write(".gitignore", "*\n")
+        self.write("keys/id_ed25519", key)
+        self.write("service-account.json", json.dumps({"type": "service_account", "private_key": key}))
+        self.write(".npmrc", "//registry.npmjs.org/:_authToken=abcdef0123456789\n")
+        self.write(".env-production", f"API_SECRET={RANDOM}\n")
+        self.write("env.local", f"API_SECRET={RANDOM}\n")
+        found = self.disk()
+        self.assertIn(("credential-in-file", "_authToken"), found)
+        self.assertEqual(len([item for item in found if item[0] == "secret-on-disk"]), 2)
+        self.assertEqual(len([item for item in found if item == ("credential-in-file", "private-key:1")]), 2)
+
+    def test_declarations_do_not_open_more_than_they_say(self) -> None:
+        key = private_key(self.root)
+        self.declare(local=["DB_HOST", "REDIS", "API_URL", "SIGNING"])
+        self.write(".env", "\n".join([
+            "DB_HOST=db.prod.example.com", "REDIS=prod.example.com:6379", "API_URL=https://prod.example.com",
+            f'SIGNING="{key}"', f"PUBLIC_DATABASE_URL=postgres://app:{RANDOM}@db.example.com/x",
+            f"NEXT_PUBLIC_ADMIN_TOKEN={RANDOM}", f"NEXT_PUBLIC_SUPABASE_KEY=sb_secret_{RANDOM}",
+        ]) + "\n")
+        found = dict((name, rule) for rule, name in self.disk())
+        self.assertEqual(found, {
+            "DB_HOST": "local-points-outside", "REDIS": "local-points-outside", "API_URL": "local-points-outside",
+            "SIGNING": "secret-on-disk", "PUBLIC_DATABASE_URL": "public-secret", "NEXT_PUBLIC_ADMIN_TOKEN": "public-secret",
+            "NEXT_PUBLIC_SUPABASE_KEY": "public-secret",
+        })
+
+    def test_an_example_with_empty_or_local_public_values_passes(self) -> None:
+        self.write(".env.example", "NEXT_PUBLIC_SECRET=\nVITE_PASSWORD_MIN_LENGTH=8\n"
+                                   "PUBLIC_PASSWORD_RESET_URL=http://localhost/reset\n")
+        self.git("add", "-A")
+        self.assertEqual(self.disk(), [])
+
+    def test_the_repository_cannot_switch_the_scanner_off(self) -> None:
+        self.write(".gitleaks.toml", '[[rules]]\nid = "nothing"\nregex = "zzzz"\n')
+        self.write(".env", f"PAYMENTS={STRIPE}\n")
+        self.declare(local=["PAYMENTS"])
+        self.assertEqual(self.disk(), [("credential-shape", "PAYMENTS")])
 
 
 class CommitTests(SecurityFixture):
+    def test_a_credential_added_inside_a_merge_commit_is_found(self) -> None:
+        self.git("switch", "-q", "-c", "task/x")
+        self.write("b.txt", "b")
+        self.commit()
+        self.git("switch", "-q", "main")
+        self.write("c.txt", "c")
+        self.commit()
+        self.git("switch", "-q", "task/x")
+        self.git("merge", "-q", "--no-commit", "main")
+        self.write("pay.py", f'key = "{STRIPE}"\n')
+        self.commit()
+        self.assertEqual(self.run_command("secrets")[0], 1)
+
+    def test_a_file_named_like_a_revision_does_not_hide_the_history(self) -> None:
+        self.write("pay.py", f'key = "{STRIPE}"\n')
+        self.commit()
+        self.write("HEAD", "x")
+        self.assertEqual(self.run_command("--all", "secrets")[0], 1)
+
+    def test_each_commit_is_its_own_finding(self) -> None:
+        self.git("switch", "-q", "-c", "task/x")
+        for _ in range(2):
+            self.write("pay.py", f'key = "{STRIPE}"\n')
+            self.commit()
+            self.write("pay.py", "\n")
+            self.commit()
+        found = security_secrets.in_commits(self.repo, "main")
+        self.assertEqual(len({finding.subject for finding in found}), 2)
+
     def test_a_credential_in_a_commit_of_the_branch_is_found_after_it_was_deleted(self) -> None:
         self.git("switch", "-q", "-c", "task/x")
         self.write("pay.py", f'key = "{STRIPE}"\n')
