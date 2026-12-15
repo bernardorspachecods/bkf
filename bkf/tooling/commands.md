@@ -466,14 +466,20 @@ and so through `bkf merge verify`, without declaring anything.
 bkf security [secrets] [dependencies] [ci] [--all] [--target BRANCH] [--staged] [--json]
 ```
 
-- `secrets`: every env file in the folder, those git ignores included, holds only
-  values that prove they are worthless: empty, plain words and numbers under a
-  name that is not a credential's, loopback addresses, a bare origin, a value
-  already committed on the target branch, or a variable the section declares. Key
-  material and logins to another machine fail under any declaration, and so does a
-  line that cannot be read. Files git ignores pass through gitleaks, and so do the
-  commits of the branch and what its merges bring. Values are never printed, and a
-  name that is not a plain variable name is shown as its line number.
+- `secrets`: every env file in the folder, those git ignores included and shell
+  ones such as `.envrc` and `.env.sh`, holds only values that prove they are
+  worthless: empty, booleans and small numbers, plain words under a name that is
+  not a credential's, references to the vault or to other variables, loopback
+  addresses, a bare origin, a value already committed on the target branch in a
+  file other than an env file that is not a template, or a variable the section
+  declares. Only a template git tracks counts as one. Key material and logins to
+  another machine fail under any declaration, and so does a line that cannot be
+  read. Env files and the files git does not track pass whole through gitleaks,
+  and so do the commits of the branch and what its merges bring; a private key is
+  looked for in any of those files up to 1 MB, build folders included, and the
+  output names the larger ones it did not read. A file is read again only when its
+  size or modification time changes. Values are never printed, and a name that is
+  not a plain variable name is shown as its line number.
 - `dependencies`: every manifest with dependencies has its lockfile, each package
   manager waits seven days before it takes a new release, no version floats, no
   script downloads a tool without its version, no locked package is known to be
@@ -483,10 +489,11 @@ bkf security [secrets] [dependencies] [ci] [--all] [--target BRANCH] [--staged] 
 
 Without `--all` it fails only on what the branch brings and on what is on disk;
 what the target branch already had is counted, so turning the check on stops no
-repository. CI and releases run `--all`. The vulnerability list is downloaded
+repository. When it cannot tell the target branch, everything counts as brought by
+the branch, and it says to pass `--target`. CI and releases run `--all`. The vulnerability list is downloaded
 once a day into the [state folder](/INSTALL.md), so the names of the packages
 never leave the machine; when it cannot be updated, the last one is used for up to
-seven days. The
+seven days, with a note that `bkf check` also shows. The
 programs it runs are pinned by version and checksum in
 [security_tools.py](/bkf/tooling/security_tools.py) and installed there on first
 use; changing a version there changes it for every repository. They run with bkf's
@@ -496,7 +503,7 @@ own settings, not the repository's: the only ways to accept a finding are
 What it cannot see: a credential declared `public` that does not have the shape
 of a known credential, files outside the repository folder, vulnerabilities of
 the packages in a `deno.lock`, which osv-scanner cannot read, and `npx` without
-`-y`, which runs a local tool as often as it downloads one.
+`-y`, `bunx` and `npm exec`, which run a local tool as often as they download one.
 
 The section, all of it optional:
 

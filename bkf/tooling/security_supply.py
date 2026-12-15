@@ -38,8 +38,12 @@ LOCKS = {
 BINARY_LOCKS = {"bun.lockb": "run bun install --save-text-lockfile and commit bun.lock instead"}
 SCANNED_LOCKS = {"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "pubspec.lock",
                  "uv.lock", "poetry.lock", "pdm.lock", "Gemfile.lock", "Package.resolved", "requirements.txt"}
+ECOSYSTEMS = {"package-lock.json": "npm", "npm-shrinkwrap.json": "npm", "pnpm-lock.yaml": "npm", "yarn.lock": "npm",
+              "bun.lock": "npm", "pubspec.lock": "Pub", "uv.lock": "PyPI", "poetry.lock": "PyPI", "pdm.lock": "PyPI",
+              "requirements.txt": "PyPI", "Gemfile.lock": "RubyGems", "Package.resolved": "SwiftURL"}
 READ_NAMES = {*LOCKS, *(lock for locks in LOCKS.values() for lock in locks), *SCANNED_LOCKS,
               "bun.lockb", "pnpm-workspace.yaml", ".npmrc", ".yarnrc.yml", "bunfig.toml", "uv.toml", "osv-scanner.toml"}
+LOCK_NAMES = (*SCANNED_LOCKS, "bun.lockb", "deno.lock", "Podfile.lock", "Cargo.lock", "go.sum")
 CI_PATHS = (".github", "action.yml", "action.yaml")
 DEPENDENCY_KEYS = ("dependencies", "devDependencies", "optionalDependencies")
 FLOATING = re.compile(r"\s*(latest|next|canary|\*|x|any|)\s*|\s*>=?\s*[\d.]+\s*|(github:|git\+|git:|https?:)(?!.*#[0-9a-f]{40}$).*",
@@ -47,11 +51,15 @@ FLOATING = re.compile(r"\s*(latest|next|canary|\*|x|any|)\s*|\s*>=?\s*[\d.]+\s*|
 IMPORT_VERSION = re.compile(r"(?:npm|jsr):/?(?:@[^/@]+/)?[^/@]+(?:@([^/]+))?(?:/.*)?")
 EXECUTED = (
     re.compile(r"\bnpx\s+(?:--?[\w-]+\s+)*?(?:-y|--yes)\s+(?:--?[\w-]+\s+)*([@\w][\w./@^~-]*)"),
-    re.compile(r"\b(?:pnpm\s+dlx|yarn\s+dlx|pnpx|bunx|npm\s+exec\s+(?:--?[\w-]+\s+)*--)\s+(?:--?[\w-]+\s+)*([@\w][\w./@^~-]*)"),
-    re.compile(r"\b(?:uvx|pipx\s+run)\s+(?:--?[\w-]+\s+)*([\w][\w.\[\]=<>~-]*)"),
+    re.compile(r"\b(?:pnpm\s+dlx|yarn\s+dlx|pnpx)\s+(?:--?[\w-]+\s+)*([@\w][\w./@^~-]*)"),
     re.compile(r'"npx"\s*,\s*"args"\s*:\s*\[\s*(?:"-[\w-]+"\s*,\s*)*"([@\w][\w./@^~-]*)"'),
+    re.compile(r'"uvx"\s*,\s*"args"\s*:\s*\[\s*(?:"-[\w-]+"\s*,\s*)*"([\w][\w.\[\]=<>~-]*)"'),
 )
-EXECUTED_SEARCH = r"npx|(pnpm|yarn) dlx|pnpx|bunx|npm exec|uvx|pipx run"
+PYTHON_RUN = re.compile(r"(?:^|[;&|(`]|\brun:)[ \t]*(?:-[ \t]+)?[\"']?(?:uvx|pipx[ \t]+run)[ \t]+([^\n;&|)`\"']*)", re.MULTILINE)
+PYTHON_RUN_VALUED = {"--python", "-p", "--from", "--with", "--with-editable", "--index", "--index-url", "--extra-index-url",
+                     "--spec", "--python-version"}
+PYTHON_RUN_SOURCE = {"--from", "--spec"}
+EXECUTED_SEARCH = r"npx|(pnpm|yarn) dlx|pnpx|uvx|pipx run"
 PINNED = re.compile(r"@?[^@]+@[v^~]?\d.*|[\w.-]+(\[[\w,]+\])?==\d.*")
 CI_FIXES = {
     "artipacked": "add persist-credentials: false to the with: of that checkout step, unless a later step pushes with it",
@@ -226,30 +234,49 @@ def manifests(tree: Path) -> list[Finding]:
 
 def executed(root: Path, tree: str) -> list[Finding]:
     found = git(root, "grep", "-zlIE", EXECUTED_SEARCH, tree, "--", ".", ":(exclude,glob)**/*.md",
-                ":(exclude,glob)**/*lock*", ok=(0, 1))
+                *(f":(exclude,glob)**/{lock}" for lock in LOCK_NAMES), ok=(0, 1))
     findings: dict[tuple[str, str], Finding] = {}
     for line in filter(None, found.split("\0")):
         where = line.split(":", 1)[1]
         text = git(root, "show", f"{tree}:{where}")
-        for pattern in EXECUTED:
-            for package in pattern.findall(text):
-                if not PINNED.fullmatch(package):
-                    findings[(where, package)] = Finding(
-                        "unpinned-run", where, package, f"downloads and runs the newest {package} each time",
-                        "name the version, as in tool@1.2.3, or install it as a development dependency")
+        for package in [*(package for pattern in EXECUTED for package in pattern.findall(text)), *_python_runs(text)]:
+            if not PINNED.fullmatch(package):
+                findings[(where, package)] = Finding(
+                    "unpinned-run", where, package, f"downloads and runs the newest {package} each time",
+                    "name the version, as in tool@1.2.3, or install it as a development dependency")
     return list(findings.values())
+
+
+def _python_runs(text: str) -> list[str]:
+    packages = []
+    for arguments in PYTHON_RUN.findall(text):
+        words, source, index = arguments.split(), None, 0
+        while index < len(words) and words[index].startswith("-"):
+            option, _, value = words[index].partition("=")
+            if option in PYTHON_RUN_VALUED and not value:
+                index += 1
+                value = words[index] if index < len(words) else ""
+            if option in PYTHON_RUN_SOURCE:
+                source = value
+            index += 1
+        if source or index < len(words):
+            packages.append(source or words[index])
+    return packages
 
 
 def _database() -> Path:
     return Path(bkf_store.store_dir()) / "osv"
 
 
-def _stamps(folder: Path, locks: list[Path]) -> list[Path]:
-    return [folder / f"fetched-{name}" for name in sorted({lock.name for lock in locks})]
+def _lists(database: Path, locks: list[Path]) -> list[Path]:
+    return [database / "osv-scalibr" / ecosystem / "all.zip" for ecosystem in sorted({ECOSYSTEMS[lock.name] for lock in locks})]
 
 
-def _is_fresh(stamp: Path) -> bool:
-    return stamp.is_file() and time.time() - stamp.stat().st_mtime < DATABASE_AGE
+def _age(path: Path) -> float | None:
+    try:
+        return time.time() - path.stat().st_mtime
+    except OSError:
+        return None
 
 
 def vulnerabilities(tree: Path) -> list[Finding]:
@@ -265,12 +292,13 @@ def vulnerabilities(tree: Path) -> list[Finding]:
     config.write_text("")
     command = [program("osv-scanner"), "scan", "source", "--offline-vulnerabilities", "--no-resolve", "--config", str(config),
                "--format", "json", "--allow-no-lockfiles"]
-    stamps = _stamps(database, locks)
     for lock in locks:
         command += ["--lockfile", str(lock)]
     environ = {**os.environ, "OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY": str(database)}
+    lists = _lists(database, locks)
+    ages = [_age(path) for path in lists]
     report = None
-    if all(_is_fresh(stamp) for stamp in stamps):
+    if all(age is not None and age < DATABASE_AGE for age in ages):
         try:
             report = run(command, tree, ok=(0, 1), environ=environ, timeout=DATABASE_TIMEOUT)
         except SecurityError:
@@ -279,13 +307,16 @@ def vulnerabilities(tree: Path) -> list[Finding]:
         try:
             report = run([*command, "--download-offline-databases"], tree, ok=(0, 1), environ=environ,
                          timeout=DATABASE_TIMEOUT)
-            for stamp in stamps:
-                stamp.touch()
+            for path in lists:
+                if path.is_file():
+                    os.utime(path)
         except SecurityError as error:
-            if not all(stamp.is_file() and time.time() - stamp.stat().st_mtime < STALE_AFTER for stamp in stamps):
+            if any(age is None or age >= STALE_AFTER for age in ages):
                 raise SecurityError(f"the list of known vulnerabilities is missing or over {STALE_AFTER // DAY_SECONDS} "
                                     f"days old and cannot be updated ({error}): run bkf security with network access") from None
-            print(f"The list of known vulnerabilities could not be updated, so the last one is used: {error}", file=sys.stderr)
+            oldest = max(age for age in ages if age is not None) / DAY_SECONDS  # type: ignore[type-var]
+            print(f"Note: the list of known vulnerabilities could not be updated, so one from {oldest:.0f} days ago is "
+                  f"used: {error}", file=sys.stderr)
             report = run(command, tree, ok=(0, 1), environ=environ, timeout=DATABASE_TIMEOUT)
     return _read_vulnerabilities(tree, json.loads(report or "{}"))
 

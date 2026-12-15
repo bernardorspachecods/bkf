@@ -30,6 +30,8 @@ class Report:
     new: list[Finding]
     old: list[Finding]
     accepted: list[Finding]
+    unknown_target: bool = False
+    notes: tuple[str, ...] = ()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -52,7 +54,7 @@ def _merge_base(root: Path, head: str, tip: str) -> str | None:
     return found.stdout.strip() or None
 
 
-def base_of(root: Path, target: str | None = None) -> str:
+def base_of(root: Path, target: str | None = None) -> str | None:
     head = merge_git.head_of(root)
     if head is None:
         raise SecurityError("the repository has no commit yet: commit something, then run it again")
@@ -60,7 +62,7 @@ def base_of(root: Path, target: str | None = None) -> str:
     try:
         target = target or merge_git.detect_target(root)
     except merge_git.GitError:
-        return head
+        return head if merge_git.branch_of(root) in ("main", "master") else None
     local = merge_git.ref_sha(root, f"refs/heads/{target}")
     remote = merge_git.ref_sha(root, f"refs/remotes/origin/{target}")
     if named and local is None and remote is None:
@@ -95,16 +97,18 @@ def inspect(root: Path, rules: Settings, areas: tuple[str, ...] = AREAS, target:
             everything: bool = False, staged: bool = False) -> Report:
     base = base_of(root, target)
     always: list[Finding] = []
+    notes: list[str] = []
     if "secrets" in areas:
         scanned = security_secrets.in_staged(root) if staged else security_secrets.in_commits(root, None if everything else base)
-        always = security_secrets.on_disk(root, rules, base) + scanned
+        always = security_secrets.on_disk(root, rules, base, notes) + scanned
     tree_areas = tuple(area for area in areas if area != "secrets")
     current = _of_tree(root, snapshot_tree(root), tree_areas) if tree_areas else []
-    before = set(_of_tree(root, base, tree_areas)) if current else set()
+    before = set(_of_tree(root, base, tree_areas)) if current and base else set()
     found = sorted({*always, *current})
     accepted = [finding for finding in found if rules.allows(finding)]
     old = [finding for finding in found if finding in before and finding not in accepted]
-    return Report([finding for finding in found if finding not in before and finding not in accepted], old, accepted)
+    return Report([finding for finding in found if finding not in before and finding not in accepted], old, accepted,
+                  base is None, tuple(notes))
 
 
 def show(findings: list[Finding]) -> None:
@@ -123,6 +127,10 @@ def show(findings: list[Finding]) -> None:
 
 def report(found: Report, everything: bool) -> int:
     failing = sorted([*found.new, *found.old]) if everything else found.new
+    if found.unknown_target and not everything:
+        print("No target branch was found, so everything counts as brought by this branch: pass --target BRANCH.")
+    for note in found.notes:
+        print(f"Note: {note}.")
     show(failing)
     if found.old and not everything:
         print(f"\n{len(found.old)} more were already on the target branch; bkf security --all shows them.")
@@ -154,7 +162,7 @@ def main(argv: list[str] | None = None, directory: str | Path | None = None) -> 
         return EXIT_REFUSED
     if args.json:
         print(json.dumps({key: [dataclasses.asdict(finding) for finding in getattr(found, key)]
-                          for key in ("new", "old", "accepted")}, indent=2))
+                          for key in ("new", "old", "accepted")} | {"notes": list(found.notes)}, indent=2))
         return EXIT_RED if found.new or (args.all and found.old) else EXIT_OK
     return report(found, args.all)
 

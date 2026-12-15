@@ -31,6 +31,7 @@ SHOWN_FILES = 5
 FAILURE_LINES = 60
 MOST_JOBS = 6
 SECURITY_TIMEOUT = 1200
+NOTE = "Note: "
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 
 
@@ -188,7 +189,18 @@ def _settle(plan: Plan, store: Store, result: Result) -> Result:
     store.record({"at": int(time.time()), "step": result.step.name, "seconds": round(result.seconds, 1),
                   "status": result.status})
     print(f"{'ok' if result.status == PASSED else 'FAILED':<10} {result.step.name} ({result.seconds:.0f}s)", flush=True)
+    if result.step.name.startswith(check_plan.OWN_PREFIX):
+        for note in _notes(result.log):
+            print(f"           {note}", flush=True)
     return result
+
+
+def _notes(log: Path) -> list[str]:
+    try:
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    return [line for line in lines if line.startswith(NOTE)]
 
 
 def _some(names: tuple[str, ...]) -> str:

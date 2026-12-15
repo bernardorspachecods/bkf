@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import functools
 import hashlib
 import io
 import json
@@ -20,10 +21,20 @@ import security_supply
 import security_tools
 from security_rules import Finding, SecurityError, settings
 
-REAL_PROGRAMS = {name: security_tools.program(name) for name in ("gitleaks", "zizmor")}
+REAL_STATE = {key: os.environ.get(key) for key in ("BKF_STATE_DIR", "XDG_STATE_HOME")}
 GIT_IDENTITY = ["-c", "user.email=security@example.invalid", "-c", "user.name=test", "-c", "commit.gpgsign=false"]
 RANDOM = hashlib.sha256(b"not a real secret").hexdigest()
 STRIPE = "sk_" + "live_" + hashlib.sha256(b"not a real key").hexdigest()[:40]
+
+
+@functools.cache
+def real_program(name: str) -> str:
+    with patch.dict(os.environ):
+        for key, value in REAL_STATE.items():
+            os.environ.pop(key, None)
+            if value is not None:
+                os.environ[key] = value
+        return security_tools.program(name)
 
 
 def jwt(**claims: str) -> str:
@@ -40,8 +51,8 @@ class SecurityFixture(unittest.TestCase):
         self.repo.mkdir()
         for patcher in (
             patch.dict(os.environ, {"BKF_STATE_DIR": str(self.root / "state")}),
-            patch.object(security_secrets, "program", REAL_PROGRAMS.__getitem__),
-            patch.object(security_supply, "program", REAL_PROGRAMS.__getitem__),
+            patch.object(security_secrets, "program", real_program),
+            patch.object(security_supply, "program", real_program),
             patch.object(security_supply, "vulnerabilities", lambda tree: []),
         ):
             patcher.start()
@@ -484,7 +495,17 @@ class ReviewedTreeTests(SecurityFixture):
         self.assertIn(("no-lockfile", "Cargo.toml"), found)
         self.assertIn(("no-release-age", "py/uv.lock"), found)
         self.assertEqual(sorted(subject for subject in (f.subject for f in security_supply.executed(self.repo, self.snapshot()))),
-                         ["black", "cowsay", "ruff"])
+                         ["black", "ruff"])
+
+    def test_a_python_runner_counts_only_where_it_runs_and_reads_its_options(self) -> None:
+        uvx, bunx, npm = "uv" + "x", "bun" + "x", "npm" + " exec"
+        self.write("run.sh", f"{uvx} --python 3.12 ruff@0.5.0 check\n{uvx} --from black==24.1.0 black .\n"
+                             f"{uvx} --python=3.12 mypy\n{bunx} prisma generate\n{npm} -- eslint .\nlock() {{ :; }}\n")
+        self.write("tool.py", f'print("run it with {uvx} ruff")\n')
+        self.write("lock.sh", f"{uvx} cowsay\n")
+        self.write(".mcp.json", json.dumps({"mcpServers": {"x": {"command": uvx, "args": ["mcp-server-fetch"]}}}))
+        self.assertEqual(sorted((f.path, f.subject) for f in security_supply.executed(self.repo, self.snapshot())),
+                         [(".mcp.json", "mcp-server-fetch"), ("lock.sh", "cowsay"), ("run.sh", "mypy")])
 
     def snapshot(self) -> str:
         from unit_diffbase import snapshot_tree
@@ -516,7 +537,7 @@ class BaseTests(SecurityFixture):
         self.assertIn("commit", output.getvalue())
 
 
-class VulnerabilityTests(unittest.TestCase):
+class ReviewedVulnerabilityTests(unittest.TestCase):
     def test_a_malicious_package_always_fails_and_a_critical_one_without_a_fix_too(self) -> None:
         report = {"results": [{"source": {"path": "/tree/package-lock.json"}, "packages": [
             {"package": {"name": "evil", "version": "1.0.0"},
@@ -549,8 +570,8 @@ class VulnerabilityTests(unittest.TestCase):
             tree = Path(directory) / "tree"
             tree.mkdir()
             (tree / "uv.lock").write_text("")
-            (Path(directory) / "osv").mkdir()
-            (Path(directory) / "osv/fetched-uv.lock").touch()
+            (Path(directory) / "osv/osv-scalibr/PyPI").mkdir(parents=True)
+            (Path(directory) / "osv/osv-scalibr/PyPI/all.zip").touch()
             calls: list[list[str]] = []
 
             def scan(command: list[str], *_: object, **__: object) -> str:
@@ -598,14 +619,17 @@ class VulnerabilityTests(unittest.TestCase):
                     raise SecurityError("no network")
                 return "{}"
 
+            told = io.StringIO()
             with patch.object(security_supply, "run", offline), \
-                    patch.object(security_supply, "program", lambda name: name), contextlib.redirect_stderr(io.StringIO()):
+                    patch.object(security_supply, "program", lambda name: name), contextlib.redirect_stderr(told):
                 with self.assertRaises(SecurityError):
                     security_supply.vulnerabilities(tree)
-                stamp = Path(directory) / "osv/fetched-uv.lock"
+                stamp = Path(directory) / "osv/osv-scalibr/PyPI/all.zip"
+                stamp.parent.mkdir(parents=True)
                 stamp.touch()
                 os.utime(stamp, (time.time() - 3 * 86_400,) * 2)
                 self.assertEqual(security_supply.vulnerabilities(tree), [])
+                self.assertIn("Note: the list of known vulnerabilities could not be updated, so one from 3 days ago", told.getvalue())
                 os.utime(stamp, (0, 0))
                 with self.assertRaisesRegex(SecurityError, "network access"):
                     security_supply.vulnerabilities(tree)
@@ -686,7 +710,8 @@ class CheckTests(SecurityFixture):
         super().setUp()
         tools = self.root / "state" / "tools"
         tools.mkdir(parents=True)
-        for name, path in REAL_PROGRAMS.items():
+        for name in ("gitleaks", "zizmor"):
+            path = real_program(name)
             (tools / Path(path).name).symlink_to(path)
 
     def test_a_repository_that_declares_nothing_is_checked(self) -> None:
@@ -724,3 +749,140 @@ class CheckTests(SecurityFixture):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SecondReviewTests(SecurityFixture):
+    def found(self) -> dict[str, str]:
+        return {subject: rule for rule, subject in self.disk()}
+
+    def test_without_a_target_everything_the_branch_has_counts_and_it_says_so(self) -> None:
+        self.git("branch", "-m", "develop")
+        self.git("switch", "-q", "-c", "f")
+        self.write("pay.py", f'key = "{STRIPE}"\n')
+        self.commit()
+        code, output = self.run_command("secrets")
+        self.assertEqual(code, 1)
+        self.assertIn("pass --target BRANCH", output)
+
+    def test_an_envrc_is_read_with_or_without_export_and_its_paths_pass(self) -> None:
+        self.write(".envrc", f'set -a\nAPI_SECRET={RANDOM}\nexport PATH="$PWD/bin:$PATH"\nexport GOPATH="$HOME/go"\n'
+                             'export API_TOKEN="$(op read op://vault/item/token)"\nlocal A=1 B=2\n')
+        self.write(".env.sh", f"export OTHER_SECRET={RANDOM}\n")
+        self.assertEqual(self.found(), {"API_SECRET": "secret-on-disk", "OTHER_SECRET": "secret-on-disk"})
+
+    def test_an_env_file_that_is_a_link_is_read(self) -> None:
+        self.write("shared/vals.txt", f"API_SECRET={RANDOM}\n")
+        (self.repo / ".env").symlink_to("shared/vals.txt")
+        (self.repo / ".env.local").symlink_to("missing.txt")
+        self.assertIn(("secret-on-disk", "API_SECRET"), self.disk())
+
+    def test_a_private_key_is_found_in_build_folders_and_large_files_and_what_is_skipped_is_said(self) -> None:
+        key = private_key(self.root)
+        self.write(".gitignore", "dist/\nbig/\nhuge.bin\n")
+        self.write("dist/signing.key", key)
+        self.write("big/notes.txt", "x" * 300_000 + "\n" + key)
+        self.write("huge.bin", "x" * 1_100_000)
+        notes: list[str] = []
+        found = security_secrets.on_disk(self.repo, settings(self.repo), bkf_security.base_of(self.repo), notes)
+        self.assertEqual(sorted((f.rule, f.path) for f in found), [("key-on-disk", "big/notes.txt"),
+                                                                    ("key-on-disk", "dist/signing.key")])
+        self.assertEqual(len(notes), 1)
+        self.assertIn("huge.bin", notes[0])
+
+    def test_files_that_did_not_change_are_not_read_again(self) -> None:
+        self.write(".gitignore", "data/\n")
+        self.write("data/a.txt", f'k = "{STRIPE}"\n')
+        self.write("data/b.txt", "nothing\n")
+        scanned: list[list[str]] = []
+        original = security_secrets._scan_files
+
+        def counting(root: Path, files: list[tuple[str, Path]]) -> dict[str, list[dict[str, object]]]:
+            scanned.append(sorted(where for where, _ in files))
+            return original(root, files)
+
+        with patch.object(security_secrets, "_scan_files", counting):
+            first = self.disk()
+            second = self.disk()
+            self.write("data/b.txt", f'k = "{STRIPE}"\n')
+            third = self.disk()
+        self.assertEqual(first, second)
+        self.assertEqual(len(third), 2)
+        self.assertEqual(scanned, [["data/a.txt", "data/b.txt"], [], ["data/b.txt"]])
+
+    def test_a_password_on_a_private_address_is_not_harmless_and_on_loopback_it_is(self) -> None:
+        self.write(".env", "DATABASE_URL=postgres://admin:Sup3rSecretPw@192.168.1.20:5432/prod\n"
+                           "LOCAL_URL=postgres://postgres:postgres@localhost:5432/app\n"
+                           "API_SECRET=x://" + RANDOM + "\nAPI_HOST=http://192.168.1.20:8080\n")
+        self.assertEqual(self.found(), {"DATABASE_URL": "secret-on-disk", "API_SECRET": "secret-on-disk"})
+
+    def test_a_template_counts_only_when_git_tracks_it_and_it_is_scanned_for_shapes(self) -> None:
+        self.write(".gitignore", ".env.defaults\n")
+        self.write(".env.defaults", f"API_SECRET={RANDOM}\n")
+        self.write(".env.example", f"PAY={STRIPE}\n")
+        self.git("add", ".env.example")
+        self.assertEqual(self.found(), {"API_SECRET": "secret-on-disk", "PAY": "credential-shape"})
+
+    def test_an_env_file_committed_on_the_target_does_not_prove_its_own_values(self) -> None:
+        self.write(".env", "DB_PASSWORD=Tr0ub4dor&3-long\n")
+        self.git("add", "-f", ".env")
+        self.commit()
+        self.assertEqual(self.found(), {"DB_PASSWORD": "secret-on-disk"})
+
+    def test_a_comment_never_opens_a_value_and_a_key_without_its_end_cannot_be_read(self) -> None:
+        self.declare(local=["SIGNING"])
+        self.write(".env", f'# VITE_OLD="abc\nAPI_SECRET={RANDOM}\nAPP_NAME="care"\n')
+        self.write(".env.local", f"SIGNING=-----BEGIN\nOTHER_SECRET={RANDOM}\n")
+        self.assertEqual(self.disk(), [("secret-on-disk", "API_SECRET"), ("unreadable-line", "line 1")])
+
+    def test_an_ordinary_env_file_passes(self) -> None:
+        self.write(".env", "\n".join([
+            "AUTH_ENABLED=true", "SKIP_AUTH=false", "COOKIE_SECURE=false", "SESSION_DRIVER=file", "SESSION_TIMEOUT=3600",
+            "AUTH_PROVIDER=github", "PINNED_ONLY=1", "CORS_ORIGINS=http://localhost:3000,http://localhost:5173",
+            "DATABASE_URL=postgres://${DB_USER}:${DB_PASS}@localhost:5432/app", "API_KEY=op://Private/stripe/key",
+            "DB_PASSWORD=${VAULT_DB_PASSWORD}", "AWS_PROFILE", "# PORT=3000 (default)", "# LOG_LEVEL=debug|info|warn",
+            "APP_NAME=MyApp", "AWS_REGION=eu-west-1", "TZ=Europe/Lisbon", "DB_NAME=app_v2", "LOG_LEVEL=Info",
+        ]) + "\n")
+        self.assertEqual(self.disk(), [])
+
+    def test_a_code_under_a_sensitive_name_still_fails(self) -> None:
+        self.write(".env", "UNLOCK_PIN=4829\nADMIN_OTP=123456\nDB_PW=horsebattery\n")
+        self.assertEqual(sorted(self.found()), ["ADMIN_OTP", "DB_PW", "UNLOCK_PIN"])
+
+    def test_placeholders_and_declared_public_tokens_are_not_secrets(self) -> None:
+        self.declare(public=["NEXT_PUBLIC_MAPBOX_TOKEN"])
+        self.write(".env.example", "VITE_API_TOKEN=your_token_here\nNEXT_PUBLIC_POSTHOG_TOKEN=phc_your_project_token\n"
+                                   "DATABASE_URL=mongodb+srv://<user>:<password>@cluster0.mongodb.net\n"
+                                   "PG=postgres://app:${DB_PASSWORD}@db.example.com\n")
+        self.git("add", "-A")
+        self.write(".env", "NEXT_PUBLIC_MAPBOX_TOKEN=" + "pk." + "eyJ1IjoiYSJ9.abcdef\n")
+        self.assertEqual(self.disk(), [])
+
+    def test_a_registry_token_is_found_written_out_but_not_as_a_reference(self) -> None:
+        self.write(".npmrc", '//registry.npmjs.org/:_authToken="${NPM_TOKEN}"\n')
+        self.assertEqual(self.disk(), [])
+        self.write(".npmrc", "_auth" + "=" + base64.b64encode(b"user:not-a-password").decode() + "\n")
+        self.assertEqual(self.disk(), [("credential-in-file", "_authToken")])
+
+    def test_a_copy_of_an_env_file_is_still_one(self) -> None:
+        self.write(".env.local copy", f"API_SECRET={RANDOM}\n")
+        self.write(".env_local", f"API_SECRET={RANDOM}\n")
+        self.assertEqual(len(self.disk()), 2)
+
+    def test_a_credential_in_a_comment_or_after_a_value_is_found(self) -> None:
+        self.write(".env", f"# old key {STRIPE}\nPORT=3000 # {STRIPE}\n")
+        self.assertEqual(self.disk(), [("credential-shape", "PORT"), ("credential-shape", "line 1")])
+
+    def test_a_secrets_file_kept_aside_is_scanned_with_every_rule(self) -> None:
+        self.write(".gitignore", "secrets.json\nterraform.tfvars\n")
+        self.write("secrets.json", json.dumps({"apiKey": RANDOM, "client_secret": RANDOM[::-1]}))
+        self.assertTrue(all(rule == "credential-in-file" for rule, _ in self.disk()))
+        self.assertTrue(self.disk())
+
+
+class CheckNoteTests(unittest.TestCase):
+    def test_notes_of_the_steps_bkf_adds_are_read_from_their_log(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "bkf-dependencies.log"
+            log.write_text("Nothing to fix.\nNote: the list of known vulnerabilities could not be updated\n")
+            self.assertEqual(bkf_check._notes(log), ["Note: the list of known vulnerabilities could not be updated"])
+            self.assertEqual(bkf_check._notes(Path(directory) / "missing.log"), [])
