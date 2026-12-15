@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import tempfile
+import tomllib
 from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -18,6 +19,24 @@ from security_tools import program
 
 GITLEAKS_ERRORS = re.compile(r"\bERR\b|fatal:")
 CONFIG = "[extend]\nuseDefault = true\n"
+ALLOWLIST_KEYS = ("description", "paths", "regexes", "commits", "stopwords", "regexTarget", "condition")
+
+
+def gitleaks_config(root: Path) -> str:
+    try:
+        repository = tomllib.loads((root / ".gitleaks.toml").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return CONFIG
+    except (OSError, ValueError) as error:
+        raise SecurityError(f".gitleaks.toml cannot be read ({error}): fix it or delete it") from None
+    lists = repository.get("allowlists", [])
+    lists = [*(lists if isinstance(lists, list) else []), *([repository["allowlist"]] if isinstance(repository.get("allowlist"), dict) else [])]
+    text = CONFIG
+    for entry in lists:
+        if not isinstance(entry, dict):
+            continue
+        text += "\n[[allowlists]]\n" + "".join(f"{key} = {json.dumps(entry[key])}\n" for key in ALLOWLIST_KEYS if key in entry)
+    return text
 
 ENV_NAME = re.compile(r"\.env([.-][\w.-]+)?|env\.local|[\w.-]+\.env|\.envrc|\.dev\.vars([.-][\w.-]+)?")
 CODE_NAME = re.compile(r".*\.(js|mjs|cjs|ts|mts|tsx|jsx|py|json|ya?ml|toml|md|sh|go|rb|swift|dart|kt|java|php|lock)")
@@ -335,7 +354,7 @@ def _env_findings(root: Path, settings: Settings, where: str, path: Path, tree: 
 
 def _gitleaks_report(root: Path, command: list[str], text: str | None = None) -> list[dict[str, object]]:
     with tempfile.NamedTemporaryFile("w", suffix=".toml", prefix="bkf-gitleaks.") as config:
-        config.write(CONFIG)
+        config.write(gitleaks_config(root))
         config.flush()
         report = run([program("gitleaks"), *command, "--config", config.name, "--gitleaks-ignore-path", str(root),
                       "--no-banner", "--log-level", "error", "--redact", "--report-format", "json", "--report-path", "-",
@@ -440,22 +459,49 @@ def in_commits(root: Path, base: str | None) -> list[Finding]:
     return findings + [finding for finding in _in_result(root, base) if finding.path not in seen]
 
 
+def _allowed_paths(root: Path) -> list[re.Pattern[str]]:
+    patterns: list[re.Pattern[str]] = []
+    for block in gitleaks_config(root).split("[[allowlists]]")[1:]:
+        for line in block.splitlines():
+            if line.startswith("paths = "):
+                patterns += [re.compile(item) for item in json.loads(line[len("paths = "):])]
+    return patterns
+
+
+def _ignored_files(root: Path) -> set[tuple[str, str]]:
+    try:
+        lines = (root / ".gitleaksignore").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return set()
+    parts = [line.strip().split(":") for line in lines if line.strip() and not line.startswith("#")]
+    return {(part[-3], part[-2]) for part in parts if len(part) >= 3}
+
+
 def _in_result(root: Path, base: str | None) -> list[Finding]:
-    diff = git(root, "diff", "--no-color", "--no-ext-diff", "-U0", "--no-renames", base or EMPTY_TREE, "HEAD", "--")
-    lines = diff.split("\n")
-    files: list[str] = []
-    current = ""
-    for line in lines:
-        if line.startswith("+++ "):
-            current = line[6:] if line.startswith("+++ b/") else ""
-        files.append(current)
+    span = f"{base}..HEAD" if base else "HEAD"
+    merges = git(root, "rev-list", "--merges", span, "--").split()
+    allowed = _allowed_paths(root)
+    ignored = _ignored_files(root)
     findings = []
-    for entry in _gitleaks_report(root, ["stdin"], diff):
-        where = files[int(entry["StartLine"]) - 1]
-        if where:
-            findings.append(Finding(
-                "credential-in-commit", where, f"result:{entry['RuleID']}",
-                f"the branch leaves a line with the shape of a credential ({entry['RuleID']}), brought in by a merge",
-                "if it is real, replace it at its provider; if it is not, add the fingerprint that gitleaks git prints "
-                "for it to .gitleaksignore"))
+    for merge in merges:
+        parents = git(root, "rev-list", "--parents", "-n", "1", merge).split()[1:]
+        touched = set.intersection(*(set(git(root, "diff", "--name-only", "-z", parent, merge, "--").split("\0")) - {""}
+                                     for parent in parents))
+        touched = {name for name in touched if not any(pattern.search(name) for pattern in allowed)}
+        if not touched:
+            continue
+        diff = git(root, "diff", "--no-color", "--no-ext-diff", "-U0", "--no-renames", parents[0], merge, "--", *sorted(touched))
+        files: list[str] = []
+        current = ""
+        for line in diff.split("\n"):
+            if line.startswith("+++ "):
+                current = line[6:] if line.startswith("+++ b/") else ""
+            files.append(current)
+        for entry in _gitleaks_report(root, ["stdin"], diff):
+            where = files[int(entry["StartLine"]) - 1]
+            if where and (where, str(entry["RuleID"])) not in ignored:
+                findings.append(Finding(
+                    "credential-in-commit", where, f"{merge[:12]}:{entry['RuleID']}",
+                    f"merge commit {merge[:12]} brings a line with the shape of a credential ({entry['RuleID']})",
+                    "if it is real, replace it at its provider; if it is not, add the file to an allowlist of .gitleaks.toml"))
     return findings

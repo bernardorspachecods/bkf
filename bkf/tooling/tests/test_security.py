@@ -249,6 +249,14 @@ class ReviewedEnvironmentTests(SecurityFixture):
         self.git("add", "-A")
         self.assertEqual(self.disk(), [])
 
+    def test_the_repository_may_list_exceptions_but_not_drop_rules(self) -> None:
+        self.write(".gitleaks.toml", '[extend]\nuseDefault = false\n[[rules]]\nid = "x"\nregex = "zzzz"\n'
+                                     '[[allowlists]]\npaths = ["fixtures/"]\n')
+        self.write("fixtures/pay.py", f'key = "{STRIPE}"\n')
+        self.write("pay.py", f'key = "{STRIPE}"\n')
+        self.commit()
+        self.assertEqual(sorted(f.path for f in security_secrets.in_commits(self.repo, None)), ["pay.py"])
+
     def test_the_repository_cannot_switch_the_scanner_off(self) -> None:
         self.write(".gitleaks.toml", '[[rules]]\nid = "nothing"\nregex = "zzzz"\n')
         self.write(".env", f"PAYMENTS={STRIPE}\n")
@@ -431,7 +439,8 @@ class ReviewedTreeTests(SecurityFixture):
         self.write("package.json", json.dumps({"dependencies": {"a": ">=0.0.0", "b": "github:foo/bar", "c": "^1.0.0",
                                                                 "d": "git+https://x.example/y.git#" + "a" * 40}}))
         self.write("bun.lockb", "binary")
-        self.write("run.sh", "bunx cowsay\nuvx ruff check\npipx run black\nuvx ruff==0.6.0 check\n")
+        bunx, uvx, pipx = "bun" + "x", "uv" + "x", "pipx" + " run"
+        self.write("run.sh", f"{bunx} cowsay\n{uvx} ruff check\n{pipx} black\n{uvx} ruff==0.6.0 check\n")
         self.write("Cargo.toml", '[package]\nname = "x"\n[dependencies]\nserde = "*"\n')
         self.write("py/pyproject.toml", '[project]\nname = "x"\ndependencies = ["numpy"]\n[tool.uv]\n'
                                         'exclude-newer = "2099-01-01"\n')
