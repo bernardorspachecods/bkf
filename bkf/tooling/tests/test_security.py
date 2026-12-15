@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -393,6 +394,134 @@ class DependencyTests(SecurityFixture):
         self.assertEqual(self.run_command("dependencies")[0], 2)
 
 
+class ReviewedTreeTests(SecurityFixture):
+    def test_swapping_an_action_for_another_is_new_and_adding_one_before_it_is_not(self) -> None:
+        workflow = "on: push\npermissions: {{}}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n{steps}"
+        self.write(".github/workflows/ci.yml", workflow.format(steps="      - uses: someone/action@v1\n"))
+        self.commit()
+        self.git("switch", "-q", "-c", "task/x")
+        pinned = "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n" \
+                 "        with:\n          persist-credentials: false\n"
+        self.write(".github/workflows/ci.yml", workflow.format(steps=pinned + "      - uses: someone/action@v1\n"))
+        self.assertEqual(self.run_command("ci")[0], 0)
+        self.write(".github/workflows/ci.yml", workflow.format(steps="      - uses: evil/steal@main\n"))
+        self.assertEqual(self.run_command("ci")[0], 1)
+
+    def test_the_repository_cannot_hide_files_or_switch_the_checks_off(self) -> None:
+        npx = "np" + "x"
+        self.write(".gitattributes", "/.github export-ignore\npackage.json export-ignore\n")
+        self.write(".github/zizmor.yml", "rules:\n  unpinned-uses:\n    disable: true\n")
+        self.write(".github/workflows/ci.yml", "on: push\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n"
+                                               "    steps:\n      - uses: evil/a@main\n")
+        self.package_json(a="latest")
+        self.write("notas/configuração.sh", f"{npx} -y cowsay\n")
+        self.write("link", "x")
+        (self.repo / "hosts").symlink_to("/etc/hosts")
+        rules = {rule for rule, _ in self.tree_rules()}
+        self.assertTrue({"ci-unpinned-uses", "floating-version", "unpinned-run"} <= rules, rules)
+
+    def package_json(self, **dependencies: str) -> None:
+        self.write("package.json", json.dumps({"dependencies": dependencies}))
+
+    def tree_rules(self) -> list[tuple[str, str]]:
+        found = bkf_security.inspect(self.repo, settings(self.repo), ("dependencies", "ci"))
+        return [(finding.rule, finding.path) for finding in [*found.new, *found.old]]
+
+    def test_more_floating_versions_tools_and_lockfiles_are_found(self) -> None:
+        self.write("package.json", json.dumps({"dependencies": {"a": ">=0.0.0", "b": "github:foo/bar", "c": "^1.0.0",
+                                                                "d": "git+https://x.example/y.git#" + "a" * 40}}))
+        self.write("bun.lockb", "binary")
+        self.write("run.sh", "bunx cowsay\nuvx ruff check\npipx run black\nuvx ruff==0.6.0 check\n")
+        self.write("Cargo.toml", '[package]\nname = "x"\n[dependencies]\nserde = "*"\n')
+        self.write("py/pyproject.toml", '[project]\nname = "x"\ndependencies = ["numpy"]\n[tool.uv]\n'
+                                        'exclude-newer = "2099-01-01"\n')
+        self.write("py/uv.lock", "")
+        found = self.tree_rules()
+        self.assertEqual(sorted(path for rule, path in found if rule == "floating-version"),
+                         ["Cargo.toml", "package.json", "package.json"])
+        self.assertIn(("binary-lockfile", "bun.lockb"), found)
+        self.assertIn(("no-lockfile", "Cargo.toml"), found)
+        self.assertIn(("no-release-age", "py/uv.lock"), found)
+        self.assertEqual(sorted(subject for subject in (f.subject for f in security_supply.executed(self.repo, self.snapshot()))),
+                         ["black", "cowsay", "ruff"])
+
+    def snapshot(self) -> str:
+        from unit_diffbase import snapshot_tree
+        return snapshot_tree(self.repo)
+
+
+class BaseTests(SecurityFixture):
+    def test_on_the_target_without_origin_nothing_old_fails(self) -> None:
+        self.write("package.json", json.dumps({"dependencies": {"a": "latest"}}))
+        self.write("package-lock.json", "{}")
+        self.write(".npmrc", "min-release-age=7\n")
+        self.commit()
+        self.assertEqual(self.run_command("dependencies")[0], 0)
+        self.assertEqual(self.run_command("--all", "dependencies")[0], 1)
+
+    def test_a_target_that_does_not_exist_is_refused(self) -> None:
+        code, output = self.run_command("--target", "mian", "dependencies")
+        self.assertEqual(code, 2)
+        self.assertIn("mian", output)
+
+    def test_a_repository_without_commits_is_told_what_to_do(self) -> None:
+        empty = self.root / "empty"
+        empty.mkdir()
+        subprocess.run(["git", "-C", str(empty), "init", "-q"], check=True)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            code = bkf_security.main([], empty)
+        self.assertEqual(code, 2)
+        self.assertIn("commit", output.getvalue())
+
+
+class VulnerabilityTests(unittest.TestCase):
+    def test_a_malicious_package_always_fails_and_a_critical_one_without_a_fix_too(self) -> None:
+        report = {"results": [{"source": {"path": "/tree/package-lock.json"}, "packages": [
+            {"package": {"name": "evil", "version": "1.0.0"},
+             "groups": [{"ids": ["MAL-2026-1"], "aliases": [], "max_severity": ""}], "vulnerabilities": []},
+            {"package": {"name": "old", "version": "1.0.0"},
+             "groups": [{"ids": ["GHSA-2"], "max_severity": "9.8"}], "vulnerabilities": []},
+        ]}]}
+        found = security_supply._read_vulnerabilities(Path("/tree"), report)
+        self.assertEqual([(f.rule, f.subject) for f in found],
+                         [("malicious-dependency", "evil MAL-2026-1"), ("vulnerable-dependency", "old GHSA-2")])
+
+    def test_package_names_are_never_resolved_over_the_network(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"BKF_STATE_DIR": directory}):
+            tree = Path(directory) / "tree"
+            tree.mkdir()
+            (tree / "requirements.txt").write_text("django==3.2.0\n")
+            calls: list[list[str]] = []
+
+            def scan(command: list[str], *_: object, **__: object) -> str:
+                calls.append(command)
+                return "{}"
+
+            with patch.object(security_supply, "run", scan), patch.object(security_supply, "program", lambda name: name):
+                security_supply.vulnerabilities(tree)
+            self.assertIn("--no-resolve", calls[0])
+            self.assertIn("--config", calls[0])
+
+    def test_a_list_that_cannot_be_loaded_is_downloaded_again(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"BKF_STATE_DIR": directory}):
+            tree = Path(directory) / "tree"
+            tree.mkdir()
+            (tree / "uv.lock").write_text("")
+            (Path(directory) / "osv").mkdir()
+            (Path(directory) / "osv/fetched-uv.lock").touch()
+            calls: list[list[str]] = []
+
+            def scan(command: list[str], *_: object, **__: object) -> str:
+                calls.append(command)
+                if "--download-offline-databases" not in command:
+                    raise SecurityError("could not load db")
+                return "{}"
+
+            with patch.object(security_supply, "run", scan), patch.object(security_supply, "program", lambda name: name):
+                security_supply.vulnerabilities(tree)
+            self.assertEqual(["--download-offline-databases" in command for command in calls], [False, True])
+
 class VulnerabilityTests(unittest.TestCase):
     def report(self, severity: str, *fixed: str) -> list[Finding]:
         events = [{"introduced": "0"}, *({"fixed": version} for version in fixed)]
@@ -413,7 +542,7 @@ class VulnerabilityTests(unittest.TestCase):
 
     def test_one_that_is_mild_or_has_no_fix_does_not_stop_the_work(self) -> None:
         self.assertEqual(self.report("5.3", "8.1.6"), [])
-        self.assertEqual(self.report("9.8"), [])
+        self.assertEqual(self.report("8.0"), [])
 
     def test_the_last_list_is_used_when_it_cannot_be_updated(self) -> None:
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"BKF_STATE_DIR": directory}):
@@ -434,9 +563,12 @@ class VulnerabilityTests(unittest.TestCase):
                     security_supply.vulnerabilities(tree)
                 stamp = Path(directory) / "osv/fetched-uv.lock"
                 stamp.touch()
-                os.utime(stamp, (0, 0))
+                os.utime(stamp, (time.time() - 3 * 86_400,) * 2)
                 self.assertEqual(security_supply.vulnerabilities(tree), [])
-            self.assertEqual(len(calls), 3)
+                os.utime(stamp, (0, 0))
+                with self.assertRaisesRegex(SecurityError, "network access"):
+                    security_supply.vulnerabilities(tree)
+            self.assertEqual(len(calls), 4)
 
 
 class WorkflowTests(SecurityFixture):
@@ -472,6 +604,25 @@ class ToolTests(unittest.TestCase):
             self.assertTrue(os.access(security_tools.program("x"), os.X_OK))
             security_tools.program("x")
         self.assertEqual(fetched, ["https://example.invalid/x"])
+
+
+class ReviewedToolTests(unittest.TestCase):
+    def test_a_cut_download_or_a_folder_that_cannot_be_written_says_what_to_do(self) -> None:
+        import http.client
+
+        def cut(url: str) -> bytes:
+            raise http.client.IncompleteRead(b"")
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"BKF_STATE_DIR": directory}):
+            with patch.object(security_tools, "_fetch", cut), self.assertRaisesRegex(SecurityError, "network access"):
+                security_tools.program("zizmor")
+            content = b"#!/bin/sh\n"
+            tool = security_tools.Tool("1", "https://example.invalid/",
+                                       {security_tools.this_platform(): ("x", hashlib.sha256(content).hexdigest())})
+            Path(directory, "tools").write_text("not a folder")
+            with patch.dict(security_tools.TOOLS, {"x": tool}), patch.object(security_tools, "_fetch", lambda url: content), \
+                    self.assertRaisesRegex(SecurityError, "BKF_STATE_DIR"):
+                security_tools.program("x")
 
 
 class SettingsTests(SecurityFixture):
@@ -511,6 +662,19 @@ class CheckTests(SecurityFixture):
         output = self.check("--list")[1]
         self.assertIn("would run  bkf-secrets", output)
         self.assertIn("passed     bkf-dependencies", output)
+
+    def test_a_commit_is_checked_for_what_it_stages(self) -> None:
+        self.write("pay.py", f'key = "{STRIPE}"\n')
+        self.git("add", "pay.py")
+        code, output = self.check("--commit")
+        self.assertEqual(code, 1)
+        self.assertIn("credential-staged", output)
+
+    def test_a_repository_with_a_submodule_still_gets_the_security_steps(self) -> None:
+        head = self.git("rev-parse", "HEAD")
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{head},vendor/lib")
+        self.git("commit", "-q", "-m", "submodule")
+        self.assertEqual(self.check()[0], 0)
 
     def test_a_repository_cannot_replace_the_steps_bkf_adds(self) -> None:
         self.write("bkf.json", json.dumps({"check": {"version": 1, "steps": {"bkf-secrets": {"run": "true", "inputs": ["."]}}}}))

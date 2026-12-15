@@ -415,6 +415,15 @@ def on_disk(root: Path, settings: Settings, base: str | None) -> list[Finding]:
     return findings + _scan_lines(root, to_scan) + _scan_files(root, mirrored)
 
 
+def in_staged(root: Path) -> list[Finding]:
+    return [
+        Finding("credential-staged", str(entry["File"]), f"{entry['RuleID']}:{entry['StartLine']}",
+                f"line {entry['StartLine']} about to be committed has the shape of a credential ({entry['RuleID']})",
+                f"take it out of the file and {KEEP_OUT}; if it is not a credential, add its fingerprint to .gitleaksignore")
+        for entry in _gitleaks_report(root, ["git", "--pre-commit", "--staged", "."])
+    ]
+
+
 def in_commits(root: Path, base: str | None) -> list[Finding]:
     if not git(root, "rev-parse", "-q", "--verify", "HEAD", ok=(0, 1)).strip():
         return []

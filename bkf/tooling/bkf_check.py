@@ -68,12 +68,13 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def own_steps(everything: bool, target: str | None) -> tuple[Step, ...]:
+def own_steps(everything: bool, target: str | None, staged: bool = False) -> tuple[Step, ...]:
     options = (["--all"] if everything else []) + (["--target", target] if target else [])
     command = [sys.executable, str(Path(bkf_security.__file__).resolve()), *options]
+    secrets = [*command, *(["--staged"] if staged else []), "secrets"]
     return (
-        Step(check_plan.OWN_PREFIX + "secrets", shlex.join([*command, "secrets"]), (check_plan.WHOLE_REPOSITORY,),
-             timeout=SECURITY_TIMEOUT, always=True),
+        Step(check_plan.OWN_PREFIX + "secrets", shlex.join(secrets), (check_plan.WHOLE_REPOSITORY,),
+             commit=True, timeout=SECURITY_TIMEOUT, always=True),
         Step(check_plan.OWN_PREFIX + "dependencies", shlex.join([*command, "dependencies", "ci"]),
              (check_plan.WHOLE_REPOSITORY,), slow=True, timeout=SECURITY_TIMEOUT),
     )
@@ -285,7 +286,7 @@ def main(argv: list[str] | None = None, directory: str | Path | None = None, lan
     previous = {number: signal.signal(number, _interrupted) for number in STOP_SIGNALS}
     try:
         declaration = check_plan.declared(root) or Declaration(())
-        declaration = dataclasses.replace(declaration, steps=(*declaration.steps, *own_steps(args.all, landing_on)))
+        declaration = dataclasses.replace(declaration, steps=(*declaration.steps, *own_steps(args.all, landing_on, args.commit)))
         unknown = [name for name in args.steps if name not in {step.name for step in declaration.steps}]
         if unknown:
             print(f"bkf check: no step named {', '.join(unknown)}; the steps are "

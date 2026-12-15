@@ -13,6 +13,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import bkf_check
+import bkf_store
+import security_tools
 import check_plan
 import check_store
 
@@ -31,9 +33,15 @@ class CheckFixture(unittest.TestCase):
         environ = patch.dict(os.environ, {"BKF_STATE_DIR": str(self.root / "state")})
         environ.start()
         self.addCleanup(environ.stop)
-        own = patch.object(bkf_check, "own_steps", lambda everything, target: ())
+        own = patch.object(bkf_check, "own_steps", lambda *_: ())
         own.start()
         self.addCleanup(own.stop)
+        tools = self.root / "state" / "tools"
+        tools.mkdir(parents=True)
+        for name in security_tools.TOOLS:
+            installed = Path(bkf_store.store_dir({**os.environ, "BKF_STATE_DIR": ""})) / "tools" / f"{name}-{security_tools.TOOLS[name].version}"
+            if installed.is_file():
+                (tools / installed.name).symlink_to(installed)
         self.repo.mkdir()
         self.git(self.repo, "init", "-q", "-b", "main")
         self.steps = {
@@ -396,7 +404,7 @@ class DeclarationTests(CheckFixture):
     def test_a_repository_without_the_section_runs_only_the_steps_bkf_adds(self) -> None:
         self.write(self.work, "bkf.json", "{}")
         own = check_plan.Step("bkf-own", f"echo own >> '{self.ran}'", (".",))
-        with patch.object(bkf_check, "own_steps", lambda everything, target: (own,)):
+        with patch.object(bkf_check, "own_steps", lambda *_: (own,)):
             self.assertEqual(self.check()[:2], (0, ["own"]))
 
     def test_an_input_that_holds_no_file_is_refused(self) -> None:

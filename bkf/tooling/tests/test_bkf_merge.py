@@ -50,7 +50,7 @@ class MergeFixture(unittest.TestCase):
         patcher = patch.dict(os.environ, {"HOME": str(home)})
         patcher.start()
         self.addCleanup(patcher.stop)
-        own = patch("bkf_check.own_steps", side_effect=lambda everything, target: self.own_steps)
+        own = patch("bkf_check.own_steps", side_effect=lambda *_: self.own_steps)
         own.start()
         self.addCleanup(own.stop)
         if self.fake_window:

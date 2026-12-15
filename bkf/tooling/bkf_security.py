@@ -42,25 +42,39 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("areas", nargs="*", metavar="AREA", help=f"only these: {', '.join(AREAS)}")
     parser.add_argument("--all", action="store_true", help="fail on what the target branch already had too (CI and releases)")
     parser.add_argument("--target", metavar="BRANCH", help="the branch this work lands on (default: the repository's)")
+    parser.add_argument("--staged", action="store_true", help="for a commit: what is staged instead of the branch's commits")
     parser.add_argument("--json", action="store_true", help="print the findings as JSON")
     return parser
 
 
-def base_of(root: Path, target: str | None = None) -> str | None:
+def _merge_base(root: Path, head: str, tip: str) -> str | None:
+    found = subprocess.run(["git", "-C", str(root), "merge-base", head, tip], capture_output=True, text=True, check=False)
+    return found.stdout.strip() or None
+
+
+def base_of(root: Path, target: str | None = None) -> str:
     head = merge_git.head_of(root)
     if head is None:
-        return None
+        raise SecurityError("the repository has no commit yet: commit something, then run it again")
+    named = target is not None
     try:
         target = target or merge_git.detect_target(root)
     except merge_git.GitError:
-        return None
-    on_target = merge_git.branch_of(root) == target
-    local = None if on_target else merge_git.ref_sha(root, f"refs/heads/{target}")
-    tip = local or merge_git.ref_sha(root, f"refs/remotes/origin/{target}")
-    if tip is None:
-        return None
-    found = subprocess.run(["git", "-C", str(root), "merge-base", head, tip], capture_output=True, text=True, check=False)
-    return found.stdout.strip() or None
+        return head
+    local = merge_git.ref_sha(root, f"refs/heads/{target}")
+    remote = merge_git.ref_sha(root, f"refs/remotes/origin/{target}")
+    if named and local is None and remote is None:
+        raise SecurityError(f"there is no branch {target}, here or on origin: name the branch this work lands on")
+    if merge_git.branch_of(root) == target:
+        return (_merge_base(root, head, remote) if remote else None) or head
+    bases = [base for base in (_merge_base(root, head, tip) for tip in (local, remote) if tip) if base]
+    if not bases:
+        return head
+    newest = bases[0]
+    for base in bases[1:]:
+        if merge_git.is_ancestor(root, newest, base):
+            newest = base
+    return newest
 
 
 def _of_tree(root: Path, tree: str, areas: tuple[str, ...]) -> list[Finding]:
@@ -78,13 +92,15 @@ def _of_tree(root: Path, tree: str, areas: tuple[str, ...]) -> list[Finding]:
 
 
 def inspect(root: Path, rules: Settings, areas: tuple[str, ...] = AREAS, target: str | None = None,
-            everything: bool = False) -> Report:
+            everything: bool = False, staged: bool = False) -> Report:
     base = base_of(root, target)
     always: list[Finding] = []
     if "secrets" in areas:
-        always = security_secrets.on_disk(root, rules, base) + security_secrets.in_commits(root, None if everything else base)
-    current = _of_tree(root, snapshot_tree(root), areas)
-    before = set(_of_tree(root, base, areas)) if base and current else set()
+        scanned = security_secrets.in_staged(root) if staged else security_secrets.in_commits(root, None if everything else base)
+        always = security_secrets.on_disk(root, rules, base) + scanned
+    tree_areas = tuple(area for area in areas if area != "secrets")
+    current = _of_tree(root, snapshot_tree(root), tree_areas) if tree_areas else []
+    before = set(_of_tree(root, base, tree_areas)) if current else set()
     found = sorted({*always, *current})
     accepted = [finding for finding in found if rules.allows(finding)]
     old = [finding for finding in found if finding in before and finding not in accepted]
@@ -132,7 +148,7 @@ def main(argv: list[str] | None = None, directory: str | Path | None = None) -> 
         return EXIT_REFUSED
     root = Path(top).resolve()
     try:
-        found = inspect(root, settings(root), tuple(args.areas) or AREAS, args.target, args.all)
+        found = inspect(root, settings(root), tuple(args.areas) or AREAS, args.target, args.all, args.staged)
     except (SecurityError, RunError, merge_git.GitError) as error:
         print(f"bkf security: {error}", file=sys.stderr)
         return EXIT_REFUSED

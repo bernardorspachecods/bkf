@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import http.client
 import io
 import os
 import platform
@@ -77,16 +78,25 @@ def program(name: str) -> str:
     file, expected = tool.files[this_platform()]
     try:
         content = _fetch(tool.url + file)
-    except OSError as error:
+    except (OSError, http.client.HTTPException) as error:
         raise SecurityError(f"{name} {tool.version} is not here yet and cannot be downloaded ({error}): run bkf security "
                             "once with network access") from None
     found = hashlib.sha256(content).hexdigest()
     if found != expected:
         raise SecurityError(f"{tool.url}{file} is not the file bkf expects (sha256 {found}): it was not installed")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary = tempfile.mkstemp(dir=path.parent)
-    with os.fdopen(descriptor, "wb") as output:
-        output.write(_binary(name, file, content))
-    os.chmod(temporary, 0o755)
-    os.replace(temporary, path)
+    temporary = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary = tempfile.mkstemp(dir=path.parent)
+        with os.fdopen(descriptor, "wb") as output:
+            output.write(_binary(name, file, content))
+        os.chmod(temporary, 0o755)
+        os.replace(temporary, path)
+        temporary = None
+    except OSError as error:
+        raise SecurityError(f"{name} cannot be installed in {path.parent} ({error}): make that folder writable, or set "
+                            "BKF_STATE_DIR to one that is") from None
+    finally:
+        if temporary is not None:
+            Path(temporary).unlink(missing_ok=True)
     return str(path)

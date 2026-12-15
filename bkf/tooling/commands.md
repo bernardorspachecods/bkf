@@ -386,8 +386,8 @@ not choose them. The repository declares its steps in the `check` section of
 [`bkf.json`](/bkf/tooling/bkf-json.md); the command decides which of them run,
 runs them at the same time and prints only what failed. To those it adds, in
 every repository, the [security](#bkf-security) steps: `bkf-secrets`, which runs
-every time because it reads files git ignores, and `bkf-dependencies`, which is
-slow. A repository's own step cannot take a name that starts with `bkf-`.
+every time because it reads files git ignores, and at a commit looks at what is
+staged, and `bkf-dependencies`, which is slow. A repository's own step cannot take a name that starts with `bkf-`.
 
 ```sh
 bkf check [STEP ...] [--fast] [--commit | --all] [--list] [--times]
@@ -462,32 +462,40 @@ cannot bring in code nobody chose. Every repository gets it, through `bkf check`
 and so through `bkf merge verify`, without declaring anything.
 
 ```sh
-bkf security [secrets] [dependencies] [ci] [--all] [--target BRANCH] [--json]
+bkf security [secrets] [dependencies] [ci] [--all] [--target BRANCH] [--staged] [--json]
 ```
 
 - `secrets`: every env file in the folder, those git ignores included, holds only
   values that prove they are worthless: empty, plain words and numbers under a
   name that is not a credential's, loopback addresses, a bare origin, a value
-  already committed, or a variable the section declares. Private keys on disk and
-  credentials in the commits of the branch fail too. Values are never printed.
+  already committed on the target branch, or a variable the section declares. Key
+  material and logins to another machine fail under any declaration, and so does a
+  line that cannot be read. Files git ignores pass through gitleaks, and so do the
+  commits of the branch and what its merges bring. Values are never printed, and a
+  name that is not a plain variable name is shown as its line number.
 - `dependencies`: every manifest with dependencies has its lockfile, each package
   manager waits seven days before it takes a new release, no version floats, no
-  script downloads a tool without its version, and no locked package has a known
-  vulnerability of severity 7 or more that a newer version fixes.
+  script downloads a tool without its version, no locked package is known to be
+  malicious, and none has a known vulnerability of severity 7 or more that a newer
+  version fixes, or of 9 or more that nothing fixes.
 - `ci`: the GitHub workflows, checked by zizmor.
 
 Without `--all` it fails only on what the branch brings and on what is on disk;
 what the target branch already had is counted, so turning the check on stops no
 repository. CI and releases run `--all`. The vulnerability list is downloaded
 once a day into the [state folder](/INSTALL.md), so the names of the packages
-never leave the machine; when it cannot be updated, the last one is used. The
+never leave the machine; when it cannot be updated, the last one is used for up to
+seven days. The
 programs it runs are pinned by version and checksum in
 [security_tools.py](/bkf/tooling/security_tools.py) and installed there on first
-use; changing a version there changes it for every repository.
+use; changing a version there changes it for every repository. They run with bkf's
+own settings, not the repository's: the only ways to accept a finding are
+`security.accepted` and, for gitleaks, `.gitleaksignore`.
 
 What it cannot see: a credential declared `public` that does not have the shape
-of a known credential, files outside the repository folder, and vulnerabilities
-of the packages in a `deno.lock`, which osv-scanner cannot read.
+of a known credential, files outside the repository folder, vulnerabilities of
+the packages in a `deno.lock`, which osv-scanner cannot read, and `npx` without
+`-y`, which runs a local tool as often as it downloads one.
 
 The section, all of it optional:
 

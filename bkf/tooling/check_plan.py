@@ -181,9 +181,10 @@ def _hashed(listing: str) -> str:
 
 
 def _fingerprint_undeclared(root: Path, tree: str, declaration: Declaration) -> str:
+    declares = any(not step.name.startswith(OWN_PREFIX) for step in declaration.steps)
     with _index_of(root, tree) as environ:
         for entry in _git(root, "ls-files", "-s", "-z", environ=environ).split("\0"):
-            if entry.startswith(SUBMODULE_MODE):
+            if declares and entry.startswith(SUBMODULE_MODE):
                 raise CheckError(f"the submodule {entry.split(chr(9), 1)[1]} cannot be checked: bkf check does not see "
                                  "the changes inside a submodule")
         return _hashed(_git(root, "ls-files", "-s", "-z", "--", WHOLE_REPOSITORY, *_undeclared(declaration),
@@ -194,7 +195,7 @@ def fingerprints(root: Path, tree: str, steps: tuple[Step, ...], *, strict: bool
     found: dict[str, str] = {}
     with _index_of(root, tree) as environ:
         for step in steps:
-            if strict:
+            if strict and not step.name.startswith(OWN_PREFIX):
                 for path in step.inputs:
                     if not _git(root, "ls-files", "-z", "--", path, environ=environ):
                         raise CheckError(
