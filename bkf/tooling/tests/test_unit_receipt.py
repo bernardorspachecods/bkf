@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from unit_receipt import (
     forget_receipt,
+    gate_state,
     receipt_gate_file,
     receipt_passes,
     receipt_path,
@@ -51,6 +52,17 @@ class ReceiptTests(unittest.TestCase):
         data = write_receipt(self.unit, str(self.checkout), list(commands), 5)
         self.assertEqual(data["red"], 0)
         return data
+
+    def test_gate_state(self):
+        checkout = str(self.checkout)
+        self.assertEqual(gate_state(self.unit, checkout, ["true"]), "not run")
+        self.record_green()
+        self.assertEqual(gate_state(self.unit, checkout, ["true"]), "green")
+        self.assertEqual(gate_state(self.unit, checkout, ["false"]), "stale")
+        (self.checkout / "tracked.txt").write_text("edited\n")
+        self.assertEqual(gate_state(self.unit, checkout, ["true"]), "stale")
+        write_receipt(self.unit, checkout, ["false"], 5)
+        self.assertEqual(gate_state(self.unit, checkout, ["false"]), "red")
 
     def test_paths_are_inside_the_unit_receipt_folder(self):
         self.assertEqual(receipt_path(self.unit), self.unit / "receipt" / "receipt.json")

@@ -9,7 +9,11 @@ You are the coordinator: you own the goal and decide, piece by piece, whether to
 
 ## Simple work: do it yourself, if the user agrees
 
-A piece is simple when you can do and verify it in a few steps, the request settles everything it needs, and it does not deserve a review. **If it deserves a review, it is not simple.** **Never do a piece yourself without asking:** name it to the user in one line, with why you would rather do it than delegate it, and do it only on a yes. In a plan, ask for all such pieces at the start checkpoint; one that appears later is an escalation. On a yes, do the piece yourself, with no brief, no unit, no gate receipt and no review, and do not read the other files of this skill for it. Verify it as you would any work of your own, and say in the report what you changed and how you checked it.
+A piece is simple when you can do and verify it in a few steps, the request settles everything it needs, and it does not deserve a review. **If it deserves a review, it is not simple.** **Never do a piece yourself without asking** (a defect your review of a unit finds is the [exception below](#small-defects-your-review-finds-fix-them-yourself)): name it to the user in one line, with why you would rather do it than delegate it, and do it only on a yes. In a plan, ask for all such pieces at the start checkpoint; one that appears later is an escalation. On a yes, do the piece yourself, with no brief, no unit, no gate receipt and no review, and do not read the other files of this skill for it. Verify it as you would any work of your own, and say in the report what you changed and how you checked it.
+
+## Small defects your review finds: fix them yourself
+
+When your review of a unit finds a defect whose fix the finding settles completely (an analyzer or format error, a stale assertion, a wrong name or value, a call site left behind), fix it yourself in the unit's checkout instead of sending the unit back, without asking the user: a back round costs more than the fix, and the gate still decides. Then run `bkf unit gate <brief>` and `bkf unit check <brief>`, record `pass` with `bkf unit verdict --note` naming what you fixed, and list it in the report under what diverged. A fix that needs new logic, a new or rewritten test, or a choice goes back to the implementer, because nobody would review it.
 
 ## Everything else: delegate
 
