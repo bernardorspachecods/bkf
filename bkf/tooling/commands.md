@@ -35,6 +35,7 @@ tags: [bkf, tooling, installation, validation, map-inventory]
 | Approve and push the signed release tag of an environment | [bkf release](#bkf-release) |
 | Begin, gate, check and record the units of an agentic-work run; a wave integrates them | [bkf unit](#bkf-unit) |
 | Start Claude Code with the bkfhand harness | [bkf hand](#bkf-hand) |
+| Give one session more context before automatic compaction | [bkf context](#bkf-context) |
 | Send a message into another agent session's tmux pane, as if the user typed it | [bkf send](#bkf-send) |
 | Delete merged branches and their clean worktrees, after a preview | [bkf prune](#bkf-prune) |
 
@@ -957,18 +958,20 @@ manage twelve hook groups. Registration targets Claude Code
   renames the tmux window at once. A name chosen with `/rename` or `--name`, or
   already of that form, is kept; a number is free again when its session ends.
   [session_number.py](/bkf/tooling/session_number.py) owns the choice.
-- **context** registers Claude Code `PostToolUse`, `UserPromptSubmit` and
-  `SessionStart` hooks (and Antigravity `PreInvocation`). At the configured warning percentage it tells the
-  agent to write a continuation note in `~/.agent-hooks/continue/`. Three
-  points before the compaction percentage it warns once more, telling the
-  agent to rewrite the note so it matches the current state (and, for a plan
-  coordinator, to update its plan first); when one call
-  crosses both percentages, only the first warning is sent. After
-  compaction, the next session start resumes from that note and moves it to
+- **context** registers Claude Code `PostToolUse`, `UserPromptSubmit`,
+  `SessionStart` and `PreCompact` hooks (and Antigravity `PreInvocation`). At the configured warning
+  percentage it warns once per compaction cycle, in one message that holds the whole rule: write the
+  continuation note in `~/.agent-hooks/continue/` once, in a few lines (what is done, what is in progress,
+  the next step, pointing to documents instead of copying them), and for a plan coordinator update the plan
+  with `bkf plan decide` and `bkf plan resume` and write only to resume with `bkf plan status <name>`. It
+  names no skill: a second warning made agents rewrite the note, and sending them to read a skill made them
+  reread it each cycle. After compaction, the next session start resumes from that note and moves it to
   the `continue/used/` archive. If the note is missing after a warning, it
   sends a `systemMessage`. A prompt that starts with `/mission` marks the
   session, and every compaction after it also reminds the agent to keep
-  following the `mission` skill. `--context-warn PCT`,
+  following the `mission` skill. [bkf context hold](#bkf-context) moves one session's warning and
+  compaction later: the `PreCompact` hook blocks automatic compaction while that session is below its
+  new limit; manual `/compact` is never blocked, and compaction clears the hold. `--context-warn PCT`,
   `--context-compact PCT` and `--context-window TOKENS` set the warning and
   compaction percentages and the context window; defaults are 45, 55 and
   1000000 (the 1M window of Opus and Sonnet). Percentages must be 1–99, warn must be below compact, and the window
@@ -1768,6 +1771,15 @@ that session's iTerm2 window forward before a launch.
 
 **Failure.** A refusal, or a failing step (worktree, window), prints one
 `bkf launch: ` line on standard error and exits 1. A worktree already created is kept.
+
+## bkf context
+
+`bkf context hold [+N|off]` moves the automatic compaction of the Claude Code session it runs in,
+found by `CLAUDE_CODE_SESSION_ID`, so the user runs it as `! bkf context hold` in that session.
+`+N` (default `+5`) sets the session's compaction to `compact_percent + N` and its warning to
+`warn_percent + N`; `off` removes the hold, so a session already past the configured point compacts on
+its next turn. Claude Code still compacts when a request no longer fits the window. Compaction clears the
+hold. Outside a Claude Code session it exits 1.
 
 ## bkf send
 

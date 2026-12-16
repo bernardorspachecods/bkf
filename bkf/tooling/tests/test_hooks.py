@@ -125,7 +125,7 @@ class HooksTest(unittest.TestCase):
             hooks = self.config(directory, name)["hooks"]
             expected_events = {"UserPromptSubmit", "PreToolUse", "SessionStart", "SubagentStart", "PostToolUse", "Stop"}
             if directory == ".claude":
-                expected_events |= {"Notification", "SessionEnd"}
+                expected_events |= {"Notification", "SessionEnd", "PreCompact"}
             self.assertEqual(set(hooks), expected_events)
             self.assertEqual(len(hooks["UserPromptSubmit"]), 8 if directory == ".claude" else 6)
             self.assertEqual(hooks["UserPromptSubmit"][5]["hooks"][0]["command"], f"{self.command} hooks run merge")
@@ -336,7 +336,7 @@ class HooksTest(unittest.TestCase):
         code, output = run("install", "--write", "--only", "context", "--home", self.home)
         self.assertEqual(code, 0, output)
         claude = self.config(".claude", "settings.json")["hooks"]
-        for event in ("PostToolUse", "UserPromptSubmit", "SessionStart"):
+        for event in ("PostToolUse", "UserPromptSubmit", "SessionStart", "PreCompact"):
             group = claude[event][0]
             self.assertNotIn("matcher", group)
             self.assertEqual(group["hooks"][0]["command"], f"{self.command} hooks run context")

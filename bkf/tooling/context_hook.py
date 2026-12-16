@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -11,7 +12,8 @@ import mission_hook
 DEFAULT_WARN_PERCENT = 45
 DEFAULT_COMPACT_PERCENT = 55
 DEFAULT_WINDOW_TOKENS = 1_000_000
-FINAL_MARGIN_PERCENT = 3
+DEFAULT_HOLD_PERCENT = 5
+SESSION_ENV = "CLAUDE_CODE_SESSION_ID"
 TITLE_TAIL_BYTES = hook_events.TITLE_TAIL_BYTES
 
 def load_config(home: Path) -> dict[str, int]:
@@ -98,8 +100,10 @@ def handle(data: dict, home: Path | None = None) -> dict | None:
     session_id = data.get("session_id", "")
     state_dir = home / ".agent-hooks" / "state"
     warned = hook_events._state(session_id, "context-warned", state_dir)
-    final = hook_events._state(session_id, "context-final", state_dir)
     mission = mission_hook.flag(session_id, home)
+
+    if event == "PreCompact":
+        return _hold_decision(data, home)
 
     if event == "SessionStart":
         if data.get("source") != "compact":
@@ -115,7 +119,7 @@ def handle(data: dict, home: Path | None = None) -> dict | None:
         if restored is None and warned.exists():
             output["systemMessage"] = "bkf context: compacted without a continuation message"
         warned.unlink(missing_ok=True)
-        final.unlink(missing_ok=True)
+        _hold_path(home, session_id).unlink(missing_ok=True)
         hook_events._prune(state_dir)
         return output or None
 
@@ -148,63 +152,98 @@ def _restore_continuation(home: Path, session_id: str) -> str | None:
     )
 
 
-def _first_warning_message(percent: float, compact_percent: int, skill_path: str, continuation: Path) -> str:
+def _warning_message(percent: float, compact_percent: int, continuation: Path) -> str:
     return (
-        f"BKF context hook: context is at {round(percent)}% of the window. This session will be compacted "
-        f"automatically at about {compact_percent}%. At the next safe point (not in the middle of an edit), "
-        f"read {skill_path} and follow its automatic mode: write to documents what "
-        f"the work needs to continue, then write the continuation message to {continuation} (absolute path). A "
-        "second warning comes just before compaction to bring it up to date. Then carry on with the task; do not "
-        "ask the user to compact."
+        f"BKF context hook: context is at {round(percent)}% of the window and this session compacts "
+        f"automatically at about {compact_percent}%. At the next safe point, write once to {continuation}, in a "
+        "few lines, what is done, what is in progress and the next step, pointing to the documents that hold the "
+        "details instead of copying them; a coordinator of an agentic-work plan updates it with bkf plan decide "
+        "and bkf plan resume and writes only to resume with bkf plan status <name>. Then carry on with the task."
     )
 
 
-def _final_warning_message(percent: float, compact_percent: int, continuation: Path) -> str:
-    return (
-        f"BKF context hook: context is at {round(percent)}% of the window; compaction at about "
-        f"{compact_percent}% is a few turns away. At the next safe point, rewrite the continuation "
-        f"message at {continuation} so it matches the current state: what is done, what is in progress, and the "
-        "next step, pointing to the documents that hold the details. Then carry on with the task. "
-        "If you coordinate an agentic-work plan, first update it with bkf plan decide and bkf plan resume, and make the "
-        "message say to resume with bkf plan status <name>."
-    )
+def _hold_path(home: Path, session_id: str) -> Path:
+    return hook_events._state(session_id, "context-hold", home / ".agent-hooks" / "state")
 
 
-def _context_warning(data: dict, home: Path) -> str | None:
-    session_id = data.get("session_id", "")
-    state_dir = home / ".agent-hooks" / "state"
-    warned = hook_events._state(session_id, "context-warned", state_dir)
-    final = hook_events._state(session_id, "context-final", state_dir)
+def _hold(home: Path, session_id: str) -> int:
+    try:
+        value = int(_hold_path(home, session_id).read_text(encoding="utf-8").strip())
+    except (OSError, UnicodeError, ValueError):
+        return 0
+    return value if value > 0 else 0
+
+
+def _percent(data: dict, config: dict[str, int]) -> float | None:
     transcript = data.get("transcript_path")
     if not isinstance(transcript, str) or not transcript:
         return None
     usage = _latest_usage(Path(transcript))
     if usage is None:
         return None
+    return usage["input_tokens"] / config["window_tokens"] * 100
+
+
+def _hold_decision(data: dict, home: Path) -> dict | None:
+    if data.get("trigger") != "auto":
+        return None
+    hold = _hold(home, data.get("session_id", ""))
+    if not hold:
+        return None
     config = load_config(home)
-    percent = usage["input_tokens"] / config["window_tokens"] * 100
-    final_percent = config["compact_percent"] - FINAL_MARGIN_PERCENT
-    if percent < config["warn_percent"]:
+    percent = _percent(data, config)
+    limit = config["compact_percent"] + hold
+    if percent is None or percent >= limit:
         return None
-    continuation = _context_path(home, session_id)
-    if not warned.exists():
-        message = _first_warning_message(
-            percent,
-            config["compact_percent"],
-            "~/.claude/skills/before-context-loss/SKILL.md",
-            continuation,
-        )
-        marks = [warned, final] if percent >= final_percent else [warned]
-    elif percent >= final_percent and not final.exists():
-        message = _final_warning_message(percent, config["compact_percent"], continuation)
-        marks = [final]
-    else:
+    return {"decision": "block",
+            "reason": f"bkf context hold: this session compacts at about {limit}% instead of {config['compact_percent']}%"}
+
+
+def _context_warning(data: dict, home: Path) -> str | None:
+    session_id = data.get("session_id", "")
+    state_dir = home / ".agent-hooks" / "state"
+    warned = hook_events._state(session_id, "context-warned", state_dir)
+    if warned.exists():
         return None
-    for mark in marks:
-        mark.parent.mkdir(parents=True, exist_ok=True)
-        mark.write_text("warned\n", encoding="utf-8")
+    config = load_config(home)
+    percent = _percent(data, config)
+    hold = _hold(home, session_id)
+    if percent is None or percent < config["warn_percent"] + hold:
+        return None
+    warned.parent.mkdir(parents=True, exist_ok=True)
+    warned.write_text("warned\n", encoding="utf-8")
     hook_events._prune(state_dir)
-    return message
+    return _warning_message(percent, config["compact_percent"] + hold, _context_path(home, session_id))
+
+
+def cli(argv: list[str]) -> int:
+    import argparse
+    parser = argparse.ArgumentParser(prog="bkf context", description="Move this session's automatic compaction.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    hold = commands.add_parser("hold", help="give this session more context before automatic compaction")
+    hold.add_argument("amount", nargs="?", default=f"+{DEFAULT_HOLD_PERCENT}",
+                      help="+N percentage points (default +5), or off to compact at the configured point")
+    args = parser.parse_args(argv)
+    session_id = os.environ.get(SESSION_ENV)
+    if not session_id:
+        print(f"bkf context: {SESSION_ENV} is not set: run it inside the Claude Code session, "
+              "for example as ! bkf context hold", file=sys.stderr)
+        return 1
+    home = Path.home()
+    path = _hold_path(home, session_id)
+    compact = load_config(home)["compact_percent"]
+    if args.amount == "off":
+        path.unlink(missing_ok=True)
+        print(f"bkf context: hold off; this session compacts at about {compact}%, on its next turn if already past it")
+        return 0
+    if not (args.amount.startswith("+") and args.amount[1:].isdigit() and int(args.amount[1:]) > 0):
+        parser.error("amount must be +N (N at least 1) or off")
+    extra = int(args.amount[1:])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"{extra}\n", encoding="utf-8")
+    print(f"bkf context: this session compacts at about {compact + extra}% instead of {compact}%; "
+          "Claude Code still compacts when a request no longer fits the window")
+    return 0
 
 
 def _agy_transcript_state(transcript: Path) -> tuple[int | None, dict | None] | None:
@@ -275,7 +314,6 @@ def _handle_agy(data: dict, home: Path) -> dict | None:
     session_id = raw_session if isinstance(raw_session, str) else ""
     state_dir = home / ".agent-hooks" / "state"
     warned = hook_events._state(session_id, "context-warned", state_dir)
-    final = hook_events._state(session_id, "context-final", state_dir)
     compacted = hook_events._state(session_id, "context-compacted", state_dir)
     mission = mission_hook.flag(session_id, home)
     mission_hook.mark(data.get("lastUserInput"), mission)
@@ -313,7 +351,6 @@ def _handle_agy(data: dict, home: Path) -> dict | None:
         missing = "bkf context: compacted without a continuation message" if restored is None and warned.exists() else None
         output = _agy_inject("\n\n".join(texts), missing) if texts or missing else None
         warned.unlink(missing_ok=True)
-        final.unlink(missing_ok=True)
         hook_events._prune(state_dir)
         return output
 
@@ -322,34 +359,16 @@ def _handle_agy(data: dict, home: Path) -> dict | None:
 
     current_tokens = usage["input_tokens"]
     percent = current_tokens / config["window_tokens"] * 100
-    final_percent = config["compact_percent"] - FINAL_MARGIN_PERCENT
     if percent < config["warn_percent"]:
         return None
 
     continuation = _context_path(home, session_id)
     if not warned.exists():
-        message = _first_warning_message(
-            percent,
-            config["compact_percent"],
-            "~/.agents/skills/before-context-loss/SKILL.md",
-            continuation,
-        )
         _write_peak(warned, current_tokens)
-        if percent >= final_percent:
-            final.parent.mkdir(parents=True, exist_ok=True)
-            final.write_text("warned\n", encoding="utf-8")
         hook_events._prune(state_dir)
-        return _agy_inject(message)
+        return _agy_inject(_warning_message(percent, config["compact_percent"], continuation))
 
     peak = _read_peak(warned)
     if peak is None or current_tokens > peak:
         _write_peak(warned, current_tokens)
-
-    if percent >= final_percent and not final.exists():
-        message = _final_warning_message(percent, config["compact_percent"], continuation)
-        final.parent.mkdir(parents=True, exist_ok=True)
-        final.write_text("warned\n", encoding="utf-8")
-        hook_events._prune(state_dir)
-        return _agy_inject(message)
-
     return None
