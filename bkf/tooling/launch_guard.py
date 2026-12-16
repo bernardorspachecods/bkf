@@ -7,7 +7,7 @@ import shlex
 import time
 from pathlib import Path
 
-from agent_modes import _without_heredoc_bodies
+from agent_modes import _without_heredoc_bodies, expansions
 from hook_events import _prune, _state
 
 WRAPPERS = {"bash", "sh", "zsh", "env", "nohup", "time", "exec", "command", "setsid", "uvx"}
@@ -161,7 +161,10 @@ def _expand_shell_strings(segments: list[tuple[list[str], str]]) -> list[tuple[l
 
 
 def command_segments(command: str) -> list[tuple[list[str], str]]:
-    return _expand_shell_strings(_segments(_without_heredoc_bodies(command)))
+    segments = _expand_shell_strings(_segments(_without_heredoc_bodies(command)))
+    for inner in expansions(command):
+        segments.extend(command_segments(inner))
+    return segments
 
 
 def _fanout_launch(args: list[str]) -> bool:

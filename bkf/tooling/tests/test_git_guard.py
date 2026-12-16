@@ -77,5 +77,15 @@ class GitGuardTests(unittest.TestCase):
         self.assertIsNone(check({"toolCall": {"name": "run_command", "args": "bad"}}))
 
 
+class GitGuardExpansionTests(unittest.TestCase):
+    def test_a_discard_that_bash_expands_in_an_unquoted_heredoc_is_asked(self):
+        command = "cat <<EOF\n$(git reset --hard)\nEOF"
+        self.assertIsNotNone(check({"tool_name": "Bash", "tool_input": {"command": command}}))
+
+    def test_a_discard_in_a_quoted_heredoc_body_is_text(self):
+        command = "cat <<'EOF'\n$(git reset --hard)\nEOF"
+        self.assertIsNone(check({"tool_name": "Bash", "tool_input": {"command": command}}))
+
+
 if __name__ == "__main__":
     unittest.main()

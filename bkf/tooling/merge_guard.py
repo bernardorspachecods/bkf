@@ -3,14 +3,12 @@ from __future__ import annotations
 import os
 import re
 
-from agent_modes import _without_heredoc_bodies
 from launch_guard import agy_tool_call, command_segments, is_agy, program
 
 CHANGING = ("enter", "wait", "verify", "land", "fail", "leave")
 READ_ONLY_ARGS = {"status", "-h", "--help"}
 DURATION = re.compile(r"\d+(\.\d+)?[smhd]?")
 PYTHON = re.compile(r"python[\d.]*")
-SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
 REASON = (
     "A delegated agent or subagent does not merge: bkf merge enter, wait, verify, land, fail and leave belong to the main agent, "
     "which runs the merge flow of its own window. Finish the work, and tell the main agent it is ready."
@@ -47,12 +45,7 @@ def _runs_changing_merge(words: list[str]) -> bool:
 
 
 def _commands(command: str) -> list[tuple[list[str], str]]:
-    text = _without_heredoc_bodies(command)
-    segments = command_segments(text)
-    for match in SUBSTITUTION.finditer(text):
-        inner = next(group for group in match.groups() if group is not None)
-        segments.extend(command_segments(inner))
-    return segments
+    return command_segments(command)
 
 
 def check(data: dict) -> dict | None:

@@ -91,20 +91,80 @@ def _heredocs(line, quote):
     return found, quote
 
 
-def _without_heredoc_bodies(command):
+def _heredoc_split(command):
+    """The command without heredoc bodies, and the bodies bash expands (the delimiter is not quoted)."""
     kept = []
+    expanding = []
     endings = []
     quote = None
     for line in command.split("\n"):
         if endings:
-            delimiter, dash = endings[0]
+            delimiter, dash, expands = endings[0]
             if (line.lstrip("\t") if dash else line) == delimiter:
                 del endings[0]
+            elif expands:
+                expanding.append(line)
             continue
         kept.append(line)
         found, quote = _heredocs(line, quote)
-        endings.extend((match.group(3), match.group(1) == "-") for match in found)
-    return "\n".join(kept)
+        endings.extend((match.group(3), match.group(1) == "-", match.group(2) == "") for match in found)
+    return "\n".join(kept), "\n".join(expanding)
+
+
+def _without_heredoc_bodies(command):
+    return _heredoc_split(command)[0]
+
+
+def _expanded_in(text, literal_quotes):
+    """The inner text of each $(...) and backtick span that bash runs in text.
+
+    Single quotes make a span literal, except in a heredoc body (literal_quotes), where quotes are plain text.
+    """
+    found = []
+    quote = None
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if not literal_quotes and quote == "'":
+            if char == "'":
+                quote = None
+            index += 1
+            continue
+        if char == "\\":
+            index += 2
+            continue
+        if not literal_quotes and char == "'" and quote is None:
+            quote = "'"
+            index += 1
+            continue
+        if not literal_quotes and char == '"':
+            quote = None if quote == '"' else '"'
+            index += 1
+            continue
+        if text.startswith("$(", index):
+            end = _substitution_end(text, index)
+            if end is None:
+                found.append(text[index + 2:])
+                break
+            found.append(text[index + 2:end])
+            index = end + 1
+            continue
+        if char == "`":
+            end = _backtick_end(text, index + 1)
+            if end is None:
+                found.append(text[index + 1:])
+                break
+            found.append(text[index + 1:end])
+            index = end + 1
+            continue
+        index += 1
+    return found
+
+
+def expansions(command):
+    """The command text that bash runs inside the command, outside single quotes and in unquoted heredoc bodies."""
+    text, bodies = _heredoc_split(command)
+    return _expanded_in(text, literal_quotes=False) + _expanded_in(bodies, literal_quotes=True)
 
 
 def state_file(session_id):
@@ -381,6 +441,8 @@ def _shell_segments(command):
 
 
 def bash_is_readonly(command):
+    if any(not bash_is_readonly(inner) for inner in expansions(command)):
+        return False
     command = _without_heredoc_bodies(command)
     segments = _shell_segments(command)
     if segments is None:
@@ -442,6 +504,16 @@ def _pull_rebases(args):
 
 
 def git_guard_reason(command):
+    reason = _own_git_reason(command)
+    if reason is None:
+        for inner in expansions(command):
+            reason = git_guard_reason(inner)
+            if reason is not None:
+                break
+    return reason
+
+
+def _own_git_reason(command):
     invocations = git_invocations(command)
     if invocations is None:
         text = _without_heredoc_bodies(command)
