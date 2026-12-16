@@ -1,6 +1,6 @@
 ---
 name: before-context-loss
-description: Prepare the documents needed to resume work before the user compacts or ends a session. Use when the user is about to compact or end a session; do not use to hand work to a new chat (use handoff). Automatic compaction needs no skill: the context hook's warning says what to write.
+description: Prepare the documents needed to resume work before the user compacts or ends a session. Use when the user is about to compact or end a session; do not use to hand work to a new chat (use handoff). Automatic compaction needs no skill, because the context hook's warning says what to write.
 disable-model-invocation: true
 ---
 
