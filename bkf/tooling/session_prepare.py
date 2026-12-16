@@ -132,7 +132,7 @@ def prepare_tree(store: Path | str, tree: str) -> int:
 def _prepare(store: Path, tree: str) -> int:
     command = _rerun(tree)
     repo = declaring_root(tree) or tree
-    timeout = _timeout()
+    timeout = prepare_timeout()
     folder = _folder(store, tree)
     _clear_attempts(folder)
     attempts = 0
@@ -201,7 +201,7 @@ def _rerun(tree: str) -> str:
     return f"bkf prepare --dir {shlex.quote(tree)}"
 
 
-def _timeout() -> float:
+def prepare_timeout() -> float:
     text = os.environ.get(TIMEOUT_VARIABLE)
     if text is None:
         return TIMEOUT_DEFAULT

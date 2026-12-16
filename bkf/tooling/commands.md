@@ -464,8 +464,14 @@ it ran. A repository with submodules is refused: a change inside one is not seen
 the `check` folder of the [state folder](/INSTALL.md); deleting it only makes steps run
 again.
 
+**Preparation.** When the tree's `worktree` section declares `inputs` and the tree has a record from its last
+[bkf prepare](#bkf-prepare), `bkf check` first runs the `worktree.prepare` commands again if an input changed or the
+last preparation did not finish. It names the changed files, and before any step it refuses (exit `2`) when they fail,
+with the log, until a `bkf prepare` or `bkf check` passes. `--list` only says that it would run them. A tree with no
+record is never prepared by `bkf check`, whatever its inputs.
+
 Exit status: `0` when nothing failed, `1` when a step failed or files changed while
-it ran, `2` when the section is wrong.
+it ran, `2` when the section is wrong or the preparation failed.
 
 ## bkf security
 
@@ -1214,7 +1220,10 @@ commands. The run never applies `worktree.copy` (only `bkf unit worktree` does):
 standard output that says so and names the declared entries this folder did not get. The folder is `--dir DIR`
 when given, else the current folder. It is keyed by the folder, not by a task: its
 own state lives in `<store>/prepare/<repository key>/<folder name>/`, which holds
-`notice.md` and the `attempt-N` folders. The declaration is read from the git top
+`notice.md` and the `attempt-N` folders. With `worktree.inputs` the run also keeps a record of the
+inputs' fingerprint, one per top-level folder, in `<store>/prepare-inputs/<repository key>/<sha256 of the folder>.json`,
+with the logs of a check's re-run in the folder beside it. The record is marked not finished before the commands and
+finished when they pass; a run without inputs deletes it. The declaration is read from the git top
 level of the folder, so a subdirectory of a repository uses the repository's file,
 and the commands run in the folder itself. A folder outside git has no declaration
 and nothing runs. The folder must exist. Nothing declared exits `0` with
@@ -1468,7 +1477,8 @@ refuses a dirty work tree, then records the branch's head and the target's head,
 and sets phase `testing`. When the worktree's `bkf.json` has a [`check` section](#bkf-check), `verify`
 first runs `bkf check` there, outside the store lock: it refuses before it runs anything when the branch does not have the
 turn or does not contain the target (exit 3), and afterwards when a step failed or the branch's
-head moved. A refusal keeps the turn. With enforcement on (see [bkf comments](#bkf-comments)), `verify`
+head moved. A refusal keeps the turn. `verify` holds the turn while `bkf check` re-runs `worktree.prepare`, so a long
+install delays the other sessions in the queue; this is accepted, not solved. With enforcement on (see [bkf comments](#bkf-comments)), `verify`
 first scans the entry's worktree for comments, before it takes the store lock. It
 refuses when a file has a comment that is not allowed, and when the scan fails
 (bad [`bkf.json`](/bkf/tooling/bkf-json.md) settings, a missing parser package); a refusal records

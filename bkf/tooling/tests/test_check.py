@@ -14,9 +14,12 @@ from unittest.mock import patch
 
 import bkf_check
 import bkf_store
+import prepare_record
 import security_tools
 import check_plan
 import check_store
+from unit_checkout import prepare_tree
+from unit_errors import RunError
 
 GIT_IDENTITY = ["-c", "user.email=check@example.invalid", "-c", "user.name=test", "-c", "commit.gpgsign=false"]
 
@@ -492,6 +495,100 @@ class FastTests(CheckFixture):
     def test_fast_is_refused_with_all_or_commit(self) -> None:
         self.assertEqual(self.check("--fast", "--all")[0], 2)
         self.assertEqual(self.check("--fast", "--commit")[0], 2)
+
+
+class PreparedInputsTests(CheckFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        self.prepared = self.root / "prepared"
+        self.fixed = self.root / "fixed"
+        self.run_path = self.root / "run"
+        self.run_path.mkdir()
+        self.write(self.repo, "lock.txt", "1")
+        self.declare_worktree({"inputs": ["lock.txt"], "prepare": [self.prepare_line()]})
+
+    def prepare_line(self, extra: str = "") -> str:
+        return f"echo prepared >> '{self.prepared}'{extra}"
+
+    def declare_worktree(self, section: dict[str, object]) -> None:
+        self.write(self.repo, "bkf.json", json.dumps({"check": self.section, "worktree": section}))
+        self.commit(self.repo)
+        self.git(self.work, "merge", "-q", "main")
+
+    def prepare(self) -> None:
+        prepare_tree(self.run_path, self.repo, self.work, 30)
+
+    def prepared_runs(self) -> int:
+        return len(self.prepared.read_text().splitlines()) if self.prepared.exists() else 0
+
+    def test_unchanged_inputs_are_not_prepared_again(self) -> None:
+        self.prepare()
+        self.assertEqual(self.prepared_runs(), 1)
+        code, _ran, output = self.check()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.prepared_runs(), 1)
+        self.assertNotIn("runs again", output)
+
+    def test_a_changed_input_is_prepared_again_named_and_the_check_passes(self) -> None:
+        self.prepare()
+        self.write(self.work, "lock.txt", "2")
+        code, _ran, output = self.check()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.prepared_runs(), 2)
+        self.assertIn("changed lock.txt", output)
+        self.assertIn("worktree.prepare passed", output)
+        self.assertEqual(self.check()[0], 0)
+        self.assertEqual(self.prepared_runs(), 2)
+
+    def test_a_failed_preparation_refuses_until_it_passes(self) -> None:
+        self.declare_worktree({"inputs": ["lock.txt"], "prepare": [self.prepare_line(), f"test -f '{self.fixed}'"]})
+        with self.assertRaises(RunError):
+            self.prepare()
+        self.assertFalse(prepare_record.read(self.work).finished)
+        for _ in range(2):
+            code, ran, output = self.check()
+            self.assertEqual((code, ran), (bkf_check.EXIT_REFUSED, []))
+            self.assertIn("gate.md", output)
+            self.assertIn("bkf prepare", output)
+            self.assertIn("did not finish", output)
+        self.assertEqual(self.prepared_runs(), 3)
+        self.fixed.write_text("ok\n")
+        code, _ran, output = self.check()
+        self.assertEqual(code, 0)
+        self.assertIn("worktree.prepare passed", output)
+        self.assertTrue(prepare_record.read(self.work).finished)
+        self.assertEqual(self.prepared_runs(), 4)
+
+    def test_no_record_means_the_check_does_not_prepare(self) -> None:
+        self.write(self.work, "lock.txt", "2")
+        self.assertIsNone(prepare_record.read(self.work))
+        self.assertEqual(self.check()[0], 0)
+        self.assertFalse(self.prepared.exists())
+
+    def test_no_inputs_means_no_record_and_no_preparation(self) -> None:
+        self.declare_worktree({"prepare": [self.prepare_line()]})
+        self.prepare()
+        self.assertIsNone(prepare_record.read(self.work))
+        self.write(self.work, "lock.txt", "2")
+        self.assertEqual(self.check()[0], 0)
+        self.assertEqual(self.prepared_runs(), 1)
+
+    def test_list_says_what_would_run_and_runs_nothing(self) -> None:
+        self.prepare()
+        self.write(self.work, "lock.txt", "2")
+        code, _ran, output = self.check("--list")
+        self.assertEqual(code, 0)
+        self.assertIn("would run worktree.prepare first: the inputs differ from the last preparation: changed lock.txt",
+                      output)
+        self.assertEqual(self.prepared_runs(), 1)
+
+    def test_an_input_that_no_longer_matches_a_file_refuses_the_check(self) -> None:
+        self.prepare()
+        self.declare_worktree({"inputs": ["gone.lock"], "prepare": [self.prepare_line()]})
+        code, ran, output = self.check()
+        self.assertEqual((code, ran), (bkf_check.EXIT_REFUSED, []))
+        self.assertIn("gone.lock", output)
+        self.assertEqual(self.prepared_runs(), 1)
 
 
 if __name__ == "__main__":

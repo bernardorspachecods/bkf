@@ -100,6 +100,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [session_tmux.py](/bkf/tooling/session_tmux.py) — Opens a window in tmux, iTerm2 or Terminal.app, grouped by repository, and names each repository's session; open it when a window lands in the wrong place.
 - [session_worktree.py](/bkf/tooling/session_worktree.py) — Creates or reuses the git worktree of a task under the main checkout's `.claude/worktrees` and records it on the task.
 - [session_prepare.py](/bkf/tooling/session_prepare.py) — Implements `bkf prepare`; open it when a folder is not prepared, is prepared again, or leaves a notice.
+- [prepare_record.py](/bkf/tooling/prepare_record.py) — Keeps the record of a tree's `worktree.inputs` fingerprint and says when `bkf check` prepares it again; open it when a prepared tree is prepared again, or is not.
 - [audit.py](/bkf/tooling/audit.py) — Builds the whole-repository report of git changes and bundle health that the `bkf:` prompt prefix returns.
 - [read_guard.py](/bkf/tooling/read_guard.py) — Denies the first whole-file read of a large Markdown document with a navigation map and returns the map's section links.
 - [log_entry.py](/bkf/tooling/log_entry.py) — Appends user ideas and feedback to the selected bundle's ideas or feedback file.

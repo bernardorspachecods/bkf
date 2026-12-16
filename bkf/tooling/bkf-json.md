@@ -20,8 +20,11 @@ Every section must be present. A section the repository does not use is
 cannot be off.
 
 - `worktree`: how a session or a unit's worktree is prepared: `prepare` commands, `copy`
-  paths (applied only by `bkf unit worktree`, never to a session), and `launch`, `true` by
-  default, which `false` turns off for a session. Owned by
+  paths (applied only by `bkf unit worktree`, never to a session), `launch`, `true` by
+  default, which `false` turns off for a session, and `inputs`, git pathspecs from the
+  repository root (typically lockfiles) that need `prepare` commands: when a tracked file
+  they match changes, [bkf check](/bkf/tooling/commands.md#bkf-check) prepares the tree
+  again before its steps. Owned by
   [unit_checkout.py](/bkf/tooling/unit_checkout.py) and
   [bkf prepare](/bkf/tooling/commands.md#bkf-prepare).
 - `bridge`: the pnpm scripts a launched unit may run outside its sandbox, through

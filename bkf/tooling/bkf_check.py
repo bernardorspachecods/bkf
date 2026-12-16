@@ -16,6 +16,9 @@ import bkf_security
 import bkf_store
 import check_plan
 import merge_git
+import prepare_record
+import session_prepare
+import unit_checkout
 from check_plan import CheckError, Declaration, Plan, Step
 from check_store import Store
 from unit_errors import RunError
@@ -262,6 +265,27 @@ def check(root: Path, declaration: Declaration, args: argparse.Namespace, landin
     return EXIT_OK
 
 
+def refresh_prepared(root: Path, args: argparse.Namespace) -> int | None:
+    inputs, prepare = unit_checkout.inputs_and_prepare(root)
+    if not inputs:
+        return None
+    why = prepare_record.reason(root, inputs)
+    if why is None:
+        return None
+    if args.list:
+        print(f"would run worktree.prepare first: {why}")
+        return None
+    print(f"worktree.prepare runs again before the checks: {why}", flush=True)
+    folder = prepare_record.folder_of(root)
+    red = unit_checkout.run_prepare(root, folder, prepare, inputs, session_prepare.prepare_timeout())
+    if red:
+        print(f"bkf check: worktree.prepare failed, so no check ran (see {folder}/prepare/gate.md): fix the cause, "
+              "then run bkf prepare or bkf check again", file=sys.stderr)
+        return EXIT_REFUSED
+    print("worktree.prepare passed.")
+    return None
+
+
 def show_times(store: Store) -> int:
     by_step: dict[str, list[float]] = {}
     for entry in store.past():
@@ -320,8 +344,11 @@ def main(argv: list[str] | None = None, directory: str | Path | None = None, lan
             return EXIT_REFUSED
         if args.times:
             return show_times(Store(bkf_store.repo_identity(root)))
+        refused = refresh_prepared(root, args)
+        if refused is not None:
+            return refused
         return check(root, declaration, args, landing_on)
-    except (CheckError, RunError, merge_git.GitError) as error:
+    except (CheckError, RunError, merge_git.GitError, session_prepare.PrepareError) as error:
         print(f"bkf check: {error}", file=sys.stderr)
         return EXIT_REFUSED
     finally:
