@@ -15,12 +15,14 @@ import re
 import shutil
 import stat
 import sys
+import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
 
+import bkf_launch
 import bkf_store
 
 
@@ -65,6 +67,7 @@ class Scope:
     pending: Path
     runs: Path
     repo: str
+    checkout: Path
 
     def folder(self, state: str, name: str) -> Path:
         root = self.pending if state == "pending" else self.runs
@@ -76,8 +79,12 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     new = commands.add_parser("new", help="create a pending plan folder")
     new.add_argument("name")
-    approve = commands.add_parser("approve", help="move a pending plan to running")
+    approve = commands.add_parser(
+        "approve", help="move a pending plan to running and hand it to a new coordinator session")
     approve.add_argument("name")
+    approve.add_argument("--model", required=True, metavar="M", help="the new coordinator's model")
+    approve.add_argument("--effort", metavar="E", help="the new coordinator's effort")
+    approve.add_argument("--stay", action="store_true", help="keep this session open after the handoff")
     commands.add_parser("list", help="list the plans of this repository")
     status = commands.add_parser("status", help="report one plan")
     status.add_argument("name", nargs="?")
@@ -100,7 +107,8 @@ def scope_for(environ: Mapping[str, str], cwd: Path) -> Scope:
         raise PlanError("not inside a git repository")
     pending = Path(environ.get(PENDING_ENV) or Path.home() / ".plan-runs-pending")
     runs = Path(environ.get(RUNS_ENV) or Path.home() / ".plan-runs")
-    return Scope(pending=pending, runs=runs, repo=Path(root).name)
+    checkout = Path(bkf_store.checkout_root(cwd) or root)
+    return Scope(pending=pending, runs=runs, repo=Path(root).name, checkout=checkout)
 
 
 def check_name(name: str) -> None:
@@ -144,9 +152,11 @@ def cmd_new(scope: Scope, name: str) -> str:
 def cmd_approve(scope: Scope, name: str) -> str:
     check_name(name)
     source = scope.folder("pending", name)
-    if not source.is_dir():
-        raise PlanError(f"no pending plan {name} for {scope.repo}")
     target = scope.folder("running", name)
+    if not source.is_dir():
+        if target.is_dir():
+            return f"{target.resolve()}\n"
+        raise PlanError(f"no pending plan {name} for {scope.repo}")
     if target.exists() or target.is_symlink():
         raise PlanError(f"plan {name} is already running for {scope.repo}")
     for unit in unit_folders(source):
@@ -155,6 +165,30 @@ def cmd_approve(scope: Scope, name: str) -> str:
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(source), str(target))
     return f"{target.resolve()}\n"
+
+
+def coordinator_prompt(name: str) -> str:
+    return (f"Coordinate plan {name} with the agentic-work skill: the user already approved it. "
+            f"Start with `bkf plan status {name}`, then launch the next wave.\n")
+
+
+def hand_off(scope: Scope, name: str, model: str, effort: str | None, *, stay: bool) -> int:
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", prefix="bkf-plan-", suffix=".md",
+                                     delete=False) as handle:
+        handle.write(coordinator_prompt(name))
+    arguments = ["claude", "--dir", str(scope.checkout), "--prompt-file", handle.name,
+                 "--title", f"plan {name}", "--model", model]
+    if effort is not None:
+        arguments += ["--effort", effort]
+    if not stay:
+        arguments.append("--handoff")
+    status = bkf_launch.main(arguments)
+    if status != 0:
+        print(f"bkf plan: plan {name} is approved, but its coordinator did not open; "
+              f"run bkf plan approve {name} again to open it", file=sys.stderr)
+    elif stay:
+        print("handoff: this session stays open; the new session coordinates the plan, so do not act on it here.")
+    return status
 
 
 def cmd_list(scope: Scope) -> str:
@@ -507,7 +541,9 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         if args.command == "new":
             output = cmd_new(scope, args.name)
         elif args.command == "approve":
-            output = cmd_approve(scope, args.name)
+            sys.stdout.write(cmd_approve(scope, args.name))
+            sys.stdout.flush()
+            return hand_off(scope, args.name, args.model, args.effort, stay=args.stay)
         elif args.command == "list":
             output = cmd_list(scope)
         elif args.command == "decide":

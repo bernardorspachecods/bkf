@@ -317,6 +317,17 @@ def window_alive(
     return window_id in result.stdout.split()
 
 
+def close_pane_later(
+    pane: str,
+    *,
+    delay: int,
+    environ: Mapping[str, str] = os.environ,
+    runner: Runner | None = None,
+) -> None:
+    _tmux(runner or default_runner, environ, "run-shell kill-pane",
+          "run-shell", "-b", "-d", str(delay), "-C", f"kill-pane -t {pane}")
+
+
 def pane_of_window(
     window_id: str,
     *,

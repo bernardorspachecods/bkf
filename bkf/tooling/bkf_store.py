@@ -47,6 +47,19 @@ def git_repo(path: str | os.PathLike[str]) -> str | None:
     return str(Path(result.stdout.strip()).resolve().parent)
 
 
+def checkout_root(path: str | os.PathLike[str]) -> str | None:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(path), "rev-parse", "--show-toplevel"],
+            capture_output=True, text=True, check=False,
+        )
+    except (OSError, ValueError):
+        return None
+    if result.returncode != 0 or not result.stdout.strip():
+        return None
+    return str(Path(result.stdout.strip()).resolve())
+
+
 def write_atomic(path: Path, text: str) -> None:
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".", suffix=".tmp")
     try:

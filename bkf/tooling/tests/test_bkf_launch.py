@@ -97,7 +97,7 @@ class FakeSessions:
         if args[0] == "git":
             return session_tmux.Result(0, args[2] + "/.git\n", "")
         tmux_args = args[3:] if args[1] == "-L" else args[1:]
-        if tmux_args[0] == "set-option":
+        if tmux_args[0] in ("set-option", "run-shell"):
             return session_tmux.Result(0, "", "")
         if tmux_args[0] == "display-message" and "#{pane_id}" in tmux_args:
             if self.pane is None:
@@ -131,7 +131,8 @@ class LaunchTests(unittest.TestCase):
         })
         environment.start()
         self.addCleanup(environment.stop)
-        for name in ("BKF_DELEGATED", "TMUX", "TMUX_PANE", "BKF_TMUX_SOCKET", "AGY_CLI_AUTO_COMPACT_OVERRIDE"):
+        for name in ("BKF_DELEGATED", "TMUX", "TMUX_PANE", "BKF_TMUX_SOCKET", "AGY_CLI_AUTO_COMPACT_OVERRIDE",
+                     "CLAUDECODE"):
             os.environ.pop(name, None)
         self.windows = FakeWindows()
         opener = patch("session_tmux.open_window", self.windows)
@@ -496,14 +497,14 @@ class LaunchTests(unittest.TestCase):
                                      "--json")
         self.assertEqual(status, 0)
         result = json.loads(out)
-        self.assertEqual(sorted(result), ["branch", "needs_attach", "pane", "session", "window", "worktree"])
+        self.assertEqual(sorted(result), ["branch", "caller_closes", "needs_attach", "pane", "session", "window", "worktree"])
         self.assertEqual((result["session"], result["window"], result["needs_attach"], result["pane"]),
                          ("fake-session", "@7", False, "%9"))
         self.assertTrue(os.path.isdir(result["worktree"]))
         self.assertTrue(result["branch"].startswith("task/"))
         self.assertEqual(json.loads(self.launch("claude", "--dir", str(self.plain), "--json")[1]),
                          {"session": "fake-session", "window": "@7", "pane": "%9", "worktree": None,
-                          "branch": None, "needs_attach": False})
+                          "branch": None, "needs_attach": False, "caller_closes": None})
 
     def test_json_pane_is_null_when_the_query_fails_and_the_launch_still_succeeds(self) -> None:
         self.sessions.pane = None
@@ -571,6 +572,45 @@ class LaunchTests(unittest.TestCase):
         self.assertIn("plain-title", branch)
         self.assertNotIn("reply", branch)
         self.assertEqual(Path(prompt).read_text(encoding="utf-8"), "Plain title\nsecond line\n")
+
+    def run_shells(self) -> list[list[str]]:
+        return [call for call in self.sessions.calls if "run-shell" in call]
+
+    def test_handoff_from_an_agent_session_closes_its_pane_and_drops_the_reply_line(self) -> None:
+        prompt = self.write("next.md", "Continue the task\n")
+        with patch.dict(os.environ, {"TMUX": "/tmp/s,1,0", "TMUX_PANE": "%7", "CLAUDECODE": "1"}):
+            status, out, error = self.launch("claude", "--dir", str(self.plain), "--prompt-file", prompt,
+                                             "--handoff")
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(self.run_shells(), [["tmux", "run-shell", "-b", "-d", "3", "-C", "kill-pane -t %7"]])
+        self.assertIn("handoff: this session closes in 3 s", out)
+        self.assertIn("end your turn now, without a message", out)
+        self.assertEqual(self.command(), f'{HAND} "$(cat {shlex.quote(prompt)})"')
+
+    def test_handoff_outside_an_agent_session_closes_nothing_and_says_to_stop(self) -> None:
+        for environment in ({"TMUX": "/tmp/s,1,0", "TMUX_PANE": "%7"}, {"CLAUDECODE": "1"}):
+            with self.subTest(environment=environment), patch.dict(os.environ, environment):
+                self.sessions.calls.clear()
+                status, out, error = self.launch("claude", "--dir", str(self.plain), "--handoff")
+                self.assertEqual((status, error), (0, ""))
+                self.assertEqual(self.run_shells(), [])
+                self.assertIn("this session cannot close itself", out)
+                self.assertIn("end your turn now, without a message", out)
+
+    def test_handoff_json_reports_whether_the_caller_closes(self) -> None:
+        with patch.dict(os.environ, {"TMUX": "/tmp/s,1,0", "TMUX_PANE": "%7", "CLAUDECODE": "1"}):
+            status, out, _ = self.launch("claude", "--dir", str(self.plain), "--handoff", "--json")
+        self.assertEqual(status, 0)
+        self.assertIs(json.loads(out)["caller_closes"], True)
+        status, out, _ = self.launch("claude", "--dir", str(self.plain), "--json")
+        self.assertIsNone(json.loads(out)["caller_closes"])
+
+    def test_without_handoff_the_caller_is_never_closed(self) -> None:
+        with patch.dict(os.environ, {"TMUX": "/tmp/s,1,0", "TMUX_PANE": "%7", "CLAUDECODE": "1"}):
+            status, out, _ = self.launch("claude", "--dir", str(self.plain))
+        self.assertEqual(status, 0)
+        self.assertEqual(self.run_shells(), [])
+        self.assertNotIn("handoff", out)
 
     def test_bkf_help_lists_launch(self) -> None:
         stdout = io.StringIO()
@@ -770,6 +810,24 @@ class RealTmuxLaunchTests(unittest.TestCase):
             os.environ.pop(name, None)
         self.addCleanup(subprocess.run, ["tmux", "-L", self.socket, "kill-server"],
                         capture_output=True, check=False)
+
+    @requires_tmux_server
+    def test_close_pane_later_kills_the_pane_after_the_delay(self) -> None:
+        tmux = ["tmux", "-L", self.socket]
+        subprocess.run([*tmux, "new-session", "-d", "-s", "caller", "sleep 600"], check=True)
+        subprocess.run([*tmux, "new-window", "-d", "-t", "caller", "sleep 600"], check=True)
+        pane = subprocess.run([*tmux, "list-panes", "-t", "caller:0", "-F", "#{pane_id}"], check=True,
+                              capture_output=True, text=True).stdout.strip()
+        session_tmux.close_pane_later(pane, delay=1, environ=os.environ)
+        panes = lambda: subprocess.run([*tmux, "list-panes", "-a", "-F", "#{pane_id}"],
+                                       capture_output=True, text=True).stdout.split()
+        self.assertIn(pane, panes())
+        for _ in range(50):
+            if pane not in panes():
+                break
+            time.sleep(0.1)
+        self.assertNotIn(pane, panes())
+        self.assertEqual(len(panes()), 1)
 
     def launch_json(self, *arguments: str) -> dict:
         stdout = io.StringIO()

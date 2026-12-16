@@ -38,6 +38,16 @@ class PlanTests(unittest.TestCase):
         self.plain.mkdir()
         make_repo(self.repo)
         self.environ = {"BKF_PLAN_PENDING_DIR": str(self.pending), "BKF_PLAN_RUNS_DIR": str(self.runs)}
+        self.launches: list[tuple[list[str], str]] = []
+        self.launch_status = 0
+        launcher = mock.patch("bkf_launch.main", self.fake_launch)
+        launcher.start()
+        self.addCleanup(launcher.stop)
+
+    def fake_launch(self, arguments: list[str]) -> int:
+        prompt = Path(arguments[arguments.index("--prompt-file") + 1]).read_text(encoding="utf-8")
+        self.launches.append((list(arguments), prompt))
+        return self.launch_status
 
     def tearDown(self) -> None:
         self.directory.cleanup()
@@ -105,28 +115,83 @@ class NewApproveTests(PlanTests):
 
     def test_approve_moves_plan_to_running(self) -> None:
         self.run_plan("new", "alpha")
-        status, output, error = self.run_plan("approve", "alpha")
+        status, output, error = self.run_plan("approve", "alpha", "--model", "m")
         self.assertEqual((status, error), (0, ""))
         target = self.running_plan("alpha")
         self.assertEqual(output, f"{target.resolve()}\n")
         self.assertFalse(self.pending_plan("alpha").exists())
         self.assertTrue((target / "plan.md").is_file())
 
+    def test_approve_hands_the_plan_to_a_new_coordinator_that_closes_this_session(self) -> None:
+        self.run_plan("new", "alpha")
+        status, output, error = self.run_plan("approve", "alpha", "--model", "opus", "--effort", "high")
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(len(self.launches), 1)
+        arguments, prompt = self.launches[0]
+        self.assertEqual(arguments[:3], ["claude", "--dir", str(self.repo.resolve())])
+        self.assertEqual(arguments[arguments.index("--model") + 1], "opus")
+        self.assertEqual(arguments[arguments.index("--effort") + 1], "high")
+        self.assertEqual(arguments[arguments.index("--title") + 1], "plan alpha")
+        self.assertIn("--handoff", arguments)
+        self.assertIn("plan alpha", prompt)
+        self.assertIn("already approved", prompt)
+        self.assertIn("bkf plan status alpha", prompt)
+
+    def test_approve_with_stay_keeps_this_session_open(self) -> None:
+        self.run_plan("new", "alpha")
+        status, output, error = self.run_plan("approve", "alpha", "--model", "m", "--stay")
+        self.assertEqual((status, error), (0, ""))
+        arguments, _ = self.launches[0]
+        self.assertNotIn("--handoff", arguments)
+        self.assertNotIn("--effort", arguments)
+        self.assertIn("stays open", output)
+
+    def test_approve_needs_a_model(self) -> None:
+        self.run_plan("new", "alpha")
+        status, _, error = self.run_plan("approve", "alpha")
+        self.assertEqual(status, 2)
+        self.assertIn("--model", error)
+        self.assertTrue(self.pending_plan("alpha").is_dir())
+        self.assertEqual(self.launches, [])
+
+    def test_a_failed_launch_keeps_the_plan_approved_and_a_rerun_only_opens_the_coordinator(self) -> None:
+        self.run_plan("new", "alpha")
+        self.launch_status = 1
+        status, _, error = self.run_plan("approve", "alpha", "--model", "m")
+        self.assertEqual(status, 1)
+        self.assertIn("run bkf plan approve alpha again", error)
+        self.assertTrue(self.running_plan("alpha").is_dir())
+        self.launch_status = 0
+        status, output, error = self.run_plan("approve", "alpha", "--model", "m")
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(output, f"{self.running_plan('alpha').resolve()}\n")
+        self.assertEqual(len(self.launches), 2)
+
+    def test_approve_from_a_linked_worktree_opens_the_coordinator_there(self) -> None:
+        self.run_plan("new", "alpha")
+        linked = self.plain / "linked"
+        git(self.repo, "worktree", "add", "-q", "-b", "side", str(linked))
+        status, _, error = self.run_plan("approve", "alpha", "--model", "m", cwd=linked)
+        self.assertEqual((status, error), (0, ""))
+        arguments, _ = self.launches[0]
+        self.assertEqual(arguments[arguments.index("--dir") + 1], str(linked.resolve()))
+        self.assertTrue(self.running_plan("alpha").is_dir())
+
     def test_approve_refusals(self) -> None:
-        status, _, error = self.run_plan("approve", "missing")
+        status, _, error = self.run_plan("approve", "missing", "--model", "m")
         self.assertEqual(status, 1)
         self.assertTrue(error.startswith("bkf plan: "))
 
         self.run_plan("new", "alpha")
         self.running_plan("alpha").mkdir(parents=True)
-        status, _, error = self.run_plan("approve", "alpha")
+        status, _, error = self.run_plan("approve", "alpha", "--model", "m")
         self.assertEqual(status, 1)
         self.assertTrue(error.startswith("bkf plan: "))
         self.assertTrue(self.pending_plan("alpha").is_dir())
 
         self.run_plan("new", "beta")
         (self.unit(self.pending_plan("beta"), "u1") / "worktree-checkout").write_text("x", encoding="utf-8")
-        status, _, error = self.run_plan("approve", "beta")
+        status, _, error = self.run_plan("approve", "beta", "--model", "m")
         self.assertEqual(status, 1)
         self.assertTrue(error.startswith("bkf plan: "))
         self.assertTrue(self.pending_plan("beta").is_dir())
@@ -135,7 +200,7 @@ class NewApproveTests(PlanTests):
         self.assertEqual(self.run_plan("list"), (0, "", ""))
         self.run_plan("new", "beta")
         self.run_plan("new", "alpha")
-        self.run_plan("approve", "alpha")
+        self.run_plan("approve", "alpha", "--model", "m")
         self.unit(self.running_plan("alpha"), "u1")
         self.unit(self.running_plan("alpha"), "u2")
         self.unit(self.pending_plan("beta"), "u1")
@@ -160,7 +225,7 @@ class NewApproveTests(PlanTests):
         self.assertIn(f"alpha  pending  0 unit(s)  {self.pending_plan('alpha').resolve()}", output)
 
     def test_outside_git_every_subcommand_refuses(self) -> None:
-        for arguments in (("new", "alpha"), ("approve", "alpha"), ("list",), ("status",)):
+        for arguments in (("new", "alpha"), ("approve", "alpha", "--model", "m"), ("list",), ("status",)):
             with self.subTest(arguments=arguments):
                 status, output, error = self.run_plan(*arguments, cwd=self.plain)
                 self.assertEqual(status, 1)
@@ -183,14 +248,14 @@ class StatusTests(PlanTests):
     def test_status_with_several_plans_refuses(self) -> None:
         self.run_plan("new", "beta")
         self.run_plan("new", "alpha")
-        self.run_plan("approve", "beta")
+        self.run_plan("approve", "beta", "--model", "m")
         status, _, error = self.run_plan("status")
         self.assertEqual(status, 1)
         self.assertEqual(error, f"bkf plan: several plans for {REPO}: alpha, beta\n")
 
     def test_status_without_name_reports_the_only_plan(self) -> None:
         self.run_plan("new", "alpha")
-        self.run_plan("approve", "alpha")
+        self.run_plan("approve", "alpha", "--model", "m")
         status, output, error = self.run_plan("status")
         self.assertEqual((status, error), (0, ""))
         self.assertEqual(output.splitlines()[0], f"plan alpha (running) {self.running_plan('alpha').resolve()}")
@@ -704,7 +769,7 @@ class DecideResumeTests(PlanTests):
     def test_plan_flag_chooses_one_of_several(self) -> None:
         self.write_plan("alpha", "# Plan: alpha\n")
         self.write_plan("beta", "# Plan: beta\n")
-        self.run_plan("approve", "beta")
+        self.run_plan("approve", "beta", "--model", "m")
         log = self.running_plan("beta") / "decisions.md"
         status, output, error = self.decide("for beta", "--plan", "beta")
         self.assertEqual((status, error), (0, ""))
