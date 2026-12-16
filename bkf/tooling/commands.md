@@ -35,6 +35,7 @@ tags: [bkf, tooling, installation, validation, map-inventory]
 | Approve and push the signed release tag of an environment | [bkf release](#bkf-release) |
 | Begin, gate, check and record the units of an agentic-work run; a wave integrates them | [bkf unit](#bkf-unit) |
 | Start Claude Code with the bkfhand harness | [bkf hand](#bkf-hand) |
+| Give one session more context before automatic compaction | [bkf context](#bkf-context) |
 | Send a message into another agent session's tmux pane, as if the user typed it | [bkf send](#bkf-send) |
 | Delete merged branches and their clean worktrees, after a preview | [bkf prune](#bkf-prune) |
 
@@ -232,7 +233,7 @@ and [INSTALL.md](/INSTALL.md).
 - **guard** protects costly reads and enforces command boundaries. The first whole-file read of a large navigated document is denied and the second is allowed, because reading the whole document costs more. A wave is one `bkf unit launch` call with every brief, so the briefs of one wave stay together; launchers started in the foreground or backgrounded by hand are denied because the session cannot show their state, and a second launch with the same agent, model and effort within 3 seconds is denied as a split wave. The hook asks the user before a git command that discards work; approval is the user’s request, while `branch -d` and `worktree remove` without force pass because git refuses what is not merged or is dirty. A delegated agent (`BKF_DELEGATED`) may not change the merge queue because the main agent merges; `bkf merge status` stays allowed. A background command needs its own time limit because a hang leaves the session idle until the user returns; a `&` that backgrounds a job by hand is denied because the job is invisible and outlives the call.
 - **audit** audits the repository on a `bkf:` prompt. The prompt still reaches the agent, and the audit changes nothing in the repository.
 - **tabname** names interactive sessions in tmux. A name the user chose is kept; a number for a session is free again when the session ends.
-- **context** preserves a continuation across compaction. It warns before compaction and keeps the continuation note across it; a configured window smaller than the sessions’ real window makes every session look full. A mission session is reminded to keep following the mission skill.
+- **context** warns once per compaction cycle to write a continuation note and, for a plan coordinator, to update the plan. It names no skill: a second warning made agents rewrite the note, and a named skill made them reread it each cycle. The continuation survives compaction. The `PreCompact` hook holds automatic compaction while a session's hold (`bkf context hold`) is below its new limit; manual `/compact` is never blocked. A configured window smaller than the sessions' real window makes every session look full. A mission session is reminded to keep following the mission skill.
 - **comments** checks edits against comment enforcement. The hook does nothing while enforcement is off and never fails the host; the edit stands and the agent is told, and the repository does not land while a disallowed comment remains.
 
 `install` previews by default; `--write` applies the installation. The script is copied rather than linked, so hooks survive a moved checkout. Other tools’ entries and other settings are kept, and an unreadable file stops the command before anything is written. Hook failures exit 0. A probe checks the installed command itself, so a stale copy that cannot answer is reported as broken. There is no uninstall: remove the entries by hand. Codex asks for a one-time review of new hooks; run `/hooks` in Codex after the first install. A full install also removes the `bkf hooks run task` entries of earlier versions.
@@ -372,6 +373,15 @@ typed into the window while it runs reaches the agent only when the agent opens,
 The prompt is expanded by the window shell because typing a line of tens of
 kilobytes overflows the terminal. The tests use a separate tmux server and never
 touch the user tmux server.
+
+## bkf context
+
+`bkf context hold [+N|off]` moves the automatic compaction of the Claude Code session it runs in,
+found by `CLAUDE_CODE_SESSION_ID`, so the user runs it as `! bkf context hold` in that session.
+`+N` (default `+5`) sets the session's compaction to `compact_percent + N` and its warning to
+`warn_percent + N`; `off` removes the hold, so a session already past the configured point compacts on
+its next turn. Claude Code still compacts when a request no longer fits the window. Compaction clears the
+hold. Outside a Claude Code session it exits 1.
 
 ## bkf send
 

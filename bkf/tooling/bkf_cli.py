@@ -129,6 +129,12 @@ COMMANDS = {
         "to clean up merged branches and worktrees; never deletes unmerged or dirty work",
         "close the work",
     ),
+    "context": (
+        "context_hook:cli",
+        "Give this session more context before automatic compaction, or take it back",
+        "when a session should not compact yet: '! bkf context hold', later '! bkf context hold off'",
+        "install and repository setup",
+    ),
     "hooks": (
         "bkf_hooks",
         "Preview, install, or check the agent prefix-mode and orientation hooks",

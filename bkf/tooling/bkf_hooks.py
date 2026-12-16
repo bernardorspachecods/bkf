@@ -120,7 +120,7 @@ def registrations(home: Path, only: str | None) -> list[Registration]:
     wanted += [Registration("merge", event, None, merge, merge_owner) for event in ("UserPromptSubmit", "Stop", "PostToolUse")]
     context = f"{bkf_command(home)} hooks run context"
     context_owner = re.compile(r"(^|/)bkf hooks run context$")
-    for event in ("PostToolUse", "UserPromptSubmit", "SessionStart"):
+    for event in ("PostToolUse", "UserPromptSubmit", "SessionStart", "PreCompact"):
         wanted.append(Registration("context", event, None, context, context_owner, claude_only=True))
     pane = f"{bkf_command(home)} hooks run pane"
     pane_owner = re.compile(r"(^|/)bkf hooks run pane$")
