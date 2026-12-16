@@ -33,6 +33,8 @@ BKF answers this with a few ideas applied consistently, not with a fixed set of 
 | Repo library | `repo-library/` in each repo | A repo's own procedures and modules, added to the modules and never restating them | A repo has local rules the shared modules cannot know; the more specific rule wins |
 | Workflows | The skill `agentic-work`, with the script that runs it (`scripts/`) | A coordinator guide (the `SKILL.md`) and role guides (`roles/`): agents do the middle of a task, each reviewed by another, and the user steers at the start and judges at the end | Work that spans agents needs roles that do not review their own output; small tasks stay plain skills |
 
+Call this a workflow type; avoid the term "workflow shape".
+
 The format defines what a valid bundle is, and its tooling makes the structure checkable. The optional stop hook runs checks on changed bundles because relying on an agent to remember them leaves gaps. The other layers guide judgment; review and the feedback file help correct the rules when something goes wrong.
 
 ## Hooks

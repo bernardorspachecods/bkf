@@ -9,6 +9,7 @@ TOOLING = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLING))
 
 from launch_guard import AGY_REASON, REASON, SPLIT_REASON, check  # noqa: E402
+import launch_guard  # noqa: E402
 
 
 def call(command, background=False, tool="Bash"):
@@ -404,6 +405,16 @@ class LaunchGuardTests(unittest.TestCase):
             state_dir = Path(tmp)
             self.assertIsNone(self._session_call("ls", state_dir))
             self.assertEqual(list(state_dir.iterdir()), [])
+
+
+class LaunchGuardExpansionTests(unittest.TestCase):
+    def test_a_launch_that_bash_expands_in_an_unquoted_heredoc_is_seen(self):
+        words = [w for w, _ in launch_guard.command_segments("cat <<EOF\n$(bkf launch claude --dir .)\nEOF")]
+        self.assertIn(["bkf", "launch", "claude", "--dir", "."], words)
+
+    def test_a_launch_in_a_quoted_heredoc_body_is_text(self):
+        words = [w for w, _ in launch_guard.command_segments("cat <<'EOF'\n$(bkf launch claude --dir .)\nEOF")]
+        self.assertNotIn(["bkf", "launch", "claude", "--dir", "."], words)
 
 
 if __name__ == "__main__":

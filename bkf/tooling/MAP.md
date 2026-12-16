@@ -4,8 +4,8 @@ description: Defines the BKF command interfaces and implements tools that genera
 
 # BKF Tooling Map
 
-Start with `bkf help` for the command list and `commands.md` for the installed
-CLI. The implementation files are linked below.
+Start with `bkf help` for the usage of each command and `commands.md` for why it exists
+and the rules it enforces. The implementation files are linked below.
 
 To run the tests, use the commands below from the repository root; they assume
 `bkf` is installed per `INSTALL.md`. The tooling tests need the dependencies in
@@ -23,7 +23,7 @@ To add or change a hook:
 2. Handle its `bkf hooks run <event>` in [hook_events.py](/bkf/tooling/hook_events.py), as every event but `rules` is: the event name in `EVENTS`, a branch in `main`, and a case in `_probe`, which rejects an event it does not know. Put a substantial handler in its own module.
 3. Add a new module to `py-modules` in [pyproject.toml](/bkf/tooling/pyproject.toml); the installed command fails with `ModuleNotFoundError` until it is reinstalled with `--reinstall`.
 4. Add tests in `tests/test_hooks.py` and `tests/test_hook_events.py`.
-5. Describe the behavior in the [`bkf hooks` section](/bkf/tooling/commands.md#bkf-hooks), its only owner, including the group list in its usage line.
+5. Record the hook's purpose and any rule it enforces in the [`bkf hooks` section](/bkf/tooling/commands.md#bkf-hooks), one line per group; the code holds how it runs.
 6. Run the tests, reinstall, then `bkf hooks install` to preview, `bkf hooks install --write` and `bkf hooks status`.
 
 To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bkf_cli.py), which also feeds `bkf help`, and a section and a navigation-map row in [commands.md](/bkf/tooling/commands.md); steps 3, 4 and the tests of step 6 apply as for a hook.
@@ -34,7 +34,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 | What it is | Document |
 | --- | --- |
 | What the repository's bkf.json declares to the bkf tools, which sections exist and who owns each contract, and how a section changes. This document owns the file; the others link to it. | [bkf-json.md](/bkf/tooling/bkf-json.md) |
-| Explains how to install the central bkf command and documents each subcommand's invocation, options, and exit status. The command list is `bkf help`; the rules they apply are owned by the specification and profiles. | [commands.md](/bkf/tooling/commands.md) |
+| Explains why each bkf command exists and the rules it enforces. Usage, options, exit statuses and output are in `bkf help` and the code; the format rules are owned by the specification and profiles. | [commands.md](/bkf/tooling/commands.md) |
 <!-- BKF:GENERATED-MEMBER-INVENTORY:END -->
 
 ## Artifact references

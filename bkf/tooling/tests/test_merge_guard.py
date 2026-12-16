@@ -189,5 +189,33 @@ class MergeGuardTest(unittest.TestCase):
                 self.assertIsNone(merge_guard.check(self.agy_payload(f"bkf merge {name}", root_id="c1")))
 
 
+class MergeGuardExpansionTest(unittest.TestCase):
+    def setUp(self) -> None:
+        patcher = patch.dict(os.environ)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ["BKF_DELEGATED"] = "1"
+
+    def denied(self, command: str) -> bool:
+        return merge_guard.check(payload(command)) is not None
+
+    def test_a_merge_named_in_single_quotes_is_text(self):
+        for command in ("printf '%s\\n' 'row: `bkf merge verify` runs it'", "echo '$(bkf merge land)'",
+                        "cat <<'EOF'\n`bkf merge land`\nEOF"):
+            with self.subTest(command):
+                self.assertFalse(self.denied(command))
+
+    def test_a_merge_that_bash_expands_is_denied(self):
+        for command in ("echo $(bkf merge land)", "echo `bkf merge land`", "printf '%s' \"`bkf merge land`\"",
+                        "cat <<EOF\n`bkf merge land`\nEOF", "cat <<EOF\nit's `bkf merge land`\nEOF",
+                        "echo `echo $(bkf merge land)`"):
+            with self.subTest(command):
+                self.assertTrue(self.denied(command))
+
+    def test_a_read_only_merge_inside_an_expansion_stays_allowed(self):
+        self.assertFalse(self.denied("echo `bkf merge status`"))
+        self.assertFalse(self.denied("cat <<EOF\n$(bkf merge --help)\nEOF"))
+
+
 if __name__ == "__main__":
     unittest.main()

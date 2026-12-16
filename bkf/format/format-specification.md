@@ -1,6 +1,6 @@
 ---
 bkf: document
-description: "Defines BKF bundle membership, tracking, maps, links, reserved files, and conformance. Terms are defined in glossary.md; field requirements are in frontmatter-profiles.md."
+description: "Defines BKF bundle membership, tracking, maps, links, reserved files, and conformance; field requirements are in frontmatter-profiles.md."
 tags: [bkf, specification]
 ---
 
@@ -14,7 +14,7 @@ tags: [bkf, specification]
 | Apply map and log conventions | [Reserved files and maps](#3-reserved-files-and-maps) |
 | Prepare BKF documents and frontmatter | [BKF documents and profiles](#4-bkf-documents-and-profiles) and the [frontmatter profiles](/bkf/format/frontmatter-profiles.md) |
 | Link documents | [Cross-linking and paths](#5-cross-linking-and-paths) |
-| Look up a term | [Terminology](#2-terminology) and the [glossary](/bkf/format/glossary.md) |
+| Look up a term | [Terminology](#2-terminology) and the sections it points to |
 | Check bundle conformance | [Conformance](#6-conformance) |
 
 ## 1. Purpose and scope
@@ -79,7 +79,7 @@ BKF structure.
 
 ## 2. Terminology
 
-The terms used in BKF are defined in the [glossary](/bkf/format/glossary.md).
+The terms used in BKF are defined in the sections that own them.
 
 ---
 

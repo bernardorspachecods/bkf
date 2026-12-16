@@ -371,5 +371,30 @@ class AntigravityModes(unittest.TestCase):
         self.assertIsNone(self.pre_tool_use("run_command", {"CommandLine": "rm -f tmp.txt"}))
 
 
+class BashExpansions(unittest.TestCase):
+    def test_unquoted_heredoc_expansions_are_checked_by_the_git_guard(self):
+        for command in ("cat <<EOF\n$(git rebase main)\nEOF", "cat <<EOF\n`git rebase main`\nEOF",
+                        "cat <<EOF\nit's `git rebase main`\nEOF"):
+            with self.subTest(command):
+                self.assertIn("git rebase is blocked", agent_modes.git_guard_reason(command))
+
+    def test_quoted_heredoc_bodies_and_single_quotes_are_text(self):
+        for command in ("cat <<'EOF'\n$(git rebase main)\nEOF", "cat <<'EOF'\n`git rebase main`\nEOF",
+                        "echo '$(git rebase main)'", "printf '%s' 'run `git rebase main` later'"):
+            with self.subTest(command):
+                self.assertIsNone(agent_modes.git_guard_reason(command))
+
+    def test_an_unquoted_heredoc_expansion_is_not_read_only(self):
+        self.assertFalse(bash_is_readonly("cat <<EOF\n`rm -f x`\nEOF"))
+        self.assertTrue(bash_is_readonly("cat <<'EOF'\n`rm -f x`\nEOF"))
+        self.assertTrue(bash_is_readonly("echo '`rm -f x`'"))
+
+    def test_expansions_lists_what_bash_runs(self):
+        self.assertEqual(agent_modes.expansions("echo $(a b) `c d`"), ["a b", "c d"])
+        self.assertEqual(agent_modes.expansions("echo '$(a b)'"), [])
+        self.assertEqual(agent_modes.expansions("cat <<EOF\n`x`\nEOF"), ["x"])
+        self.assertEqual(agent_modes.expansions("cat <<'EOF'\n`x`\nEOF"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

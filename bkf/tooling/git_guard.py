@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from agent_modes import _without_heredoc_bodies
+from agent_modes import _without_heredoc_bodies, expansions
 from launch_guard import _expand_shell_strings, _segments, agy_tool_call, is_agy, program
 
 WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
@@ -49,6 +49,15 @@ def _discards(words: list[str]) -> bool:
     return False
 
 
+def _command_segments(command):
+    segments = []
+    for line in _without_heredoc_bodies(command).replace("\\\n", " ").split("\n"):
+        segments.extend(_segments(line))
+    for inner in expansions(command):
+        segments.extend(_command_segments(inner))
+    return segments
+
+
 def check(data: dict) -> dict | None:
     agy = is_agy(data)
     if agy:
@@ -63,10 +72,7 @@ def check(data: dict) -> dict | None:
         command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str) or not command.strip():
         return None
-    segments: list[tuple[list[str], str]] = []
-    for line in _without_heredoc_bodies(command).replace("\\\n", " ").split("\n"):
-        segments.extend(_segments(line))
-    if not any(_discards(words) for words, _ in _expand_shell_strings(segments)):
+    if not any(_discards(words) for words, _ in _expand_shell_strings(_command_segments(command))):
         return None
     if agy:
         return {"decision": "force_ask", "reason": REASON}
