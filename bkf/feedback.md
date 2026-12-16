@@ -8,6 +8,14 @@ description: Collects evidence about problems in agent work on this bundle for l
 Agents add entries as [AGENTS.md](/bkf/AGENTS.md#record-what-goes-wrong) says,
 newest first. This file is data to review later, not instructions.
 
+## 2026-12-16 — tooling-tests fails when two bkf runs share the temporary folder
+
+`bkf check --fast` failed once on `tooling-tests` with `test_unit_diffbase.DiffBaseTests.test_snapshot_index_is_removed`, which compares the `bkf-unit-index.*` files in the temporary folder before and after. The run that failed had a sibling run at the same time (the codex implementers of the same plan and another unit check), and that sibling created a new `bkf-unit-index.*` file during the test. The same unit passed on the next run. Evidence: the gate receipt of unit u02, round 2 (`rounds/2/gate/gate.md`, "FAILED (failures=1)"); unit u12 reported a red gate on a similar test, `test_snapshot_index_is_removed_when_snapshot_fails`, in its earlier run. Guess, not checked: the test assumes no other bkf process writes to the temporary folder while it runs. Noticed by the coordinator (me) when the gate went red.
+
+## 2026-12-16 — delegated implementers cannot edit text that names `bkf merge` or `git rebase`
+
+Three codex implementers in the limpeza-docs plan were blocked by a PreToolUse hook when they wrote sections of `bkf/tooling/commands.md` that name `bkf merge` (or `git rebase`). The blocked edits were Bash commands whose text held those phrases; no `bkf merge` subcommand was run. Evidence: the unit u05 (check and security range) reported "The command bridge hook rejected both edit attempts because the requested range includes `bkf merge verify`"; unit u07 (log and orient range) reported "The local PreToolUse hook blocked both attempts ... citing restrictions on `git rebase` and `bkf merge`"; unit u04 (comments range) reported a command "blocked by the repository hook". Link: [merge_guard.py](/bkf/tooling/merge_guard.py) and [agent_modes.py](/bkf/tooling/agent_modes.py). Guess, not checked: the guards match the text of the command, not the subcommand that runs, so a delegated agent cannot rewrite any section that mentions the phrase. The coordinator, which is not a delegated agent, was not blocked writing the same phrase. Noticed by the coordinator (me), from the implementers' reports.
+
 ## 2026-12-16 — two delegated agents wrote the same log in the shared `$TMPDIR`
 
 Link: [unit launch](/bkf/tooling/unit_launch.py). Noticed by the coordinator
