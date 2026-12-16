@@ -57,11 +57,10 @@ ioreg -n Root -d1 -a | grep -A1 CGSSessionScreenIsLocked   # <true/> = locked; n
 scripts/agent-test-app.sh [file ...]                       # prints bundle_id=… pid=…
 
 # 2. Find its window.
-peekaboo window list --app <bundle id or name> --json      # window_id, observation_capability
+peekaboo window list --app <bundle id or name> --json
 
 # 3. Look: screenshot and element map in one call (does not activate).
 peekaboo see --window-id <WID> --path <scratchpad>/shot.png --json
-#   data.snapshot_id, data.ui_elements[] with id (elem_N), role, label, identifier
 #   "AX tree incomplete": retry once; if it persists, check the window is on this Space.
 
 # 4. Act on elements from that snapshot: one action per snapshot, then `see` again.

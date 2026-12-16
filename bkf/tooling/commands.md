@@ -1,6 +1,6 @@
 ---
 bkf: document
-description: "Explains how to install the central bkf command and documents each subcommand's invocation, options, and exit status. The command list is `bkf help`; the rules they apply are owned by the specification and profiles."
+description: "Explains why each bkf command exists and the rules it enforces. Usage, options, exit statuses and output are in `bkf help` and the code; the format rules are owned by the specification and profiles."
 tags: [bkf, tooling, installation, validation, map-inventory]
 ---
 
@@ -40,231 +40,46 @@ tags: [bkf, tooling, installation, validation, map-inventory]
 
 ## Install
 
-The package is maintained in this directory. Install it in editable mode so
-the `bkf` command uses this checkout and its declared dependencies; bundle
-repositories need no copies of the scripts. From the BKF source repository:
-
-```sh
-uv tool install --editable ./bkf/tooling
-```
-
-The executable is installed under `~/.local/bin`. If `bkf` is not found, run
-`uv tool update-shell` and reopen the shell, or call `~/.local/bin/bkf`. In a
-checkout without the installed command, use `bkf/tooling/.venv/bin/bkf`. If the
-checkout moves, reinstall from the new path.
-
-The editable install records the `py-modules` list in `pyproject.toml` when it
-is created. After adding or renaming a module there, a command fails with
-`ModuleNotFoundError` until each install is refreshed: rerun the command above
-with `--reinstall`, and for a checkout's `.venv` run
-`uv pip install --python bkf/tooling/.venv/bin/python -e bkf/tooling`.
-
-Skills are installed through the symlink `~/.claude/skills`. Create it on a new
-machine.
+After adding or renaming a module in `py-modules` in
+[`pyproject.toml`](/bkf/tooling/pyproject.toml), reinstall each install so the
+command can import it.
 
 ## bkf help
 
-`bkf help` lists the commands grouped by the task an agent has in hand, each with
-its summary and a `use:` line that says when to run it. `bkf help <command>`
-shows that command's options. `bkf help <words...>` lists the commands whose name,
-summary or `use:` line contains every word, case-insensitively; with no match it
-prints the full list to stderr and exits `2`. Every form exits `0` otherwise; an
-unknown command, or `help` itself as the target, exits `2`.
-
-When the current git repository's root `bkf.json` turns a section off, the command
-that reads it shows `off here (<section>): <reason>` under its `use:` line. A `bkf.json` that
-cannot be read adds nothing and does not fail help. `COMMANDS` in
-[bkf_cli.py](/bkf/tooling/bkf_cli.py) owns the list, groups and `use:` lines;
-`OFF_SECTIONS` there maps each command to its section.
+Use `bkf help` to find a command for the task at hand.
 
 ## bkf validate
 
-`bkf validate <bundle-root>` checks the bundle against its declared BKF version
-and prints findings with severity, code, path, and explanation. The rules are
-in the [specification](/bkf/format/format-specification.md#6-conformance) and the
-[frontmatter profiles](/bkf/format/frontmatter-profiles.md). It does not check
-body quality or style, linked artifact contents, or remote URLs (URL syntax
-only). A fragment that names no anchor of its Markdown target is the error
-`LINK_ANCHOR_MISSING`, on the linking file; the
-[specification §5.1](/bkf/format/format-specification.md#51-links-between-documents)
-says which anchors count.
-
-- The repository's [`bkf.json`](/bkf/tooling/bkf-json.md) at the bundle root must
-  declare every section: a missing file is the error `BKF_JSON_SECTION_MISSING`
-  listing all sections, and each missing section is one such error saying to
-  declare it or turn it off with `{"off": "<reason>"}`. A section that its
-  reader rejects, or a file that is not a JSON object, is the error
-  `BKF_JSON_SECTION_INVALID`.
-- Exit `0`: conformant with the supported version. `1`: non-conformant. `2`: the
-  bundle path was invalid, or the declared version is unsupported and
-  best-effort checks could not establish conformance.
-- An older declared version gets best-effort validation, and its finding MUST
-  tell the agent to run `bkf updates <bundle-root>` on that bundle. An
-  unrecognized version gets best-effort validation, and the finding says
-  whether to update the validator or move the bundle to a supported version.
-- A `MAP.md` below the bundle root that declares `bkf_version` is
-  `NESTED_BUNDLE_REMOVED`, an error: a repository has one bundle. The finding
-  says to run `bkf upgrade <bundle-root>`, which removes the line, and lists the
-  root-only files of that folder (`readme.md`, notes files, `ext-schema.yaml`,
-  `tag-vocabulary.yaml`, `search.yaml`) that must be merged into the root by hand.
-- A tracked description containing `open when` or `use when` is a warning, as
-  is a document over 350 body lines or 2,000 words without a `## Navigation
-  map` table (`NAVIGATION_MAP_REVIEW`). A document with that table gets
-  `NAVIGATION_MAP_STALE` for a link to a heading that does not exist, a level 2
-  section no row reaches, or a table without rows, whatever its size
-  ([specification §4](/bkf/format/format-specification.md#4-bkf-documents-and-profiles)).
-  The `feedback` and `ideas` logs are exempt from the navigation map warnings.
-  When any navigation map warning is printed, one paragraph on writing the map
-  ends the findings.
-- A `MAP.md` below the bundle root gets `MAP_TOO_SMALL` when it covers 4 or fewer items: its tracked documents and
-  child maps in scope, plus its artifact references and `## Task routes` rows.
-  The finding asks the agent to delete the map when its parent can list the
-  contents, or to ask the user when that is not obvious. It is a warning, and
-  the stop hook gives it to the agent for changed `MAP.md` files.
-- A bundle with a `tag-vocabulary.yaml` gets `TAG_VOCABULARY_INVALID` for an
-  unusable file and `TAG_UNKNOWN` for each tag that is not a canonical tag
-  ([frontmatter profiles](/bkf/format/frontmatter-profiles.md#tag-vocabulary)).
-- A bundle with a `search.yaml` gets `SEARCH_CONFIG_INVALID` for an unusable
-  file (see [`search.yaml`](#searchyaml)).
-- A [notes file](/bkf/format/format-specification.md#34-notes-files) with a `bkf`
-  field is `NOTES_TRACKED`, and a link to one from a document or a map is
-  `NOTES_LINKED`; both are errors. The validator reads only a notes file's
-  frontmatter, and frontmatter it cannot parse is not a finding.
-- `REPO_LIBRARY_ENTRY_UNLINKED` warns when no enclosing-bundle document outside
-  `repo-library/` links to a Markdown entry.
-- `AGENT_INSTRUCTIONS_LONG` warns when an `AGENTS.md` or `CLAUDE.md` anywhere in
-  the bundle has a body over 250 words (frontmatter not counted), because agent
-  harnesses load these files into every session. The finding says to move rules
-  a hook or script can check into that hook or script, and detail into the
-  document that owns it, leaving a pointer.
+Conformance rules are owned by the [specification](/bkf/format/format-specification.md#6-conformance)
+and the [frontmatter profiles](/bkf/format/frontmatter-profiles.md). It does not check body quality
+or style, linked artifact contents, or remote URLs (URL syntax only).
+Keep agent instructions short because harnesses load them into every session.
 
 ## bkf updates
 
-`bkf updates [PATH]...` finds every folder whose `MAP.md` declares `bkf_version`
-under each path, including the path itself. With no paths, it uses `.`. It reports every found bundle in
-one run. For each bundle, it prints the bundle path, its declared version, the
-version supported by the installed `bkf`, and one status:
-
-- `current`: say the bundle is up to date.
-- `behind`: print the applicable update documents, oldest target version
-  first. Read and print their contents from the installed checkout's
-  `bkf/updates/`, placing each under a header that names its target version.
-  If no update document exists for the supported version, report a repository
-  defect as an error.
-- `ahead`: say the installed `bkf` is older than the bundle and the checkout
-  should be updated. Do not print update documents.
-
-Applicable update documents have target versions greater than the bundle's
-declared version and no greater than the installed `bkf` version. The update
-file rules are in the
-[format specification](/bkf/format/format-specification.md#31-map-files-and-inventories).
-
-Exit `0` means every bundle is `current`. Exit `1` means at least one bundle
-is `behind` or `ahead`, or a behind bundle has no update document for the
-supported version, or no BKF bundles were found under the searched paths.
-Exit `2` means the command was invoked with invalid usage.
+Use `bkf updates` when validation reports an older bundle version or to see
+what an upgrade needs; read the printed update documents before migrating.
 
 ## bkf upgrade
 
-`bkf upgrade [--check] [PATH]...` migrates bundles written before the current
-format version to it. With no paths it uses `.`; each path must be a directory.
-It finds the bundles at or inside each path, as `bkf updates` does, and skips
-`node_modules` and linked git worktrees. It runs on any directory tree and does
-not need git.
-
-Format 0.3 has one bundle per repository, so a folder inside the bundle whose
-`MAP.md` still declares `bkf_version` is a former nested bundle. `upgrade` removes
-that line from the folder's `MAP.md`. First, if the folder declares a version older
-than 0.2, it applies the 0.2 rewrite: it adds the folder's path from the bundle
-root to every root-absolute Markdown link and image in its `.md` files, excluding
-files inside deeper former nested folders, which are migrated with their own
-prefix. A destination that already starts with that prefix is left alone when the
-path after it does not exist under the folder itself, because it was already
-written from the bundle root. Links inside code spans and fenced code, external
-links, `#` links, relative paths, and HTML files are not changed. Then `upgrade`
-sets `bkf_version` in the bundle's `MAP.md` to `"0.3"`, replacing only that value,
-and regenerates the map inventories. Each changed file is printed as `updated:`
-with its link count.
-
-A bundle already at 0.3 with no former nested folder is left alone, so a second
-run changes nothing and prints `already current`. `--check` changes nothing: it prints
-`would upgrade:` and `would update:` lines, with link counts, and exits `1` when
-anything would change. Exit `0` means the bundles are current, `1` (with
-`--check`) means something would change, and `2` means a path is not a
-directory, or a bundle's `MAP.md` has no readable `bkf_version`, or the
-inventories could not be refreshed. A `2` from an invalid version changes
-nothing, because every bundle is planned before any file is written.
-
-It edits files in place. Commit or back up the bundles first, and run
-`bkf validate` afterwards.
+`bkf upgrade` edits files in place. Commit or back up the bundles first, and
+run `bkf validate` afterwards.
 
 ## bkf inventory
 
-`bkf inventory <bundle-root>` previews a unified diff for every stale map
-inventory. `--write` updates the maps; `--check` fails when any is stale. The
-root must contain its `MAP.md`; every nested map is processed in the same run.
-
-It validates every map and in-scope tracked member before writing anything, and
-follows the table, ordering, marker, and line-ending rules of the
-[specification](/bkf/format/format-specification.md#31-map-files-and-inventories).
-For child-map rows, it reads the map's `description`. A missing, empty, or
-non-string description stops generation with an error naming the map; the
-validator reports the same condition as an error. The required map fields are
-owned by the [map specification](/bkf/format/format-specification.md#31-map-files-and-inventories).
-
-`--skills <skills-dir>` also expands the inject directives of the `SKILL.md` files in that directory. From the repository root, `bkf inventory agent-skills/modules --skills agent-skills/skills --write` refreshes them; use the same invocation with `--check` to verify.
-
-With `--skills`, a line `<!-- inject: path -->` in a skill (the path is relative to the
-skill file and names a Markdown file) is followed by a generated block, between
-`<!-- BKF:GENERATED-INJECTED -->` and `<!-- BKF:GENERATED-INJECTED-END -->`, holding the
-file's text without its frontmatter, with headings one level lower and relative links
-rebased to the skill. A bundle-root link (`/...`) in the file stops generation with an error,
-because it would not resolve from the skill. The block is replaced when the source changes, and
-`--check` reports the skill stale.
+Run `bkf inventory` after adding, removing, or re-describing a tracked document,
+to refresh its map; use check mode to verify the inventories.
 
 ## bkf mv
 
-`bkf mv [--check] [--root DIR] <source> <target>` moves a tracked file or
-folder with `git mv`, then rewrites the links that point to it and regenerates
-the map inventories of every bundle. `--check` lists the moves and the link
-updates without changing anything. `--root` names the bundle root; by
-default it is the bundle root found by climbing from the current directory to the
-git root. Every link resolves from that one root, and a file has one address, so
-a move may cross a folder boundary or move a whole folder.
-
-It rewrites root-absolute Markdown links and images to the moved files,
-keeping their fragments, and relative `href` and `src` values in HTML, both the
-links to a moved file and the moved file's own. Each changed file is printed as
-`updated:`.
-
-It refuses, exit `1` with nothing changed, when the source is not tracked by
-git, the target exists or is outside the root, the target's parent is not a
-directory, or the source is a `MAP.md`. Exit `0` means the move and the updates
-are done.
+Use `bkf mv` to move a tracked file or folder inside a bundle without breaking
+its links.
 
 ## bkf relink
 
-`bkf relink [--check] [--root DIR] [--since REF] [--map OLD=NEW ...]` fixes the
-links after files were moved outside `bkf mv`, for example in Finder. Moves are
-found by git rename detection between `REF` (default `HEAD`) and the working
-tree. Detection stages the working tree into a temporary copy of the index, so
-the real index is never touched.
-
-Each detected move is rewritten as `mv` rewrites links, in one pass over the
-whole bundle, and the inventories are regenerated. `--map OLD=NEW` adds an explicit move, with paths
-relative to the root, for a case detection cannot settle; `OLD` must no longer
-exist and `NEW` must be a file. `--check` prints `would relink:` and
-`would update:` lines without changing anything.
-
-A Markdown link that is still missing after the moves is printed as
-`unresolved: <path>`, with the root-relative path the link writes, followed by
-`candidates:` when root files share its basename. Unresolved links are never
-rewritten. The agent asks the user which file is meant and reruns with `--map`.
-
-Exit `0` means every link resolves, `1` means some links are unresolved, and
-`2` means the run could not start or the input was invalid, such as a missing
-git repository or a bad `--map` path. Nothing is changed on exit `2`.
-
+After files are moved outside `bkf mv`, use `bkf relink` to repair their links.
+Unresolved links are never rewritten: ask the user which file is meant and rerun
+with `--map`, so a guess does not send a link to the wrong file.
 ## bkf comments
 
 `bkf comments [PATH ...] [--summary | --fix]` reports every comment in a git
@@ -551,132 +366,24 @@ is wrong or a program it needs cannot be installed.
 
 ## bkf visual
 
-`bkf visual` writes one report of a visible change, in any repository: the
-captures before the change (`antes`) and after it (`depois`), compared image by
-image. The repository declares only how it captures; the command does the rest.
+`bkf visual` lets an agent show a visible change as before and after images,
+including a report that a person can inspect. Capture `antes` from the base and
+`depois` when the change is done, then report them, following the code-work procedure.
+The repository declares how its screens are captured. A breaking change to
+existing declarations raises the declaration version, so an older command
+refuses them instead of misreading them.
 
-```sh
-bkf visual capture antes|depois [--target NAME]... [--dir DIR]
-bkf visual report [--target NAME]... [--titulo T] [--notas FILE] [--dir DIR]
-bkf visual report --depois DIR [--antes DIR] [--escala 1|2] [--titulo T] [--notas FILE] [--out DIR | --dir DIR]
-```
-
-The declaration is the `visual` section of the repository's
-[`bkf.json`](/bkf/tooling/bkf-json.md), read from the top of the working tree:
-
-```json
-"visual": { "version": 1, "targets": { "<name>": { "capture": "<shell command>", "scale": 1 } } }
-```
-
-- `version` is `1`. The command refuses any other version. A change that breaks
-  existing declarations raises `version`, so an older command refuses the new
-  declarations instead of misreading them.
-- `targets` is a non-empty object. Each name is `[a-z0-9][a-z0-9-]*`; the name
-  becomes a folder, so no other name is accepted.
-- `capture` is a non-empty shell command, run with `bash -c` from the top of the
-  working tree.
-- `scale` is `1`, `2` or `3` and defaults to `1`: the number of image pixels per
-  screen point the capture was taken at (2 for a retina screen, 3 for a phone
-  capture). The report's real-size viewer divides each image by it.
-
-Any other key, a wrong type, a missing file or no `visual` section is an error
-(exit `2`) that names the file and the key.
-
-The capture command must write its PNG files into the folder in
-`BKF_VISUAL_DIR`, and it must exit non-zero when it fails. `BKF_VISUAL_SIDE` is
-`antes` or `depois`. Sub-folders inside `BKF_VISUAL_DIR` are allowed; every PNG
-under it is one image, identified by its relative path.
-
-Captures go under a base folder: `--dir DIR`, otherwise `<state>/visual/<key>/`,
-one per worktree: `<state>` is the state folder of the other commands
-(`BKF_STATE_DIR`, default `~/.local/state/bkf`), and `<key>` names the git
-checkout the command runs in, so parallel units in their own worktrees never
-overwrite each other. An agent whose sandbox cannot write the state folder passes
-`--dir` inside its worktree. The folders are `<base>/antes/<target>/` and
-`<base>/depois/<target>/`, each holding the images and a `.scale` file. A
-capture empties its folder first. The reports go to `<base>/report/<target>/`,
-or to the `--out` folder (or `<base>/report/<name>/`) in the folder mode.
-
-`capture` runs each selected target in turn, `--target` limiting them. A target
-whose command fails or leaves no PNG is reported and the others still run; the
-command exits `1`.
-
-`report` writes, for each selected target with a `depois` folder, the HTML report
-and the summary. The title is `<repository> · <target>` unless `--titulo` is
-given; `--titulo` and `--notas` need exactly one selected target. A selected
-target without a `depois` folder is reported and the others still run; the
-command exits `1`.
-
-The folder mode, chosen by `--depois`, compares two folders without any
-declaration. `--antes` is optional: without it, the report only lists the images
-of `--depois`. `--target` is refused in this mode, and `--escala` is refused in
-the target mode. Without `--out`, the report goes to `<base>/report/<name>`, where
-`<name>` is the title's slug with `--titulo`, otherwise the slugs of the last two
-folder segments, joined with `__`.
-
-`--notas FILE` is a JSON object with `version` `1`; a change that breaks existing
-files raises it, and any other version is an error. Optional keys: `antes` and
-`depois`, which replace the folder paths in the report's header, `warnings`
-(text, shown as alerts under the title), `blocks` (shown after the totals), and
-`images`, which maps a relative path, as in the capture folder, to an object with
-a `title` (the name the image shows under) and `blocks` (shown after its figures).
-Each block has a `type`: `text`, `pre`, `list` (with `tone` `added` or `removed`),
-`diff` (lines with a `+` or `-` sign and an optional `where`) or `warning`; its
-optional `title` heads it. Any unknown key, wrong type or enumeration value is an
-error (exit `2`) that names the file and the key. A note for a path that is in
-neither folder is an error too.
-
-An image appears in the report when its status is neither `igual` nor `residual`,
-or when its note has a block; a `title` alone only renames it. The report files:
-`relatorio.html` is what a person opens: a summary of the totals and each shown
-image, beside its before and after, with a real-size viewer. `resumo.md` is the
-same content as text, for an agent to read: its title, warnings and top blocks,
-then one section per shown image, then a `Sem diferenças` section that counts the
-hidden images and lists only the residual ones.
-`resultados.json` is for code that calls the command: one entry per image, in the
-report's order, with its `path`, `status`, `label`, the pixel counts and sizes, and
-`files` with the copies written under `img/` (each `null` when not written). Its
-`version` goes up when a change breaks a reader of the file.
-
-Each pair of images is classed by its changed pixels: a pixel counts as changed
-when a colour channel (alpha included) moves by more than 25 of 255. An image is
-`alterado` when at least 0.01% of its pixels changed, or when 8 or more changed
-pixels fall in one 16 × 16 window; otherwise it is `residual`, and the report
-lists it, with its count, among the images without differences. An image present
-on one side only, or with a different size, is listed as such and is not compared
-pixel by pixel. There is no anti-aliasing exclusion: captures from the same
-renderer rarely differ on glyph edges.
-
-Exit status: `0` when every target was captured or reported; `1` when a capture or
-a report failed, or a selected target had no `depois` folder; `2` for a usage or declaration error,
-including a bad title, note or scale, or a folder-mode run outside a git
-repository without `--out` or `--dir`, reported on standard error as
-`bkf visual: <message>`.
+There is no anti-aliasing exclusion because captures from the same renderer
+rarely differ on glyph edges.
 
 ## bkf skills
 
-`bkf skills [REPOSITORY-ROOT] [--check|--write]` checks or regenerates the
-agent-skills inventories, injected module text, and skill catalog. The root
-defaults to the current directory and must contain `agent-skills/skills`; the modules
-check runs only when `agent-skills/modules` exists.
+`bkf skills` keeps the skill catalog and injected module text current. After changing a skill or a module it injects, run `bkf skills --write`,
+following the skill-authoring procedure.
 
-`--check` is the default and never writes. It checks the modules map
-inventories and the injected text in skills, then validates skill metadata and links,
-runtime metadata, and whether `agent-skills/skill-architecture.md` is current.
-It prints both check results and exits non-zero if either check fails.
-A `SKILL.md` or `openai.yaml` value without quotes that YAML would reject (it
-contains `: `, ends with `:` or starts with `@`, a backtick, `%`, `&`, `*` or
-`!`) is a `FRONTMATTER_INVALID` error: quote the value.
-A user-invoked skill sets both `disable-model-invocation: true` in `SKILL.md`
-(Claude Code) and `policy.allow_implicit_invocation: false` in `agents/openai.yaml`
-(Codex). Setting one without the other is an `INVOCATION_MARKERS_MISMATCH` error.
-The skills in `AGENT_INVOKED_SKILLS` (`bkf/tooling/skill_catalog_common.py`) are
-exempt: a hook or another skill tells an agent to follow them, so they keep the
-Codex marker alone. An exempt skill that does not have that pair is an
-`INVOCATION_EXEMPTION_STALE` error.
-
-`--write` refreshes the modules map inventory and the injected text, then writes the
-generated skill catalog. Use it after changing a skill or a module a skill injects.
+A user-invoked skill sets both invocation markers. Skills in
+`AGENT_INVOKED_SKILLS` are exempt because a hook or another skill tells an agent
+to follow them; they keep the Codex marker alone.
 
 ## bkf log
 
@@ -1025,179 +732,26 @@ one-time review of new hooks, so run `/hooks` in Codex after the first install.
 
 ## bkf search
 
-`bkf search [QUERY...] [--query TEXT]... [--cwd PATH] [--limit N] [--path PATH] [--heading TEXT]
-[--tag TAG]... [--passages all|sections|text] [--mode lexical|vector|hybrid]
-[--fusion passage|document] [--per-document N] [--max-chars N]
-[--heading-weight W] [--depth N] [--rrf-k K]
-[--json] [--full] [--debug]` searches passages in
-the bundle containing the selected directory. `--cwd` defaults to the current directory; `--limit` defaults to 5.
-Repeat `--query TEXT` to search several sub-queries in one call. Positional
-words, when present, form the first sub-query; otherwise the first `--query`
-starts the list. Each sub-query uses the selected mode and filters, then
-document rankings are fused with Reciprocal Rank Fusion. The results show each
-document's best distinct passages up to `--per-document` across the sub-queries, and JSON passages
-include the `query` that found them. An agent can break a vague question into a
-few specific sub-queries. Sub-queries with no searchable words are ignored; if
-all are empty, search exits `2`. With one searchable sub-query, output is
-unchanged.
-`--per-document` defaults to `2`; raise it to read around a hit, including
-additional non-overlapping text passages. `--max-chars` defaults to `4000` and
-sets the text output cap (minimum `200`) at whole-document boundaries; JSON remains uncapped.
-`--heading-weight` defaults to `20` (minimum `0`) and tunes lexical heading matches.
-`--depth` defaults to `150` (minimum `1`) and sets how many passages each mode contributes
-before hybrid fusion. `--rrf-k` defaults to `60` (must be greater than `0`); a lower value favours the top
-of each ranked list more strongly.
-Lexical mode finds exact words and phrases; vector mode ranks by meaning, and
-hybrid mode combines lexical and vector rankings with Reciprocal Rank Fusion.
-Use `--fusion document` with hybrid mode to fuse document rankings; the default
-`passage` method fuses passages before grouping documents.
-Use hybrid for questions and lexical for exact lookups of a claim, phrase, or
-identifier. Without `--mode`, search uses `embeddings.mode` from the bundle's
-`search.yaml`, defaulting to lexical when that setting is absent.
-Without `--fusion`, search uses `embeddings.fusion` from that configuration,
-defaulting to `passage`; `--fusion` overrides it.
-Vector and hybrid ranking embed each section window with a 300-character prefix
-of `document title. description Section: heading trail`; bodies over 220 words
-use 220-word windows stepping 160 words (dropping trailing windows under 25
-words), and each section is scored by its best window.
-Search uses a persistent SQLite index outside the repository: `$BKF_SEARCH_CACHE`
-when set, otherwise `${XDG_CACHE_HOME:-~/.cache}/bkf/search/`, with one file
-per resolved bundle root. Each call re-indexes only documents whose Markdown,
-attached text sidecar, or `search.yaml` changed. If the cache cannot be used,
-search falls back to an in-memory index for that call; `--debug` prints one
-cache diagnostic to stderr.
+Use hybrid search for questions and lexical search for exact lookups of a claim,
+phrase, or identifier. Agents should search before writing or moving a rule to
+see where it already lives.
 
-The index includes tracked BKF documents and every `AGENTS.md`. It excludes
-`MAP.md`, feedback and ideas profiles, untracked files, the bundle-root
-`readme.md` and notes files, and files inside hidden folders. Membership and
-document metadata follow the
-[membership rules](/bkf/format/format-specification.md#12-discovery-membership-and-composition) and
-[frontmatter profiles](/bkf/format/frontmatter-profiles.md).
-Sections whose own heading is `Navigation map` are not indexed, regardless of
-heading level or capitalization; their subsections remain indexed.
-
-Documents declared in a bundle's `search.yaml` are also indexed from their
-attached text, with each passage shown under its locator label.
-
-Tags are indexed for every document section, so a query word that is a tag
-ranks that document's sections. Text passages are not tag-indexed, though
-`--tag` still filters them by their document's tags. Queries that match no tag
-rank as they would without tags. When a bundle has a
-[`tag-vocabulary.yaml`](/bkf/format/frontmatter-profiles.md#tag-vocabulary) and the
-query contains a canonical tag or any of its synonyms (case-insensitive; a
-multi-word synonym matches a contiguous run of words, stopwords included), the
-canonical tag and all its synonyms are added to the query as phrases. Each bundle
-searched contributes its own vocabulary. A vocabulary that is invalid makes the
-search fail with exit `1`.
-
-Filters narrow the sections searched and combine with AND:
-
-- `--path PATH` keeps documents under that directory, or that file. It is
-  resolved against `--cwd` (or the current directory when `--cwd` is absent). A
-  path outside the bundle exits `2`.
-- `--heading TEXT` keeps sections whose own heading, the last element of the
-  heading trail, equals the text, case-insensitive.
-- `--tag TAG` keeps documents carrying that tag, case-insensitive. A synonym
-  resolves to its canonical tag through the vocabulary of the document's bundle.
-  Repeat the option to require several tags.
-
-Results are documents ordered by their best matching passage. `--limit` counts
-documents (default 5); each document shows up to `--per-document` (default 2)
-of its highest ranked passages. A document's text passages never overlap: overlapping passages
-are skipped in favor of the next non-overlapping match when available.
-Section passages show their heading trail and text passages show their locator
-label (or `(text)`). Previews are whitespace-collapsed and up to 200 characters.
-When the query matches the passage body, the preview contains the matching text,
-with `…` where cut and no highlight markers. When only the heading, description
-or tags matched, the preview starts at the passage body. `--full` shows each
-passage in full. Text output is capped at 4,000 characters and stops before a
-whole document block or passage line. `--passages` filters matching passage kinds
-before documents are ranked. `--json` prints an uncapped JSON array with
-document paths, titles, scores and passage metadata; with `--full`, each passage's
-`preview` field contains its full whitespace-collapsed text. No matches prints
-`no sections match` in text mode and `[]` in JSON mode; both exit `0`.
-
-Agents should search before writing or moving a rule to see where it already
-lives. Exit `0` means results or no matches; `2` means the query has no
-searchable words or `--path` is outside the bundle; `1` reports a search failure. `--debug` adds a traceback to
-failures.
+The persistent search index lives outside the repository so indexing does not
+add files to the bundle. Search follows BKF membership and frontmatter rules;
+`MAP.md` sections named Navigation map are omitted because maps are structural
+navigation, while their subsections remain searchable.
 
 ## bkf search-eval
 
-`bkf search-eval QUESTIONS QRELS [--cwd PATH] [--mode MODE]... [--k N]
-[--recall-grade G] [--path PATH] [--passages all|sections|text]
-[--heading-weight W]... [--fusion F]... [--depth N] [--rrf-k K]
-[--json]` evaluates document rankings with nDCG@5
-and recall@k. `QUESTIONS` is a TSV with `id` and `question` columns; `QRELS`
-is a JSON object mapping question ids to `/`-rooted document paths and
-non-negative grades. A grade may also be `{ "grade": N, "locators": [...] }`;
-locators are accepted but ignored. Questions without qrels are skipped with a
-stderr warning, while qrels ids without a question are an input error.
-
-`--depth` defaults to `150` passages per mode before hybrid fusion, and
-`--rrf-k` defaults to `60`; lowering `--rrf-k` gives more weight to each list's
-top ranks.
-
-By default the command evaluates lexical mode, adding vector and hybrid when
-the bundle's `search.yaml` has an `embeddings` section. Explicit vector or
-hybrid modes run even without that section. `--heading-weight` defaults to `20` and may be repeated
-to compare lexical or hybrid ranking weights; vector is run only once because
-the weight does not affect it. `--fusion` defaults to `passage` and may be
-repeated to compare hybrid fusion methods. Lexical and vector run once regardless
-of fusion. Hybrid method names include the fusion when multiple methods are
-requested and the weight suffix when multiple weights are requested. Metrics are means across questions with qrels;
-nDCG uses gain `2^grade - 1`, and recall counts documents at or above
-`--recall-grade` (default `2`). Questions with no relevant documents are
-excluded from recall. `--k` defaults to `8`. Text output includes aggregate
-metrics and each question's nDCG; `--json` prints those same metrics as JSON.
-Malformed input exits `2`; search failures exit `1`.
-
 ### search.yaml
 
-An optional `search.yaml` at the bundle root configures attached plain-text
-files for `bkf search`. The file is read from disk each time search runs. A
-sidecar may be gitignored, so a clone can have valid configuration without the
-sidecar files. Validation checks the configuration only; it does not check
-whether document patterns match files or whether sidecars exist.
+An optional `search.yaml` at the bundle root configures plain text attached to
+documents for `bkf search`. Sidecars may be gitignored, allowing a clone to
+have valid configuration without the sidecar files. Each sidecar sits beside
+its document. Validation checks configuration only; whether patterns match
+files and whether sidecars exist remains unchecked.
 
-The top level is a mapping. It accepts `attached_text`, a list defaulting to
-`[]`, and `embeddings`, an optional mapping. Unknown keys are errors. YAML
-duplicate keys and invalid YAML are errors.
-
-`embeddings` accepts `model`, a non-empty model name defaulting to
-`BAAI/bge-small-en-v1.5`, and `mode`, one of `lexical` (the default), `vector`,
-or `hybrid`. It also accepts `fusion`, one of `passage` (the default) or
-`document`. The model is selected from the bundle root's configuration.
-`mode` sets the default for `--mode` and `fusion` sets the default for
-`--fusion` when those search options are available.
-
-Each `attached_text` item is a mapping with these keys:
-
-- `documents`: required non-empty string pattern for bundle-relative document
-  paths. Patterns use `*` and `?` within one path segment and `**` across
-  segments. Validation does not require a pattern to match a document.
-- `text`: required non-empty relative sidecar path. It cannot be absolute or
-  contain `..`. `{stem}` may stand for the matched document's filename stem;
-  it is the only supported placeholder. The sidecar is looked for beside the
-  document, with `{stem}` replaced by that filename stem.
-- `locator`: optional mapping that recognizes marker lines in the sidecar. It
-  has a required `pattern` regex string and a required non-empty `labels` list.
-  The regex must compile and contain at least one named group; `label` is a
-  reserved group name. Each label rule has a required `label` string, which may
-  use only named groups from the pattern, and an optional `when` mapping from
-  named groups to regex strings. Each condition regex must compile and name a
-  group from the pattern. Markers match whole lines. Rules with `when` are
-  tried in order; only the last rule may omit `when`, and it must omit it as
-  the fallback. The first matching `documents` entry is used.
-- `chunk`: optional mapping with `words` and `stride`, defaulting to `220` and
-  `160`. Both must be positive integers, and `stride` must not exceed `words`.
-  The sidecar is cut into passages of `words` words, starting every `stride`
-  words, and a passage never crosses a marker line, so each passage has one
-  locator. Text before the first marker has none.
-
-For example, this configuration recognizes markers such as
-`=== pdf 7 | printed iv ===`. It labels a positive decimal printed page or a
-lowercase Roman page using `p. {printed}`; other printed values use `pdf {pdf}`:
+Copy this example to configure attached text with locator markers and chunks:
 
 ```yaml
 attached_text:
@@ -1217,190 +771,17 @@ attached_text:
 
 ## bkf prepare
 
-```sh
-bkf prepare [--dir DIR]
-```
-
-**Command.** Prepares a folder with what its repository declares in [`bkf.json`](/bkf/tooling/bkf-json.md)
-at `HEAD`: the `worktree.prepare` commands, run through [unit_prepare.py](/bkf/tooling/unit_prepare.py) (`launch-declared`,
-then `prepare --launch`) in that folder. A declaration applies unless `worktree.launch` is `false`; `launch` defaults to
-`true`, so `prepare` commands run without the key. A declaration whose `worktree.copy` is non-empty also applies with no `prepare`
-commands. The run never applies `worktree.copy` (only `bkf unit worktree` does): when `copy` is non-empty, it prints one line on
-standard output that says so and names the declared entries this folder did not get. The folder is `--dir DIR`
-when given, else the current folder. It is keyed by the folder, not by a task: its
-own state lives in `<store>/prepare/<repository key>/<folder name>/`, which holds
-`notice.md` and the `attempt-N` folders. With `worktree.inputs` the run also keeps a record of the
-inputs' fingerprint, one per top-level folder, in `<store>/prepare-inputs/<repository key>/<sha256 of the folder>.json`,
-with the logs of a check's re-run in the folder beside it. The record is marked not finished before the commands and
-finished when they pass; a run without inputs deletes it. The declaration is read from the git top
-level of the folder, so a subdirectory of a repository uses the repository's file,
-and the commands run in the folder itself. A folder outside git has no declaration
-and nothing runs. The folder must exist. Nothing declared exits `0` with
-`nothing to prepare`. Each run first removes the earlier `attempt-N` folders of that
-folder; attempt N's output goes to `attempt-N`, and its gate log is
-`attempt-N/prepare/gate.md`. A run that passes deletes `notice.md` and exits `0`. A failed attempt
-is run again, up to three attempts in all: the command waits 5 seconds before attempt 2
-and 15 before attempt 3, and says `attempt N of 3 in S seconds` on standard output before
-each wait. An attempt is not run again when a command of it timed out, when it left no
-`gate.json` (for example when `launch-declared` failed), or after Ctrl-C. A run that
-fails writes that notice and exits `1`: a short English note for the agent, with
-what failed (each failed command with its exit code, or `timed out after N seconds`,
-or the error text when no command ran), the number of attempts, the gate log of the
-last attempt that has a `gate.md` when there is one, and what to do next. The command
-in that notice is always `bkf prepare --dir DIR`, with the folder shell-quoted. Ctrl-C,
-Ctrl-C twice and a Ctrl-C during the wait end the run with the notice saying the user
-skipped the preparation, and exit `130` with no traceback.
-
-**Options.** `BKF_PREPARE_TIMEOUT` sets the timeout per command in seconds (default 300);
-a value that is not a finite number above zero is refused and the notice is left as it is.
-A refusal prints one `bkf prepare: ` line and exits `1`. The declared commands must be safe
-to run again, since every run runs them in the folder.
+The declared preparation commands must be safe to run again, because `bkf prepare` runs them whenever preparation is needed.
 
 ## bkf plan
 
-`bkf plan` creates, approves, lists and reports the plan folders of agentic-work
-runs, and writes their decisions and Resume, so the coordinator never builds those
-paths or edits those sections by hand. A plan is one folder per
-repository and name. A pending plan lives in `~/.plan-runs-pending/<repo>/<name>/`
-and a running one in `~/.plan-runs/<repo>/<name>/`. The environment variables
-`BKF_PLAN_PENDING_DIR` and `BKF_PLAN_RUNS_DIR` replace those two roots; the
-`<repo>/<name>` levels stay below them.
-
-`<repo>` is the folder name of the repository's main checkout: the parent of
-`git rev-parse --git-common-dir`, run in the current directory. A linked worktree
-therefore gets the same `<repo>` as the main checkout. Outside a git repository
-every subcommand refuses.
-
-```sh
-bkf plan new <name>
-bkf plan approve <name>
-bkf plan list
-bkf plan status [<name>] [--json]
-bkf plan decide <text> [--plan <name>] [--rule <key> | --drop <key>]
-bkf plan resume <text> [--plan <name>]
-```
-
-**new.** `<name>` matches `[a-z0-9][a-z0-9-]*`. It refuses when the name already
-exists for this repository under either root. It creates `briefs/`, `units/` and a
-`plan.md` template with the headings Goal, Done when, In force, Waves, Gate lines
-and Resume, and prints the folder's absolute path. It does not create `decisions.md`.
-
-**approve.** It moves the folder from the pending root to the running root, creating
-`<runs>/<repo>/` when needed, and prints the new path. It refuses when the pending
-folder is missing, when the target exists, or when a unit folder has a
-`worktree-checkout` file, because moving the folder would break git's worktree
-registration.
-
-**list.** One line per plan of this repository under both roots, sorted by name:
-`<name>  <pending|running>  <N> unit(s)  <absolute path>`. With no plans it prints
-nothing.
-
-**status.** Reports one plan. With no name it takes the only plan of this repository;
-it refuses with `no plan for <repo>` when there is none and with
-`several plans for <repo>: <a>, <b>` when there are several. A name is looked up under
-the running root first, then the pending root. A folder without `plan.md` or `briefs/`
-is reported as it is.
-
-Each unit folder in `units/` is read from its files only; `status` never runs git or
-the gate:
-
-- `begun`: the `base` file exists.
-- `worktree`: the `worktree-checkout` file exists.
-- `receipt`: `receipt/receipt.json` gives `pass` when its integer `red` is 0 and
-  `fail` when it is above 0; `null` when the file is missing or unreadable. `pass`
-  says the gate passed on the tree it ran on, not that the tree is still current.
-- `round`: the highest numbered folder in `rounds/`, `0` when there is none.
-- `verdict`: the stripped text of `rounds/<round>/verdict`, `null` when missing.
-- `integrated`: the `pre-integration` file exists.
-- `conflicts`: `conflicts.txt` exists and is not empty.
-
-Plain output starts with `plan <name> (<state>) <path>`, then one line per unit,
-`  <unit>: not begun` or the parts `round N` or `no round`, `verdict <v>` or
-`review not recorded`, `receipt pass|fail` or `no receipt`, `worktree live`, and
-`integrated` or `integrated with conflicts`, joined by `, `. A `## Resume` section of
-`plan.md` follows as a blank line, `Resume:` and its text. A folder without `plan.md`
-prints `no plan.md` in its place. `--json` prints one object with `name`, `state`,
-`path`, `units` (each with the fields above), `resume`, which is `null` when there
-is no Resume section, and `plan_stale`.
-
-The coordinator must update `plan.md` after a change that moved the run on, so status
-checks it against the unit folders. The counted changes are each unit's `pre-integration`
-file and, for a unit without a `worktree-checkout` file, the `verdict` of its latest
-round; a wave unit with a live worktree is still in its wave, so its verdict does not
-count. The newest counted file's time is compared with `plan.md`'s. When `plan.md` is
-older, the plain output ends with `warning: plan.md is older than the last unit change
-(<unit>); update it with bkf plan resume`, where `<unit>` is the unit folder holding that
-newest file, and `plan_stale` is `true`. Otherwise, including with no `plan.md` or no
-counted file, `plan_stale` is `false` and nothing is added.
-
-**decide.** Appends one line to `decisions.md` in the plan folder, the dated log of
-every decision. The line is `- <YYYY-MM-DD>: <text>` with today's local date; with
-`--rule <key>` it is `- <YYYY-MM-DD> [<key>]: <text>`, and with `--drop <key>` it is
-`- <YYYY-MM-DD> [<key>] dropped: <text>`. When `decisions.md` does not exist it is
-created with the heading `# Decisions: <name>` and a blank line first. The text is
-stripped; it refuses when the stripped text is empty or still holds a newline.
-
-`--rule` and `--drop` are mutually exclusive, and a usage error exits `2`. `<key>`
-matches `[a-z0-9][a-z0-9-]*`; any other key refuses with `invalid key <key>: use
-lowercase letters, digits and hyphens`.
-
-`--rule <key>` sets the entry `- **<key>**: <text>` in the `## In force` section of
-`plan.md`: the line of that key is replaced in place, or the entry is appended as the
-section's last entry. `--drop <key>` removes the line of that key; when there is none
-it refuses with `no rule <key> in force` and writes nothing. When `plan.md` has no
-`## In force` section, one is created before `## Waves`, or before `## Resume` when
-there is no `## Waves`, or at the end of the file when there is neither.
-
-When `plan.md` still has a `## Decisions` section, `decide` moves it first: each line
-of its body that is not blank and not a template placeholder is appended to
-`decisions.md` in its order, and the whole section, heading and body, is removed from
-`plan.md`. Every other byte of `plan.md` is kept. A later `decide` finds no such section
-and moves nothing.
-
-`decide` prints the absolute path of `decisions.md`, then, when it changed `plan.md`
-(a rule set or dropped, or a migration), the absolute path of `plan.md`. After a
-migration it ends with one more line giving the number of decisions moved (0 for a
-placeholder-only section) and that `plan.md` now keeps only In force, to be set again
-with `--rule <key>`.
-
-**resume.** Replaces the whole body of the `## Resume` section with the text, which may
-span several lines; it is stripped first and refuses when empty. The body ends at the
-next `## ` heading or at the end of the file. When there is no `## Resume` section, one
-is appended at the end of the file.
-
-`resume` and the `## In force` writes of `decide` write their section in the same layout:
-its heading, one blank line, its body, and one blank line before the next heading; a
-last section ends with one newline. Lines that are only the template's italic
-placeholder (stripped, they start and end with `_`) are dropped from the written
-section. Every byte of `plan.md` outside that section is kept, and the file keeps its
-permission bits; `decisions.md` keeps its permission bits too. `--plan <name>` picks the
-plan as `status <name>` does, and without it the only plan of this repository is used.
-`resume` prints the absolute path of `plan.md`. A plan without `plan.md` refuses.
-
-**Exit statuses.** `0` on success; `1` when a subcommand refuses, with one line on
-standard error starting `bkf plan: `; `2` for a usage error.
+Use `bkf plan new` to create the plan before work begins. Approve it with `bkf plan approve` when the user approves the start checkpoint. Record each binding decision with its key using `bkf plan decide`; after each wave, update `Resume` with `bkf plan resume` so the next coordinator knows where to continue. Unit state is read from the unit folders, rather than duplicated in `plan.md`.
 
 ## bkf unit
 
-`bkf unit` is the agentic-work unit driver ([bkf_unit.py](/bkf/tooling/bkf_unit.py) and [unit_launch.py](/bkf/tooling/unit_launch.py)),
-with subcommands `begin`, `check`, `gate`,
-`worktree`, `discard`, `verdict`, `launch` and `wave`. Each subcommand does what its one
-line of `bkf unit --help` says. Exit codes: `0` pass, `1` back, `2` escalate, `3` error.
-`--dir` defaults to `<plan>/units` for a brief in `<plan>/briefs/`. `verdict` records the
-coordinator's decision on the latest round. `check` writes the round's diff, then uses a green gate receipt or runs the brief's gate, and stops: no reviewer process is started. Each subcommand's last output line is `next:`, the step to take. `bkf unit launch <agy|codex|claude> <brief>... [--dir DIR] [--unit NAME] [--model MODEL] [--effort EFFORT] [--fresh]`
-launches a delegated `agy`, `codex` or `claude` implementer (Claude defaults to `haiku` at `medium` effort, the others to their own defaults; Claude runs with the bkfhand harness arguments and a sandboxed Bash) after `begin` or `worktree`; given several
-briefs, it runs their agents in parallel, each in its own worktree, ends when all have, prints
-`<unit>: exit <code>, launch <folder>` per unit and exits 1 when any agent failed (3 on an error). It records runs
-under `<unit>/launches/<N>/`. When the agent's `events.jsonl` shows it was compacted during the launch (a Claude
-`compact_boundary` event, an `agy` `checkpoint` step; Codex reports none), the launch output, the unit's line in a
-wave and `status.log` add `compacted <N> time(s)`, with the largest context before compaction when Claude gives it,
-and say the unit was probably too big, so the coordinator sizes the next units smaller. A `back` round resumes the agent session of the unit's previous launch and sends only a short continuation with the
-problems, the gate receipt and the command bridge notes. It starts a new session with the brief instead when no earlier launch recorded a session for the same backend and checkout, when the resume fails before starting, or with `--fresh` (start a new agent session even on a back round). After the launch, when the brief has a gate, the agent exited 0 without a `BLOCKED:` line in its last message, and the gate receipt is not green (`red`, `stale` or `not run`), it runs **automatic rounds** before handing back: each is a launch of its own under `launches/<N>/`; the earlier ones resume the session with a short continuation that names the gate state, the last one starts a fresh session with the brief and an `## Earlier attempts` section. It stops at the first green receipt. `BKF_UNIT_AUTO_ROUNDS` sets how many (default 3, so two resumes and one fresh session; `0` turns them off); `status.log` marks them `auto (<state>)` or `auto fresh (<state>)`, and adds `gate still <state> after <K> automatic round(s)` when they run out. It appends prior `problems.md` on `back` retries, ends an agent that writes nothing for `BKF_AGENT_STALL_TIMEOUT` seconds (default 1200, while no bridge request runs) with exit 124 noted `stalled`, gives each gate command `PLAN_GATE_TIMEOUT` seconds (default 900), launches `codex` on the
-account's service tier unless `PLAN_CODEX_TIER` names one (such as `fast`), reads the role guides from `PLAN_GUIDES`
-when it is set instead of the skill's `roles/` folder, and sets up
-`.plan-porteiro/ponte` for gates and the `bkf.json` bridge. Give brief paths as absolute paths, because
-implementers run `gate` from their worktree. The flow itself is in the skill's
-`conversation-run.md`. `bkf unit wave <brief>... [--dir DIR] [--name NAME]` integrates a passed wave of units into the current checkout in one call, writes the wave's brief and unit folder, and exits 0 when every unit integrated cleanly, 1 at the first unit with conflicts, or 3 when refused (a unit has no worktree from this checkout or its latest verdict is not `pass`) or on error. After a conflict stop, resolve the markers and rerun the `next:` command: the rerun reuses the same wave unit and integrates the rest without rewriting the brief.
+When a unit's gate is not green, the launch call takes it back to its agent for another round. Automatic rounds exist to give an implementer a chance to resolve a failed gate before handing the unit back to the coordinator. A back round resumes the agent session that has the unit's context; start a fresh session when that context is the cause of the failure.
+
+Give brief paths as absolute paths, because implementers run the gate from their worktree. The flow itself is in the [agentic-work conversation procedure](/agent-skills/skills/agentic-work/conversation-run.md).
 
 ## bkf merge
 
@@ -1598,221 +979,52 @@ says to delete the file once the sessions in it are finished.
 
 ## bkf release
 
-`bkf release <environment>` approves a release in your own terminal. It takes
-the commit of `main` that `origin/main` has, creates the annotated tag
-`release/<environment>/<UTC time>` on it with `git tag -s`, verifies it with
-`git verify-tag` and pushes only that tag to origin. The CI workflow runs the
-environment's `run` command from that tag. A release leaves only through CI
-because the code that reaches production is the signed commit, and secrets never
-pass through this Mac.
+A release leaves only through CI because the signed commit is what reaches
+production, and secrets never pass through this Mac. An agent cannot approve a
+release; run it in your own terminal. The workflow trusted signing key must
+match the release key fingerprint; the key lives in the Secure Enclave and
+requires Touch ID, so a process on this Mac cannot approve a release on its own.
 
-```sh
-bkf release <environment>
-```
-
-Before it asks anything, it refuses, with the fix on standard error, unless:
-
-- the branch is `main`, with no changes to commit;
-- `HEAD` equals `origin/main` after `git fetch origin main`;
-- `bkf.json` at `HEAD` declares `release.version` `1` and
-  `release.environments.<environment>.run` (the [`release` section](/bkf/tooling/bkf-json.md));
-- git signs with an SSH key: `gpg.format` is `ssh` and `user.signingkey` is set.
-
-It then shows the commit, the last `release/<environment>/*` tag, and the
-commits and file changes since it, and asks for `y`. Anything else cancels. Without a
-terminal on standard input it refuses, because an agent cannot approve a release.
-It never runs the `run` command, reads secrets or contacts a service other than
-the git origin.
-
-A repository calls the reusable workflow `.github/workflows/release.yml` of this
-repository from a workflow that runs on a push of a tag `release/**`. It pins the
-workflow by commit SHA, grants the calling job `permissions: id-token: write` and
-`contents: write`, and passes the `identity-id` and `project-id` inputs. The `run`
-command gets the whole history and a `GITHUB_TOKEN` that may push tags, so it
-can tag what it published; the checkout keeps no credential, so a push passes
-the token itself. The
-environment named in the tag is the Infisical environment the secrets come from.
-The workflow accepts only a tag signed by a key in its signer list; the key there
-lives in the Secure Enclave and signs only with Touch ID, so no process on the Mac
-approves a release without a finger.
-
-Exit status: `0` when the tag is pushed, `1` when the answer was not `y` (nothing
-was created), `2` when it refuses or a git step fails.
+The repository calls the reusable workflow for a push of a release tag. The
+workflow runs the environment command from that tag.
 
 ## bkf launch
 
-`bkf launch` opens an interactive Claude, Codex, or agy session in tmux: in `--dir`, or in
-a new git worktree of it, with a first message. The skills start their sessions through
-it; it can also be run by hand.
+`bkf launch` opens an interactive agent session in tmux with a composed prompt.
+The skills start their sessions through it; it can also be run by hand.
 
-```sh
-bkf launch <claude|codex|agy> --dir D [--prompt-file F|-] [--mode free|implement|talk] [--role implementer|reviewer] [--other TEXT] [--title T] [--model M] [--effort E] [--name N] [--permission-mode P] [--remote-control] [--window W] [--worktree none|new] [--delegated] [--size COLSxROWS] [--no-attach] [--json]
-bkf launch --session-name --dir D
-```
+When a session is launched from a tmux pane with a prompt, the launch appends a
+reply paragraph so the session can answer its caller with `bkf send`.
 
-**Request.** Checked before anything is written. The agent must be `claude`,
-`codex`, or `agy` and on `PATH`. `--name` and `--permission-mode` are claude
-only. `--remote-control` is supported for `claude` and `agy`, takes no value,
-and adds that flag to the agent's command. `--dir` is a folder, and `--prompt-file` exists when it is a path.
-`--role` needs `--other`. `--mode`, `--role` and `--other` are rejected with
-`--session-name`, which takes only `--dir`. Usage errors exit 2.
-
-**Prompt.** Without `--mode`, `--role` or `--other`, the prompt is the
-`--prompt-file` text as it is: a path is used as an absolute path, and standard
-input is saved to a new temporary file that is kept. Without `--prompt-file` the
-session starts with no first message.
-
-When the caller is in tmux (`TMUX` and `TMUX_PANE` set to a pane `bkf send`
-accepts) and there is a prompt, the prompt ends with one more paragraph, written
-to a new temporary file (the `--prompt-file` is never changed; the title is
-computed without the paragraph): `Reply to the session that opened this one
-with: bkf send --to %N - (the text on standard input)`, where `%N` is the
-caller's pane. It applies to the composed prompt too. The session can then answer
-the caller with `bkf send`. Without a prompt nothing is added.
-
-With any of the three, the prompt is composed and always written to a new
-temporary file, which the session reads. The composed text is the format of the
-Agentic app's `TaskPrompt`:
-
-- the text is the prompt file (or standard input) text, trimmed; when `--title`
-  is given and the text's first line, trimmed, equals it, that line is dropped;
-- the sections, joined by one blank line and ending in one newline, are:
-  `<prefix>Task: <title>` when `--title` is given; the text when it is not empty
-  (without `--title` the prefix goes before its first line); and the role line;
-- the prefix is empty for `--mode free` (the default), `w: ` for `implement`, and
-  `t: ` for `talk`;
-- the role line is `Review: no separate review was requested.` without `--other`;
-  `Reviewer: <other>, independent of this session.` for the implementer (the
-  default `--role`); and `You are the reviewer. Implementer: <other>: send the
-  implementation to it and review its result.` for the reviewer;
-- without `--title` and without text the launch is a usage error,
-  `nothing to compose: give --title or a prompt`.
-
-**Worktree.** `--worktree none` (the default) runs the session in `--dir`. `new`
-runs it in a new git worktree of `--dir`'s repository, named by the first of
-`--title`, `--window`, `--name`, the first non-empty line of the prompt cut to 80
-characters, or `session`. `new` outside a git repository is refused.
-
-**Preparation.** A session folder (the worktree, or `--dir`) that declares a
-preparation in its repository's [`bkf.json`](/bkf/tooling/bkf-json.md) at `HEAD` (see
-[bkf prepare](#bkf-prepare)) gets the window's command
-`trap : INT; <python> bkf_cli.py prepare --dir DIR;` before the agent, so the
-window runs the preparation first. A file that is invalid counts as declared, so
-that the window shows the error. The launch writes the folder's `notice.md` as
-pending before the window opens, so a window killed during the preparation leaves
-one. The launch does not wait for the preparation. `BKF_PREPARE_TIMEOUT`, when the
-launch's environment has it, is passed to the window. When the agent starts, the
-window's shell adds the notice to the first message if the file exists: after the
-prompt and a blank line, or alone without a prompt. The shell reads the file, so
-the notice text is never evaluated. Text typed into the window while the
-preparation runs reaches the agent only when it opens, or is lost.
-
-**Command.** Claude: `bkf hand [--name N] [--permission-mode P] [--remote-control] [--model M] [--effort E] "$(cat '<prompt>')"`.
-Codex: `codex [-m M] [-c 'model_reasoning_effort="E"'] "$(cat '<prompt>')"`.
-agy: `agy [--remote-control] [--model M] [--effort E] -i="$(cat '<prompt>')"`.
-Each value is shell-quoted. The prompt is expanded by the window's shell, because a
-typed line of tens of KB overflows the terminal.
-
-**Window.** `session_tmux.open_window`, named by `--window` (else `--title`, else the
-tmux default), with `BKF_STATE_DIR` when the caller has it set, `BKF_DELEGATED=1`
-with `--delegated`, and for `agy` `AGY_CLI_AUTO_COMPACT_OVERRIDE` (from the caller's
-environment when set, else `<compact_percent>%` from `~/.agent-hooks/context.json`). `--size` sizes a new session. The placement rules are those of
-`session_tmux.py`: inside tmux, the window goes into the caller's session, grouped
-with the windows of the same repository (right after the caller's window when the
-working directory is in its repository, else right after the last window of that
-repository, else at the end). Outside tmux, the window goes right after the last
-window of the repository in the session that already holds such windows (a
-worktree of the repository counts; the session with the most attached clients
-wins, then the first by name, and only sessions with names tmux accepts as targets
-count). With no such window, the repository's session is used, created when
-missing. A terminal attaches to the session: iTerm2 gets `tmux -CC attach`,
-Terminal.app `tmux attach`. Elsewhere, or with `--no-attach`, the output says how
-to attach. `BKF_TMUX_SOCKET` makes every tmux call use a named server: the tests
-use it and never touch the user's server.
-
-**Output.** Plain: `<session>:<window id>`, then `attach with: tmux attach -t =<session>`
-when no terminal shows the session. With `--json`, one object:
-`{"session", "window", "pane", "worktree", "branch", "needs_attach"}`, where `worktree` and
-`branch` are null without `--worktree new`, and `pane` is the new window's pane id
-(such as `%9`, from `session_tmux.pane_of_window`), or null when tmux cannot say it.
-
-**Session name.** `--session-name --dir D` prints the tmux session that the
-placement above uses for `D` (the session holding the repository's windows, else
-its repository session) and launches nothing. A caller can use it to bring
-that session's iTerm2 window forward before a launch.
-
-**Failure.** A refusal, or a failing step (worktree, window), prints one
-`bkf launch: ` line on standard error and exits 1. A worktree already created is kept.
+A declared preparation of the session folder runs in the window before the agent starts; text
+typed into the window while it runs reaches the agent only when the agent opens, or is lost.
+The prompt is expanded by the window shell because typing a line of tens of
+kilobytes overflows the terminal. The tests use a separate tmux server and never
+touch the user tmux server.
 
 ## bkf send
 
-`bkf send` delivers a message into another agent session's tmux pane, as if the user had typed it.
-Skills and sessions use it to tell or ask another session something.
+`bkf send` lets a session tell or ask another agent something. Messages are pasted as a
+bracketed paste and never typed with `send-keys`: an escape character could end the paste early
+and type the remaining text as commands.
 
-```sh
-bkf send --to TARGET (TEXT | --file F | -)
-```
+A target waiting on a dialog is refused so the message is not sent into the dialog. agy reports
+no dialogs, so a send can land in an agy dialog.
 
-**Target.** `TARGET` is a pane (`%N`) or a window (`@N`); a window means its active pane. A
-target that is not one of these exits 2.
-
-**Message.** Give exactly one of `TEXT`, `--file F` or `-` (standard input); none or several
-exit 2. Trailing newlines are stripped. A message that is empty after that, or that holds a
-control character other than newline and tab, exits 2. An `ESC` is refused because it could end
-the bracketed paste early and type the rest.
-
-**Refusals.** Checked before anything is pasted; each exits 1 with one `bkf send:` line on
-standard error:
-
-- the target is unknown to tmux;
-- the target is the sender's own pane;
-- the pane is dead or in a tmux mode (copy or choose);
-- no agent session with the BKF hooks runs in the pane;
-- the session is waiting on a dialog.
-
-The pane's state comes from the `pane` hook, which records each tmux pane an agent session runs
-in and whether it shows a dialog. agy reports no dialogs, so a send can land in an agy dialog.
-
-**Delivery.** The text goes to a tmux buffer and is pasted with bracketed paste, then Enter is
-sent after a short delay; it never goes through `send-keys`. Text already typed in the target's prompt is not cleared: the message joins it and both are submitted together. A failing tmux step exits 1 with
-`bkf send: tmux <step> failed: ...`. Success prints `sent to %N` and exits 0.
-
-**Reply line.** When the sender runs in tmux, the message ends with a blank line and
-`If a reply is needed: bkf send --to %<sender pane> - (the text on standard input)`, so the target
-can answer when the message asks for an answer, without reading it as an order to reply. The reply line is added only when the target is on the same tmux server as the sender.
-
-**Exit status.** `0` sent. `1` refused or a tmux step failed. `2` usage: a bad target, a bad message source (none or several, or an unreadable file), or an empty or control-character message.
+When sender and target share a tmux server, the message includes a reply line. This lets the
+target answer a request without reading the message as an order to reply.
 
 ## bkf prune
 
-`bkf prune` lists what it would delete; `bkf prune --write` deletes it. Both run the same
-plan, so the preview and the write delete the same set. A local branch is a candidate when it
-is merged into the default branch and, if a worktree has it checked out, that worktree has no
-uncommitted or untracked changes. The worktree is removed with `git worktree remove` and the
-branch with a compare-and-delete on the tip the preview saw; a branch that moved since the
-preview is kept. A branch whose reflog holds only its creation, such as a fresh session
-worktree, is kept with `no commit of its own yet`.
+`bkf prune` previews merged local branches and their clean worktrees before deleting them.
+It never deletes unmerged or dirty work, the default branch, or remote branches. If a branch
+moves after the preview, it is kept.
 
-Never deleted: the default branch, the branch checked out in the current worktree, the branch
-checked out in the main checkout, a branch with a dirty or unreadable worktree, and remote
-branches. A branch whose tip is not an ancestor of the default branch (a squash or rebase
-merge) counts as merged only when `gh pr list --state merged --head <branch> --json headRefOid`
-returns that tip. Without gh, or when gh fails, the branch is kept and listed under
-`unknown merge status`. Exit `0` on success, `1` when a `--write` step was refused by git, `2` when
-run outside a repository or when no default branch can be found.
+A squash- or rebase-merged branch counts as merged only when `gh` confirms its tip; without
+`gh`, or if `gh` cannot confirm, the branch is kept because its merge status is unknown.
 
 ## bkf hand
 
-`bkf hand [claude arguments...]` replaces the process with `claude`, started with the bkfhand
-harness: the system prompt in [system.md](/bkfhand/system.md) followed by an index of the
-skills under `~/.claude/skills` and `<cwd>/.claude/skills` (those with
-`disable-model-invocation: true` are left out), `--tools Bash,Read`, `--strict-mcp-config`, and
-settings that turn off git instructions and commit or PR attribution and disable the plugins
-enabled in the user's `settings.json`. Every argument after `hand` goes to `claude` unchanged,
-`--help` included. The harness sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY`, `DISABLE_AUTOUPDATER`,
-`DISABLE_ERROR_REPORTING` and `DISABLE_TELEMETRY` to `1`; it leaves Claude Code's feature flags on,
-because Remote Control needs them. [bkfhand](/bkfhand/bkfhand) runs `bkf hand "$@"`.
-The module is [claude_harness.py](/bkf/tooling/claude_harness.py).
-
-**Failure.** Without `claude` on the path it prints `bkf hand: claude is not on PATH` on
-standard error and exits 127.
+`bkf hand` starts Claude Code with the BKF harness; [bkfhand](/bkfhand/bkfhand) is the minimal
+entry point. See [bkfhand's design](/bkfhand/design.md) for why this harness exists and what it
+gives up. Claude Code's feature flags stay on because Remote Control needs them.

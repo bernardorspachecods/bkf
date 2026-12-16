@@ -6,10 +6,12 @@ disable-model-invocation: true
 
 # Session review
 
-The script [scripts/session_review.py](scripts/session_review.py) is in this skill's folder: `<base>` below is that base directory, which you are told when the skill loads. It reads the Claude Code records under `~/.claude/projects` and only prints, so run it from any repository. Add `--root DIR` only when the user names another folder.
+The script [scripts/session_review.py](scripts/session_review.py) is in this skill's folder: `<base>` below is that base directory, which you are told when the skill loads. Add `--root DIR` only when the user names another folder.
 
-- `python3 <base>/scripts/session_review.py rank [--days N] [--top N] [--project TEXT]` prints a table of sessions, costliest first (defaults: 14 days, 10 rows), after a line with the totals.
-- `python3 <base>/scripts/session_review.py digest SESSION_ID [--max-chars N]` prints one session in at most N characters (default 28000; above 30000 the Bash tool shows only a preview): its numbers and signals with evidence, its subagents, its largest tool results, and its trail. Each trail line starts with its request number and the context there, so you can cite it. A line `... R12-R40: Bash 21, text 8 ...` stands for lines the digest left out: say what they could hold, do not guess their content.
+- `python3 <base>/scripts/session_review.py rank [--days N] [--top N] [--project TEXT]`
+- `python3 <base>/scripts/session_review.py digest SESSION_ID [--max-chars N]`
+
+Each trail line starts with its request number and context, so you can cite it. A gap such as `... R12-R40: Bash 21, text 8 ...` stands for omitted lines: say what they could hold, do not guess their content.
 
 ## Procedure
 
