@@ -7,7 +7,7 @@ def gate_timeout():
 
 
 def codex_tier():
-    return os.environ.get("PLAN_CODEX_TIER", "fast") or None
+    return os.environ.get("PLAN_CODEX_TIER") or None
 
 
 def guides_path():
