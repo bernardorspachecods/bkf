@@ -1,9 +1,12 @@
 import json
+import os
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 import unit_agent as agent
+import unit_review
 from unit_agent import AgentRequest
 
 
@@ -291,6 +294,17 @@ class BackendRegistryTests(unittest.TestCase):
             self.assertEqual(backend.quota_text(str(events)), "first")
             events.write_text('{"message":"other event"}\n', encoding="utf-8")
             self.assertIsNone(backend.quota_text(str(events)))
+
+
+class CodexTierTests(unittest.TestCase):
+    def test_codex_keeps_the_account_tier_unless_one_is_asked(self):
+        for environment, expected in (
+            ({}, None),
+            ({"PLAN_CODEX_TIER": ""}, None),
+            ({"PLAN_CODEX_TIER": "fast"}, "fast"),
+        ):
+            with self.subTest(environment=environment), mock.patch.dict(os.environ, environment, clear=True):
+                self.assertEqual(unit_review.codex_tier(), expected)
 
 
 if __name__ == "__main__":
