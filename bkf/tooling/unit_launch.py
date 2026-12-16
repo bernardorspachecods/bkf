@@ -469,6 +469,7 @@ def _launch(
         )
 
     code, launch_dir, notice = once(None)
+    notices = [notice] if notice else []
     rounds = auto_rounds() if commands else 0
     used = 0
     while used < rounds and code == 0 and not _blocked(launch_dir / "last-message.md"):
@@ -478,11 +479,13 @@ def _launch(
         used += 1
         resume = None if used == rounds else unit_session.load(launch_dir / "session.json", agent, checkout)
         code, launch_dir, notice = once((state, resume))
+        if notice and notice not in notices:
+            notices.append(notice)
     if used and used == rounds:
         state = gate_state(unit_dir, checkout, commands)
         if state != "green":
             notes.note(f"launch {launch_dir.name}: gate still {state} after {used} automatic round(s)")
-    return code, launch_dir, notice
+    return code, launch_dir, "; ".join(notices) or None
 
 
 def _launch_once(

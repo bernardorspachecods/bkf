@@ -14,7 +14,7 @@ import time
 import bkf_common
 from bkf_common import DECLARATION_NAME
 from unit_errors import RunError
-from unit_receipt import receipt_gate_file, write_receipt
+from unit_receipt import receipt_gate_file, receipt_path, write_receipt
 
 
 _POLL_SECONDS = 0.3
@@ -231,22 +231,36 @@ def _gate_timeout_value():
     return timeout if math.isfinite(timeout) and timeout > 0 else 900.0
 
 
+def _write_gate_log(checkout, receipt_dir, commands):
+    gate_log = pathlib.Path(checkout) / ".plan-porteiro" / "gate.log"
+    receipt_file = receipt_gate_file(receipt_dir)
+    gate_output_dir = receipt_file.parent
+    shutil.copyfile(str(receipt_file), str(gate_log))
+    with gate_log.open("ab") as output:
+        for item in commands:
+            output.write(("\nFull output for: {0}\n".format(item["command"])).encode("utf-8"))
+            log_file = gate_output_dir / item["log"]
+            with log_file.open("rb") as source:
+                shutil.copyfileobj(source, output)
+
+
+def _restore_gate_log(checkout, receipt_dir):
+    if not receipt_path(receipt_dir).is_file():
+        return
+    try:
+        data = json.loads((receipt_gate_file(receipt_dir).parent / "gate.json").read_text(encoding="utf-8"))
+        _write_gate_log(checkout, receipt_dir, data["commands"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+
+
 def _run_gate_request(checkout, receipt_dir, gate_commands, response_path):
     try:
         data = write_receipt(receipt_dir, checkout, gate_commands, _gate_timeout_value())
     except (OSError, RunError, ValueError) as error:
         response_path.write_text("ponte: the gate could not run: {0}\n".format(error), encoding="utf-8")
         return 1
-    gate_log = pathlib.Path(checkout) / ".plan-porteiro" / "gate.log"
-    receipt_file = receipt_gate_file(receipt_dir)
-    gate_output_dir = receipt_file.parent
-    shutil.copyfile(str(receipt_file), str(gate_log))
-    with gate_log.open("ab") as output:
-        for item in data["commands"]:
-            output.write(("\nFull output for: {0}\n".format(item["command"])).encode("utf-8"))
-            log_file = gate_output_dir / item["log"]
-            with log_file.open("rb") as source:
-                shutil.copyfileobj(source, output)
+    _write_gate_log(checkout, receipt_dir, data["commands"])
     lines = ["Result: {0}".format("RED" if data["red"] else "all green")]
     remaining = 40
     for item in data["commands"]:
@@ -254,7 +268,7 @@ def _run_gate_request(checkout, receipt_dir, gate_commands, response_path):
             continue
         lines.append("Failed: {0} (exit code {1})".format(item["command"], item["exit_code"]))
         remaining -= 1
-        log_file = gate_output_dir / item["log"]
+        log_file = receipt_gate_file(receipt_dir).parent / item["log"]
         output = _tail(log_file, limit=12000).decode("utf-8", errors="replace").splitlines()
         tail = output[-max(0, remaining):] if remaining else []
         lines.extend(tail)
@@ -356,6 +370,8 @@ def porteiro(checkout, unit, base_file, gate_commands, log_path, receipt_dir=Non
     script.write_bytes(porteiro_ponte_script().encode("utf-8"))
     script.chmod(0o755)
     _add_exclude(checkout)
+    if receipt_dir is not None:
+        _restore_gate_log(checkout, receipt_dir)
     pathlib.Path(log_path).parent.mkdir(parents=True, exist_ok=True)
     stop = threading.Event()
 

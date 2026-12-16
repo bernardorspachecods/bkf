@@ -38,6 +38,9 @@ count = len(list(state.glob("agy-args-*.json"))) + 1
 }), encoding="utf-8")
 if os.environ.get("FAKE_CREATE_FILE"):
     pathlib.Path(os.environ["FAKE_CREATE_FILE"]).write_text("created\\n", encoding="utf-8")
+gate_log = pathlib.Path(".plan-porteiro/gate.log")
+if gate_log.is_file():
+    (state / f"gate-log-{count}.txt").write_text(gate_log.read_text(encoding="utf-8"), encoding="utf-8")
 if os.environ.get("FAKE_CREATE_ON_RESUME") and "--conversation" in args:
     pathlib.Path(os.environ["FAKE_CREATE_ON_RESUME"]).write_text("created\\n", encoding="utf-8")
 if os.environ.get("FAKE_CALL_PONTE_GATE"):
@@ -61,7 +64,7 @@ if os.environ.get("FAKE_BARRIER"):
 if os.environ.get("FAKE_CHECKPOINT"):
     print(json.dumps({"event": "step_update", "step_update": {"step_index": 3, "state": "DONE", "step_type": "checkpoint"}}))
 resuming = "--conversation" in args
-if not (resuming and os.environ.get("FAKE_SILENT_RESUME")):
+if not (resuming and os.environ.get("FAKE_SILENT_RESUME")) and not os.environ.get("FAKE_NO_SESSION"):
     print(json.dumps({"event": "init", "conversation_id": os.environ.get("FAKE_SESSION_ID", "conv-1")}))
 print(json.dumps({"event": "step", "data": "working"}))
 print(json.dumps({"event": "result", "result": {"status": "ERROR", "response": "ignored"}}))
@@ -508,7 +511,22 @@ class BkfUnitTests(unittest.TestCase):
         continuation = (self.out / "unit" / "launches" / "2" / "continuation.md").read_text(encoding="utf-8")
         self.assertIn("its gate receipt is red. Its output is in `.plan-porteiro/gate.log`.", continuation)
         self.assertTrue(self._status_last().endswith("exit=0 auto (red) resumed conv-1"), self._status_last())
+        self.assertFalse((self.state / "gate-log-1.txt").exists())
+        self.assertIn("Full output for: test -f created.txt", (self.state / "gate-log-2.txt").read_text(encoding="utf-8"))
         self.assertEqual(self.run_bkf_unit("check").returncode, 0)
+
+    def test_auto_round_without_a_session_starts_fresh(self) -> None:
+        self.env["FAKE_NO_SESSION"] = "1"
+        result = self._launch_gated("2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        self.assertEqual(self._launches(), ["1", "2", "3"])
+        for count in (2, 3):
+            args = json.loads((self.state / f"agy-args-{count}.json").read_text(encoding="utf-8"))
+            self.assertNotIn("--conversation", args)
+            self.assertIn("## Earlier attempts", self._print_arg(count))
+        self.assertTrue(any(line.endswith("launch 2: agy gemini-4-hydrogen-medium medium exit=0 auto fresh (not run)")
+                            for line in self._status_lines()), self._status_lines())
 
     def test_blocked_answer_gets_no_auto_round(self) -> None:
         self.env["FAKE_RESPONSE"] = "I could not.\nBLOCKED: the brief names a file that does not exist\n"
