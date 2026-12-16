@@ -6,23 +6,13 @@ import sys
 from pathlib import Path
 
 STATE_DIR = Path.home() / ".agent-hooks" / "state"
-PREFIX = re.compile(r"^\s*([wtg])\s*:", re.IGNORECASE)
+PREFIX = re.compile(r"^\s*([wt])\s*:", re.IGNORECASE)
 
 INSTRUCTIONS = {
     "w": (
         "MODE: IMPLEMENT (the user prefixed the prompt with 'w:', ignore the prefix itself). "
         "Implement right away. Do not ask for confirmation or present options first; "
         "pick sensible defaults, state them briefly, and do the work."
-    ),
-    "g": (
-        "WORKTREE (the user prefixed the prompt with 'g:', ignore the prefix itself). "
-        "Do the work of this prompt in a separate git worktree, not in the current checkout. "
-        "Before any edit, create the worktree from the LOCAL repository, never from origin: "
-        "run `git worktree add -b <new-branch> .claude/worktrees/<name> HEAD` (local HEAD, no fetch or pull first), "
-        "then switch into it with the EnterWorktree tool using `path` (not `name`, which branches from origin by default). "
-        "Without that tool, work in the new directory. "
-        "Do not change files in the original checkout. The prompt is otherwise free: "
-        "this prefix does not say to implement or to only discuss."
     ),
     "t": (
         "MODE: TALK / BRAINSTORM (the user prefixed the prompt with 't:', ignore the prefix itself). "
@@ -68,7 +58,53 @@ MUTATING_TOOLS = {
 }
 
 HARMLESS_REDIRECT = re.compile(r"\d*>>?\s*/dev/null|&>\s*/dev/null|\d*>&\d+|\d*<\s*\S+")
-HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n.*?\n\s*\2\s*(?:\n|$)", re.S)
+HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)(\w+)\2")
+
+
+def _heredocs(line, quote):
+    found = []
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if quote == "'":
+            if char == "'":
+                quote = None
+        elif char == "\\":
+            index += 1
+        elif quote == '"':
+            if char == '"':
+                quote = None
+        elif char == "#" and (index == 0 or line[index - 1] in " \t;&|()"):
+            break
+        elif char in "'\"":
+            quote = char
+        elif line.startswith("<<<", index):
+            index += 3
+            continue
+        elif line.startswith("<<", index):
+            match = HEREDOC.match(line, index)
+            if match:
+                found.append(match)
+                index = match.end()
+                continue
+        index += 1
+    return found, quote
+
+
+def _without_heredoc_bodies(command):
+    kept = []
+    endings = []
+    quote = None
+    for line in command.split("\n"):
+        if endings:
+            delimiter, dash = endings[0]
+            if (line.lstrip("\t") if dash else line) == delimiter:
+                del endings[0]
+            continue
+        kept.append(line)
+        found, quote = _heredocs(line, quote)
+        endings.extend((match.group(3), match.group(1) == "-") for match in found)
+    return "\n".join(kept)
 
 
 def state_file(session_id):
@@ -345,7 +381,7 @@ def _shell_segments(command):
 
 
 def bash_is_readonly(command):
-    command = HEREDOC.sub(r"\3\n", command)
+    command = _without_heredoc_bodies(command)
     segments = _shell_segments(command)
     if segments is None:
         return False
@@ -377,7 +413,7 @@ PULL_REBASE_SHORT = re.compile(r"-[qvfnr]*r[qvfnr]*")
 
 
 def git_invocations(command):
-    segments = _shell_segments(HEREDOC.sub(r"\3\n", command))
+    segments = _shell_segments(_without_heredoc_bodies(command))
     if segments is None:
         return None
     invocations = []
@@ -408,9 +444,10 @@ def _pull_rebases(args):
 def git_guard_reason(command):
     invocations = git_invocations(command)
     if invocations is None:
-        if UNPARSED_STASH.search(command):
+        text = _without_heredoc_bodies(command)
+        if UNPARSED_STASH.search(text):
             return STASH_BLOCK
-        if UNPARSED_REBASE.search(command):
+        if UNPARSED_REBASE.search(text):
             return REBASE_BLOCK.format(what="git rebase")
         return None
     for sub, args in invocations:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from launch_guard import _expand_shell_strings, _program, _segments, _without_heredoc_bodies, agy_tool_call, is_agy
+from launch_guard import _expand_shell_strings, _segments, _without_heredoc_bodies, agy_tool_call, is_agy, program
 
 WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
 REASON = (
@@ -27,7 +27,7 @@ def _flags(args: list[str]) -> set[str]:
 
 
 def _discards(words: list[str]) -> bool:
-    found = _program(words)
+    found = program(words)
     if found is None or found[0] != "git":
         return False
     sub = _subcommand(found[1])

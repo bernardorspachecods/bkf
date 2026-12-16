@@ -69,6 +69,31 @@ class GitRebase(unittest.TestCase):
         self.assertIn("deny", out.getvalue())
 
 
+class HeredocBodies(unittest.TestCase):
+    def test_a_heredoc_body_that_mentions_the_guards_is_data(self):
+        command = "cat > f <<'EOF'\nthe git guards (stash, git rebase)\ngit rebase main\nEOF"
+        self.assertEqual(agent_modes.git_invocations(command), [])
+        self.assertIsNone(agent_modes.git_guard_reason(command))
+
+    def test_a_git_rebase_after_the_heredoc_is_still_denied(self):
+        command = "cat > f <<'EOF'\nthe git guards (stash, git rebase)\ngit rebase main\nEOF\ngit rebase main"
+        self.assertIn("git rebase is blocked", agent_modes.git_guard_reason(command))
+
+    def test_an_unparsed_command_does_not_read_a_heredoc_body(self):
+        command = "cat > f <<'EOF'\ngit guards (stash)\nEOF\necho $("
+        self.assertIsNone(agent_modes.git_invocations(command))
+        self.assertIsNone(agent_modes.git_guard_reason(command))
+
+    def test_a_quoted_or_here_string_marker_does_not_hide_the_next_line(self):
+        for command in ('echo "<<X"\ngit rebase main\nX', 'cat <<< "X"\ngit rebase main'):
+            with self.subTest(command=command):
+                self.assertIn("git rebase is blocked", agent_modes.git_guard_reason(command))
+
+    def test_an_indented_closing_marker_ends_only_a_dash_heredoc(self):
+        self.assertEqual(agent_modes.git_invocations("cat <<-'EOF'\n\tgit stash\n\tEOF\ngit status"), [("status", [])])
+        self.assertEqual(agent_modes.git_invocations("cat <<'EOF'\n  EOF\ngit status"), [])
+
+
 class ReadonlyBash(unittest.TestCase):
     def check(self, commands, expected):
         for command in commands:
@@ -194,16 +219,14 @@ class PromptModes(unittest.TestCase):
         decision = json.loads(blocked)
         self.assertEqual(decision["hookSpecificOutput"]["permissionDecision"], "deny")
 
-    def test_g_injects_worktree_instruction_and_blocks_nothing(self):
+    def test_g_is_an_ordinary_prompt_with_no_mode(self):
+        self.prompt("t: discuss this")
         output = self.prompt("g: fix the typo")
-        self.assertIn("separate git worktree", output)
-        self.assertIn("'g:'", output)
-        self.assertIn("LOCAL", output)
-        self.assertIn("HEAD", output)
-        self.assertEqual(json.loads(agent_modes.state_file("s").read_text())["mode"], "g")
+        self.assertEqual(output, "")
+        self.assertNotIn("WORKTREE", self.prompt("G: again"))
+        self.assertFalse(agent_modes.state_file("s").exists())
         allowed = self.run_hook({"hook_event_name": "PreToolUse", "session_id": "s", "tool_name": "Write"})
         self.assertEqual(allowed, "")
-        self.assertIn("separate git worktree", self.prompt("G: again"))
 
     def test_uppercase_prefixes_work(self):
         self.assertIn("MODE: IMPLEMENT", self.prompt("W: implement"))
@@ -265,7 +288,7 @@ class AntigravityModes(unittest.TestCase):
         })
 
     def test_prefixes_inject_steps_and_save_mode_with_turn(self):
-        for prefix, mode in [("w: build it", "w"), ("t: discuss this", "t"), ("g: fix typo", "g")]:
+        for prefix, mode in [("w: build it", "w"), ("t: discuss this", "t")]:
             with self.subTest(mode=mode):
                 out = self.pre_invocation(prefix, turn=10, conversation_id=f"c-{mode}")
                 self.assertEqual(out, {

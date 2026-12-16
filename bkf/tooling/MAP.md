@@ -78,7 +78,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [check_rule.txt](/bkf/tooling/check_rule.txt) — Holds the line on when to run `bkf check` that `bkf orient` gives a session where `bkf.json` declares checks.
 - [landing_rule.txt](/bkf/tooling/landing_rule.txt) — Holds the line that `bkf orient` gives every session in a git repository (not delegated) on how the branch lands with `bkf merge`.
 - [document_rule.txt](/bkf/tooling/document_rule.txt) — Holds the rule on what documents hold that `bkf orient` and the `SubagentStart` hook give every agent in a bundle; the `repo-maintenance` skill owns the full rules.
-- [agent_modes.py](/bkf/tooling/agent_modes.py) — Implements the `w:`, `t:` and `g:` prompt-prefix hook and the `git stash` and rebase blocks, copied to the user's home on install.
+- [agent_modes.py](/bkf/tooling/agent_modes.py) — Implements the `w:` and `t:` prompt-prefix hook and the `git stash` and rebase blocks, copied to the user's home on install.
 - [bkf_cli.py](/bkf/tooling/bkf_cli.py) — Dispatches the installed `bkf` command to the focused tooling modules.
 - [pyproject.toml](/bkf/tooling/pyproject.toml) — Declares the installable BKF tooling package, dependencies, and `bkf` command entry point.
 - [orient.py](/bkf/tooling/orient.py) — Prints the map chain and validation health for session-start orientation.

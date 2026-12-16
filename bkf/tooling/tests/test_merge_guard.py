@@ -89,6 +89,51 @@ class MergeGuardTest(unittest.TestCase):
         self.delegate()
         self.assertFalse(self.denied("cat <<'EOF'\nbkf merge land\nEOF"))
 
+    def test_a_mention_in_an_argument_or_a_printf_is_not_a_run(self) -> None:
+        self.delegate()
+        for command in (
+            "printf 'run bkf merge later' > f",
+            'git commit -m "bkf merge lands it"',
+            'grep -n "bkf merge" docs/x.md',
+            "echo bkf merge",
+            'echo "$(echo bkf merge)"',
+            "bkf merge status",
+            "bkf merge --help",
+            "python3 other.py merge land",
+            "python3 bkf_cli.py merge status",
+            "(bkf merge status)",
+            "(echo bkf merge)",
+            "uv run pytest merge",
+            "uv pip install bkf merge",
+        ):
+            with self.subTest(command):
+                self.assertFalse(self.denied(command))
+
+    def test_the_changing_forms_are_denied_to_a_delegated_agent(self) -> None:
+        self.delegate()
+        for command in (
+            "bkf merge",
+            "bkf merge verify",
+            "/Users/x/.local/bin/bkf merge land",
+            "cd wt && bkf merge --close",
+            'sh -c "bkf merge enter"',
+            "FOO=1 bkf merge wait",
+            "python3 bkf_cli.py merge land",
+            "(bkf merge verify)",
+            "(cd x; bkf merge)",
+            "{ bkf merge land; }",
+            "uv run bkf merge",
+            "uv run --quiet bkf merge land",
+            "uv run --with x bkf merge wait",
+            "uvx bkf merge land",
+            "/usr/bin/python3 /x/bkf_cli.py merge",
+            "timeout -s KILL 60 bkf merge wait",
+            'echo "$(bkf merge land)"',
+            'echo "<<X"\nbkf merge land\nX',
+        ):
+            with self.subTest(command):
+                self.assertTrue(self.denied(command))
+
     def test_other_tools_and_empty_commands_are_left_alone(self) -> None:
         self.delegate()
         self.assertIsNone(merge_guard.check({"tool_name": "Read", "tool_input": {}}))

@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 
-from launch_guard import _deny, _program, agy_tool_call, command_segments, is_agy
+from launch_guard import _deny, agy_tool_call, command_segments, is_agy, program
 
 STARTED = re.compile(r"^Command (?:running in background with ID: |was manually backgrounded by user with ID: |did not complete within its \S+ timeout and was moved to the background \(ID: )([A-Za-z0-9]+)")
 FINISHED = re.compile(r"<task-id>([A-Za-z0-9]+)</task-id>")
@@ -40,7 +40,7 @@ def backgrounded_by_hand(command: str) -> bool:
     segments = command_segments(command)
     if not any(separator == "&" for _, separator in segments):
         return False
-    programs = [_program(words) for words, _ in segments]
+    programs = [program(words) for words, _ in segments]
     return not any(found is not None and found[0].rstrip(")}") == "wait" for found in programs)
 
 

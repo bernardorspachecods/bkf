@@ -9,13 +9,15 @@ from pathlib import Path
 
 from hook_events import _prune, _state
 
-WRAPPERS = {"bash", "sh", "zsh", "env", "nohup", "time", "exec", "command", "setsid"}
+WRAPPERS = {"bash", "sh", "zsh", "env", "nohup", "time", "exec", "command", "setsid", "uvx"}
+UV_VALUE_OPTIONS = {"--with", "--python", "-p", "--project", "--directory", "--env-file"}
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 SEPARATORS = {"&&", "||", ";", "|", "&", "\n"}
 OPENERS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "(", "time"}
 LOOPS = {"for", "while", "until", "select"}
 FANOUT = {"xargs", "parallel"}
 SHELLS = {"bash", "sh", "zsh"}
+SHELL_CODE_FLAG = re.compile(r"-[A-Za-z]*c[A-Za-z]*")
 HELP = {"-h", "--help"}
 REASON = (
     "Launch it with run_in_background: true so the state is visible in the session. "
@@ -55,21 +57,52 @@ def agy_tool_call(data: dict) -> tuple[str, dict] | None:
     return name, args
 
 
-HEREDOC = re.compile(r"<<-?\s*(?:'([^']+)'|\"([^\"]+)\"|([A-Za-z_][A-Za-z0-9_]*))")
+HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)(\w+)\2")
+
+
+def _heredocs(line: str, quote: str | None) -> tuple[list[re.Match], str | None]:
+    found = []
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if quote == "'":
+            if char == "'":
+                quote = None
+        elif char == "\\":
+            index += 1
+        elif quote == '"':
+            if char == '"':
+                quote = None
+        elif char == "#" and (index == 0 or line[index - 1] in " \t;&|()"):
+            break
+        elif char in "'\"":
+            quote = char
+        elif line.startswith("<<<", index):
+            index += 3
+            continue
+        elif line.startswith("<<", index):
+            match = HEREDOC.match(line, index)
+            if match:
+                found.append(match)
+                index = match.end()
+                continue
+        index += 1
+    return found, quote
 
 
 def _without_heredoc_bodies(command: str) -> str:
     kept: list[str] = []
-    ending: str | None = None
+    endings: list[tuple[str, bool]] = []
+    quote: str | None = None
     for line in command.split("\n"):
-        if ending is not None:
-            if line.strip() == ending:
-                ending = None
+        if endings:
+            delimiter, dash = endings[0]
+            if (line.lstrip("\t") if dash else line) == delimiter:
+                del endings[0]
             continue
         kept.append(line)
-        match = HEREDOC.search(line)
-        if match:
-            ending = next(group for group in match.groups() if group)
+        found, quote = _heredocs(line, quote)
+        endings.extend((match.group(3), match.group(1) == "-") for match in found)
     return "\n".join(kept)
 
 
@@ -119,15 +152,22 @@ def _split(words: list[str]) -> list[tuple[list[str], str]]:
     current: list[str] = []
     for word in words:
         if word and set(word) <= set(";&|\n") and word in SEPARATORS | {";;", "|&"}:
-            segments.append((current, word))
+            segments.append((_closed(current), word))
             current = []
         else:
             current.append(word)
-    segments.append((current, ""))
+    segments.append((_closed(current), ""))
     return segments
 
 
-def _program(words: list[str]) -> tuple[str, list[str]] | None:
+def _closed(words: list[str]) -> list[str]:
+    if not words:
+        return words
+    last = words[-1].rstrip(")}")
+    return words[:-1] + ([last] if last else [])
+
+
+def program(words: list[str]) -> tuple[str, list[str]] | None:
     rest = list(words)
     while rest:
         head = rest[0]
@@ -138,6 +178,10 @@ def _program(words: list[str]) -> tuple[str, list[str]] | None:
             rest = rest[1:]
         elif ASSIGNMENT.match(head):
             rest = rest[1:]
+        elif os.path.basename(head) == "uv" and rest[1:2] == ["run"]:
+            rest = rest[2:]
+            while rest and rest[0].startswith("-"):
+                rest = rest[2:] if rest[0] in UV_VALUE_OPTIONS else rest[1:]
         elif os.path.basename(head) in WRAPPERS:
             rest = rest[1:]
             while rest and rest[0].startswith("-"):
@@ -152,7 +196,7 @@ def _expand_shell_strings(segments: list[tuple[list[str], str]]) -> list[tuple[l
     for words, outer in segments:
         for position, word in enumerate(words):
             code = None
-            if word == "-c" and position + 1 < len(words) and any(os.path.basename(w) in SHELLS for w in words[:position]):
+            if SHELL_CODE_FLAG.fullmatch(word) and position + 1 < len(words) and any(os.path.basename(w) in SHELLS for w in words[:position]):
                 code = words[position + 1]
             elif word == "eval" and position + 1 < len(words):
                 code = " ".join(words[position + 1:])
@@ -179,7 +223,7 @@ def _fanout_launch(args: list[str]) -> bool:
 
 
 def _launch(words: list[str]) -> str | None:
-    found = _program(words)
+    found = program(words)
     if found is None:
         return None
     name, args = found
@@ -195,7 +239,7 @@ def _launch(words: list[str]) -> str | None:
 
 
 def _launch_words(words: list[str]) -> list[str]:
-    return _program(words)[1][2:]
+    return program(words)[1][2:]
 
 
 def _launch_signature(words: list[str]) -> list[str | None]:
@@ -296,8 +340,8 @@ def check(data: dict, state_dir: Path | None = None) -> dict | None:
         words, separator = segments[index]
         if "nohup" in [os.path.basename(word) for word in words[:3]] or separator == "&":
             by_hand = True
-        program = _program(words)
-        if program is not None and program[0] in FANOUT:
+        found = program(words)
+        if found is not None and found[0] in FANOUT:
             by_hand = True
     if any(words and words[0] in LOOPS for words, _ in segments):
         by_hand = True
