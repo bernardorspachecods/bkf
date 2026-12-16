@@ -10,7 +10,7 @@ The library at `~/software-factory` holds the knowledge; this skill holds the pa
 
 ## Orient
 
-Read the principles and the core in `principios.md`. Read the section of `tecnicas.md` for the moment you are in, and `ferramentas.md` before choosing a tool. If the user named a narrow task, read only what serves it.
+Read the principles and the core in `principles.md`. Read the section of `techniques.md` for the moment you are in, and `tools.md` before choosing a tool. For the design of the code itself, read `code-work` and its `design.md`: the library does not repeat them. If the user named a narrow task, read only what serves it.
 
 ## See the repository
 
@@ -23,7 +23,7 @@ Recommend one place to start: where bad code is most likely to be copied. Judge 
 - **How bad it is.** Read real files of each area, not only counts: the same thing done in several ways, rules bypassed, logic in the wrong layer, copied blocks, oversized files and functions, dead code, suppressed checks, behavior no test would catch. Show examples with file and line.
 - **How much it spreads.** How often the area changes (git history) and how much other code follows or depends on it.
 
-Corrections in review and feedback are one more signal, never the only one: they show only what someone noticed. The goal is a number and its target, counted after reading what it counts.
+Corrections in review and feedback are one more signal, never the only one: they show only what someone noticed. The goal is a number and its target, counted after reading what it counts. For a structural cleanup the number is how many places an agent must change for each named growth scenario (a new setting, a new kind of item, a new notification type), counted before the work and again at the end of each phase.
 
 ## Clean an area
 
@@ -38,9 +38,9 @@ In this order:
 
 ## Give back
 
-When you adopt, reject or discover something that meets the entry criterion in `organizar.md`, or when the library fell short, write an entry in `~/software-factory/inbox/`, as it happens:
+When you adopt, reject or discover something that meets the entry criterion in `organizing.md`, or when the library fell short, write an entry in `~/software-factory/inbox/`, as it happens:
 
-- One file per topic, `YYYY-MM-DD-<repo>-<topic>.md`, in Portuguese. Update it while it is there.
+- One file per topic, `YYYY-MM-DD-<repo>-<topic>.md`, in English. Update it while it is there.
 - A technique: the problem, what the repository chose and why, the alternatives, and the state (adopted and where, trying, proposed, rejected).
 - A shortfall: what you were trying to do, what you read, and what was missing or misled you.
 - What you do not know is marked as unconfirmed, never invented.

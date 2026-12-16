@@ -14,7 +14,7 @@ You are the coordinator; a unit's author is its implementer. You may hold any ot
 
 ## One unit
 
-1. **Brief.** Write it from the request; when the request already says what is wanted, there is no goal or split to confirm. The brief is all the implementer and the reviewer share, so it stands alone.
+1. **Brief.** Write it from the request; when the request already says what is wanted, there is no goal or split to confirm. The brief is all the implementer and the reviewer share, so it stands alone. For code, read `code-work` and its [design.md](../code-work/design.md) first: the implementer applies only the rules of `code-work` and stays inside the brief, so the design decisions must be in the brief.
 2. **Implementer and reviewer.** Use these defaults without asking; only the user changes them, and you never switch them yourself.
 
    | You are | Implementer | Reviewer |
@@ -28,6 +28,9 @@ You are the coordinator; a unit's author is its implementer. You may hold any ot
 ~~~markdown
 ## Result
 What exists when this unit is done, and when to stop.
+
+## Owner
+*Only when the unit fixes a bug or gives a rule its canonical form.* The one place that owns the rule, and every copy this unit deletes or routes through it, found by searching the whole repository. Where [Gates](#gates) allow a command of your own, a search that fails while a copy remains.
 
 ## Start from
 *Only when existing code shows the way.* The files to read first (with lines), the code to copy and the known pitfalls. A list to read, not a list of the files that may change.

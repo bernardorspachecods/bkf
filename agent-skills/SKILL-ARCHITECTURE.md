@@ -11,7 +11,7 @@ It contains only package metadata and supported runtime metadata derived from th
 | [ambitious](skills/ambitious/SKILL.md) | Push a task the user names past the first answer that works, along two lenses - the cause behind the symptom, and how the best in the field would do it. Use when the user asks to be more ambitious about a task, or when you see that a fix you are about to make only treats a symptom of a recurring problem; do not use to widen the agreed scope, or for small well-bounded changes. |  |
 | [before-context-loss](skills/before-context-loss/SKILL.md) | Prepare the documents needed to resume work before the user compacts or ends a session. Use when the user is about to compact or end a session; do not use to hand work to a new chat (use handoff). Automatic compaction needs no skill, because the context hook's warning says what to write. | yes |
 | [brainstorm](skills/brainstorm/SKILL.md) | Guide open-ended conversations where the user wants to explore an idea, compare approaches, reach a decision or plan, or critically examine an idea, decision, plan, or result. Do not use for direct execution tasks or simple factual questions. |  |
-| [code-work](skills/code-work/SKILL.md) | Use whenever you write or fix code: the principles for building it and verifying it, whoever coordinates the work. |  |
+| [code-work](skills/code-work/SKILL.md) | Use whenever you write, fix, plan or review code: the rules for building and verifying it, and, for whoever decides its shape in a plan, a brief or work without a brief, the design principles. |  |
 | [disk-report](skills/disk-report/SKILL.md) | Measure what takes disk space on the user's Mac and present it as a table with a risk per item (Claude and Codex sessions, caches, Xcode, VMs, app data). Use when the user wants to free disk space or asks what is filling the disk. It is read-only and never deletes anything; do not use to clean up git branches or worktrees (use `bkf prune`). |  |
 | [explain](skills/explain/SKILL.md) | Explain what you did or suggested, why, and how it works, for a user who wants to understand and learn, not doubting. Use only when the user invokes it. | yes |
 | [handoff](skills/handoff/SKILL.md) | Write a handoff for the task in progress and open a fresh agent session on it in a new terminal tab, so the work continues without the old chat's context. Use only when the user asks to continue in a new chat; do not use to summarize a conversation or to record knowledge that outlives the task. |  |
@@ -78,7 +78,7 @@ It contains only package metadata and supported runtime metadata derived from th
 
 ## code-work
 
-- Description: Use whenever you write or fix code: the principles for building it and verifying it, whoever coordinates the work.
+- Description: Use whenever you write, fix, plan or review code: the rules for building and verifying it, and, for whoever decides its shape in a plan, a brief or work without a brief, the design principles.
 - Package: [`agent-skills/skills/code-work`](skills/code-work/SKILL.md)
 - Runtime metadata: `present`
 - Supported UI metadata:
