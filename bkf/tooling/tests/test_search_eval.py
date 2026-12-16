@@ -123,7 +123,6 @@ class SearchEvalTests(unittest.TestCase):
     def test_depth_and_rrf_k_are_forwarded_to_each_eval_run(self) -> None:
         self.write_inputs("id\tquestion\nq1\tquestion\n", {"q1": {}})
         with patch.object(search_eval, "_available_modes", return_value=["lexical", "hybrid"]), \
-                patch.object(search_eval, "_fastembed_available", return_value=True), \
                 patch.object(search_eval.search, "rank_documents", return_value=[]) as rank, \
                 redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             result = search_eval.main([str(self.questions), str(self.qrels), "--cwd", str(self.root),
@@ -133,14 +132,12 @@ class SearchEvalTests(unittest.TestCase):
                             for call in rank.call_args_list))
 
     def test_default_modes_without_embeddings_stay_lexical(self) -> None:
-        with patch.object(search_eval, "_fastembed_available", return_value=True):
-            self.assertEqual(search_eval._available_modes(self.root), ["lexical"])
+        self.assertEqual(search_eval._available_modes(self.root), ["lexical"])
 
-    def test_explicit_hybrid_runs_without_embeddings_when_fastembed_is_available(self) -> None:
+    def test_explicit_hybrid_runs_without_embeddings(self) -> None:
         self.write_inputs("id\tquestion\nq1\tquestion\n", {"q1": {}})
         output = io.StringIO()
-        with patch.object(search_eval, "_fastembed_available", return_value=True), \
-                patch.object(search_eval.search, "rank_passages", return_value=[]) as rank, \
+        with patch.object(search_eval.search, "rank_passages", return_value=[]) as rank, \
                 redirect_stdout(output), redirect_stderr(io.StringIO()):
             result = search_eval.main([str(self.questions), str(self.qrels), "--cwd", str(self.root),
                                        "--mode", "hybrid"])
@@ -153,7 +150,6 @@ class SearchEvalTests(unittest.TestCase):
         self.write_inputs("id\tquestion\nq1\tquestion\n", {"q1": {}})
         output = io.StringIO()
         with patch.object(search_eval, "_available_modes", return_value=["lexical", "vector", "hybrid"]), \
-                patch.object(search_eval, "_fastembed_available", return_value=True), \
                 patch.object(search_eval.search, "rank_documents", return_value=[]) as rank, \
                 redirect_stdout(output), redirect_stderr(io.StringIO()):
             result = search_eval.main([str(self.questions), str(self.qrels), "--cwd", str(self.root),
@@ -163,18 +159,6 @@ class SearchEvalTests(unittest.TestCase):
         self.assertIn("hybrid/document", output.getvalue())
         self.assertEqual([call.kwargs["mode"] for call in rank.call_args_list],
                          ["lexical", "vector", "hybrid", "hybrid"])
-
-    def test_explicit_hybrid_without_fastembed_exits_with_install_line(self) -> None:
-        self.write_inputs("id\tquestion\nq1\tquestion\n", {"q1": {}})
-        error = io.StringIO()
-        with patch.object(search_eval, "_fastembed_available", return_value=False), \
-                redirect_stdout(io.StringIO()), redirect_stderr(error):
-            result = search_eval.main([str(self.questions), str(self.qrels), "--cwd", str(self.root),
-                                       "--mode", "hybrid"])
-        self.assertEqual(result, 1)
-        self.assertEqual(error.getvalue(),
-                         "bkf search-eval: mode 'hybrid' cannot run: vector and hybrid search require fastembed; "
-                         "install with: uv tool install --editable ./bkf/tooling --with fastembed --reinstall\n")
 
 
 if __name__ == "__main__":

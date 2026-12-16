@@ -14,9 +14,6 @@ Run core setup from the repository root. Requirements are `uv` and Python 3.10 o
 
 BKF keeps its local state (the merge queues, the preparation notices and their lock) in `$XDG_STATE_HOME/bkf`, else `~/.local/state/bkf`. Set `BKF_STATE_DIR` to use another folder. Earlier versions used a `tasks` folder under that path; BKF does not move or delete it.
 
-For optional vector and hybrid search, install the `embeddings` extra with
-`uv tool install --editable ./bkf/tooling --with fastembed --reinstall`.
-
 2. Check whether the skill-link paths already exist before creating them. An existing real folder must be merged or moved first; do not overwrite it. From the repository root, use absolute targets. Choose the path for your agent:
 
    Claude Code:

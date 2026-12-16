@@ -741,15 +741,8 @@ def _reciprocal_rank_fusion(
 
 
 def _embedder(model: str):
-    from bkf_common import BKFInputError
+    from fastembed import TextEmbedding
 
-    try:
-        from fastembed import TextEmbedding
-    except ImportError as exc:
-        raise BKFInputError(
-            "vector search requires fastembed; install it with: "
-            "uv tool install --editable ./bkf/tooling --with fastembed --reinstall"
-        ) from exc
     return TextEmbedding(model_name=model, cache_dir=str(_cache_directory() / "models"))
 
 

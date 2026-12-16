@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from launch_guard import _expand_shell_strings, _segments, _without_heredoc_bodies, agy_tool_call, is_agy, program
+from agent_modes import _without_heredoc_bodies
+from launch_guard import _expand_shell_strings, _segments, agy_tool_call, is_agy, program
 
 WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
 REASON = (

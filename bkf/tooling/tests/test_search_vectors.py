@@ -3,7 +3,6 @@ from __future__ import annotations
 from pathlib import Path
 import tempfile
 import unittest
-import builtins
 import io
 from contextlib import redirect_stdout
 from unittest.mock import patch
@@ -217,32 +216,21 @@ class VectorSearchTests(unittest.TestCase):
         self.assertEqual(rank.call_args.kwargs["mode"], "hybrid")
         self.assertNotIn("depth", rank.call_args.kwargs)
 
-    def test_cli_missing_fastembed_is_one_line_and_lexical_does_not_embed(self) -> None:
+    def test_cli_embedding_error_is_one_line_and_lexical_does_not_embed(self) -> None:
         from contextlib import redirect_stderr
 
         (self.root / "search.yaml").write_text("embeddings: {mode: hybrid}\n", encoding="utf-8")
         stderr = io.StringIO()
-        failure = BKFInputError("vector search requires fastembed; install it with: install-command")
+        failure = BKFInputError("the model cannot be loaded")
         with patch.object(search, "_embedder", side_effect=failure), redirect_stderr(stderr):
             self.assertEqual(search.main(["question", "--cwd", str(self.root)]), 1)
-        self.assertEqual(stderr.getvalue(), "bkf search: vector search requires fastembed; install it with: install-command\n")
+        self.assertEqual(stderr.getvalue(), "bkf search: the model cannot be loaded\n")
 
         stderr = io.StringIO()
         with patch.object(search, "_embedder", side_effect=AssertionError("must not embed")), \
                 redirect_stderr(stderr), redirect_stdout(io.StringIO()):
             self.assertEqual(search.main(["question", "--cwd", str(self.root), "--mode", "lexical"]), 0)
         self.assertEqual(stderr.getvalue(), "")
-
-    def test_missing_fastembed_has_install_message(self) -> None:
-        self.embed_patch.stop()
-        original_import = builtins.__import__
-        def without_fastembed(name, *args, **kwargs):
-            if name == "fastembed":
-                raise ImportError("no fastembed")
-            return original_import(name, *args, **kwargs)
-        with patch("builtins.__import__", side_effect=without_fastembed):
-            with self.assertRaisesRegex(BKFInputError, "uv tool install --editable"):
-                search.vector_rank(self.root, "question")
 
     def test_similarity_math_fallback_and_numpy_agree(self) -> None:
         vectors = [[1.0, 0.0], [0.0, 1.0], [0.70710678, 0.70710678]]

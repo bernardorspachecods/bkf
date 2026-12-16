@@ -7,6 +7,7 @@ import shlex
 import time
 from pathlib import Path
 
+from agent_modes import _without_heredoc_bodies
 from hook_events import _prune, _state
 
 WRAPPERS = {"bash", "sh", "zsh", "env", "nohup", "time", "exec", "command", "setsid", "uvx"}
@@ -55,55 +56,6 @@ def agy_tool_call(data: dict) -> tuple[str, dict] | None:
     if not isinstance(name, str) or not isinstance(args, dict):
         return None
     return name, args
-
-
-HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)(\w+)\2")
-
-
-def _heredocs(line: str, quote: str | None) -> tuple[list[re.Match], str | None]:
-    found = []
-    index = 0
-    while index < len(line):
-        char = line[index]
-        if quote == "'":
-            if char == "'":
-                quote = None
-        elif char == "\\":
-            index += 1
-        elif quote == '"':
-            if char == '"':
-                quote = None
-        elif char == "#" and (index == 0 or line[index - 1] in " \t;&|()"):
-            break
-        elif char in "'\"":
-            quote = char
-        elif line.startswith("<<<", index):
-            index += 3
-            continue
-        elif line.startswith("<<", index):
-            match = HEREDOC.match(line, index)
-            if match:
-                found.append(match)
-                index = match.end()
-                continue
-        index += 1
-    return found, quote
-
-
-def _without_heredoc_bodies(command: str) -> str:
-    kept: list[str] = []
-    endings: list[tuple[str, bool]] = []
-    quote: str | None = None
-    for line in command.split("\n"):
-        if endings:
-            delimiter, dash = endings[0]
-            if (line.lstrip("\t") if dash else line) == delimiter:
-                del endings[0]
-            continue
-        kept.append(line)
-        found, quote = _heredocs(line, quote)
-        endings.extend((match.group(3), match.group(1) == "-") for match in found)
-    return "\n".join(kept)
 
 
 FD_DUPLICATION = re.compile(r"\d*[<>]&(?:\d+-?|-)")

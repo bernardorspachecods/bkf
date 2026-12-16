@@ -3,7 +3,8 @@ from __future__ import annotations
 import os
 import re
 
-from launch_guard import _without_heredoc_bodies, agy_tool_call, command_segments, is_agy, program
+from agent_modes import _without_heredoc_bodies
+from launch_guard import agy_tool_call, command_segments, is_agy, program
 
 CHANGING = ("enter", "wait", "verify", "land", "fail", "leave")
 READ_ONLY_ARGS = {"status", "-h", "--help"}

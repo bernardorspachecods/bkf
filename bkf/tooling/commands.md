@@ -1056,8 +1056,6 @@ Vector and hybrid ranking embed each section window with a 300-character prefix
 of `document title. description Section: heading trail`; bodies over 220 words
 use 220-word windows stepping 160 words (dropping trailing windows under 25
 words), and each section is scored by its best window.
-Vector and hybrid modes require the optional `fastembed` extra; install it with
-`uv tool install --editable ./bkf/tooling --with fastembed --reinstall`.
 Search uses a persistent SQLite index outside the repository: `$BKF_SEARCH_CACHE`
 when set, otherwise `${XDG_CACHE_HOME:-~/.cache}/bkf/search/`, with one file
 per resolved bundle root. Each call re-indexes only documents whose Markdown,
@@ -1137,10 +1135,8 @@ stderr warning, while qrels ids without a question are an input error.
 top ranks.
 
 By default the command evaluates lexical mode, adding vector and hybrid when
-`fastembed` is installed and the bundle's `search.yaml` has an
-`embeddings` section. Explicit vector or hybrid modes run when `fastembed` is
-installed, even without that section; otherwise they exit `1` with the
-installation command. `--heading-weight` defaults to `20` and may be repeated
+the bundle's `search.yaml` has an `embeddings` section. Explicit vector or
+hybrid modes run even without that section. `--heading-weight` defaults to `20` and may be repeated
 to compare lexical or hybrid ranking weights; vector is run only once because
 the weight does not affect it. `--fusion` defaults to `passage` and may be
 repeated to compare hybrid fusion methods. Lexical and vector run once regardless
