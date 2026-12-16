@@ -19,10 +19,9 @@ You are the coordinator; a unit's author is its implementer. You may hold any ot
 
    | You are | Implementer | Reviewer |
    | --- | --- | --- |
-   | Claude | `bkf unit launch claude` (its defaults: Haiku, effort `medium`) | you |
-   | `agy` | `bkf unit launch agy` (its defaults: Hydrogen, effort `medium`) | you |
+   | Claude | `bkf unit launch codex` (its defaults: `gpt-6-luna`, effort `high`) | you |
 
-   A unit that only reads and reports takes the model that [reviews the briefs](plan.md) as its implementer: `bkf unit launch claude --model sonnet --effort high` (Hydrogen, effort `high`, when you are `agy`). A `codex` implementer never gets a Sol model unless the user says.
+   A unit that only reads and reports takes the model that [reviews the briefs](plan.md) as its implementer: `bkf unit launch claude --model sonnet --effort high`. A `codex` implementer never gets a Sol model unless the user says.
 
 3. **Run it** as [conversation-run.md](conversation-run.md) says: begin, implement, check, act on the result.
 

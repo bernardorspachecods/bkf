@@ -28,5 +28,3 @@ When the work finishes, or stops on an escalation, report only what the user act
 3. **Weak points and next step,** including what appeared outside the focus.
 
 A finished branch lands on the target branch with bare `bkf merge`, which runs the whole flow; its rules are in [bkf merge](../../../bkf/tooling/commands.md#bkf-merge).
-
-Maintainers: [the package's files](files.md).
