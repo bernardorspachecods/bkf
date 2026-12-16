@@ -10,7 +10,7 @@ from pathlib import Path
 from hook_events import _prune, _state
 
 WRAPPERS = {"bash", "sh", "zsh", "env", "nohup", "time", "exec", "command", "setsid", "uvx"}
-UV_VALUE_OPTIONS = {"--with", "--python", "-p", "--project", "--directory", "--env-file"}
+UV_VALUE_OPTIONS = {"--from", "--with", "--python", "-p", "--project", "--directory", "--env-file"}
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 SEPARATORS = {"&&", "||", ";", "|", "&", "\n"}
 OPENERS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "(", "time"}
@@ -185,9 +185,9 @@ def program(words: list[str]) -> tuple[str, list[str]] | None:
         elif os.path.basename(head) in WRAPPERS:
             rest = rest[1:]
             while rest and rest[0].startswith("-"):
-                rest = rest[1:]
+                rest = rest[2:] if rest[0] in UV_VALUE_OPTIONS else rest[1:]
         else:
-            return os.path.basename(head), rest[1:]
+            return os.path.basename(head).split("@", 1)[0], rest[1:]
     return None
 
 
