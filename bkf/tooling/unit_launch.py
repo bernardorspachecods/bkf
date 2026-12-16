@@ -191,6 +191,7 @@ def _gate_section() -> str:
         "Run the unit's whole gate with `.plan-porteiro/ponte gate` as your last step, after your final edit.\n"
         "It runs outside your sandbox and writes the proof the reviewer uses instead of running the gate again.\n"
         "Any edit after it makes that proof stale, so run it again then.\n"
+        "The full gate output is in `.plan-porteiro/gate.log`; there is no need to redirect it.\n"
     )
 
 

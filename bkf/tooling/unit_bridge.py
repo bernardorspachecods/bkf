@@ -237,7 +237,32 @@ def _run_gate_request(checkout, receipt_dir, gate_commands, response_path):
     except (OSError, RunError, ValueError) as error:
         response_path.write_text("ponte: the gate could not run: {0}\n".format(error), encoding="utf-8")
         return 1
-    response_path.write_bytes(_tail(receipt_gate_file(receipt_dir)))
+    gate_log = pathlib.Path(checkout) / ".plan-porteiro" / "gate.log"
+    receipt_file = receipt_gate_file(receipt_dir)
+    gate_output_dir = receipt_file.parent
+    shutil.copyfile(str(receipt_file), str(gate_log))
+    with gate_log.open("ab") as output:
+        for item in data["commands"]:
+            output.write(("\nFull output for: {0}\n".format(item["command"])).encode("utf-8"))
+            log_file = gate_output_dir / item["log"]
+            with log_file.open("rb") as source:
+                shutil.copyfileobj(source, output)
+    lines = ["Result: {0}".format("RED" if data["red"] else "all green")]
+    remaining = 40
+    for item in data["commands"]:
+        if item["exit_code"] == 0:
+            continue
+        lines.append("Failed: {0} (exit code {1})".format(item["command"], item["exit_code"]))
+        remaining -= 1
+        log_file = gate_output_dir / item["log"]
+        output = _tail(log_file, limit=12000).decode("utf-8", errors="replace").splitlines()
+        tail = output[-max(0, remaining):] if remaining else []
+        lines.extend(tail)
+        remaining -= len(tail)
+        if remaining <= 0:
+            break
+    lines.append("Full gate output: .plan-porteiro/gate.log")
+    response_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return 1 if data["red"] else 0
 
 

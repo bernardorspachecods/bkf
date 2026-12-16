@@ -292,8 +292,8 @@ class BridgeTests(unittest.TestCase):
         ):
             result = self.ponte("gate")
             self.assertEqual(result.returncode, 0, result.stdout)
-            self.assertIn(b"# Gate", result.stdout)
-            self.assertIn(b"Result: all green (2 commands).", result.stdout)
+            self.assertIn(b"Result: all green", result.stdout)
+            self.assertLessEqual(len(result.stdout.splitlines()), 5)
             receipt = json.loads(receipt_path(unit).read_text(encoding="utf-8"))
             self.assertEqual(receipt["red"], 0)
             self.assertEqual(receipt["commands"], commands)
@@ -311,12 +311,50 @@ class BridgeTests(unittest.TestCase):
         ):
             result = self.ponte("gate")
             self.assertEqual(result.returncode, 1)
-            self.assertIn(b"Result: RED, 1 of 2 commands failed.", result.stdout)
+            self.assertIn(b"Result: RED", result.stdout)
             receipt = json.loads(receipt_path(unit).read_text(encoding="utf-8"))
             self.assertEqual(receipt["red"], 1)
             self.assertFalse(receipt_passes(unit, self.checkout, commands))
         line = self.log.read_text(encoding="utf-8").splitlines()[0]
         self.assertRegex(line, r"\t01-unit\tALLOWED exit=1 \d+s\tgate$")
+
+    def test_red_gate_answer_is_bounded_and_full_output_is_replaced_in_checkout(self):
+        unit = self.root / "unit"
+        self.commit_base()
+        marker = self.root / "seen"
+        commands = ["if [ -e '{0}' ]; then echo replacement-output; else touch '{0}'; i=0; while [ $i -lt 3000 ]; do echo long-output-$i; i=$((i + 1)); done; fi; exit 9".format(marker)]
+        log_file = self.checkout / ".plan-porteiro" / "gate.log"
+        with bridge.porteiro(
+            self.checkout, "01-unit", self.base_file, commands, self.log, receipt_dir=unit
+        ):
+            result = self.ponte("gate")
+            self.assertEqual(result.returncode, 1)
+            self.assertLessEqual(len(result.stdout.splitlines()), 44)
+            self.assertIn(b"if [ -e", result.stdout)
+            self.assertIn(b".plan-porteiro/gate.log", result.stdout)
+            self.assertNotIn(b"long-output-0\n", result.stdout)
+            saved = log_file.read_text(encoding="utf-8")
+            self.assertIn("long-output-0", saved)
+            self.assertIn("long-output-2999", saved)
+            self.assertIn("exit code: 9", saved)
+            second = self.ponte("gate")
+            self.assertEqual(second.returncode, 1)
+            replaced = log_file.read_text(encoding="utf-8")
+            self.assertIn("replacement-output", replaced)
+            self.assertNotIn("long-output-2999", replaced)
+
+    def test_green_gate_answer_is_short_and_names_log(self):
+        unit = self.root / "unit"
+        self.commit_base()
+        commands = ["printf gate-ok"]
+        with bridge.porteiro(
+            self.checkout, "01-unit", self.base_file, commands, self.log, receipt_dir=unit
+        ):
+            result = self.ponte("gate")
+            self.assertEqual(result.returncode, 0)
+            self.assertLessEqual(len(result.stdout.splitlines()), 5)
+            self.assertIn(b"all green", result.stdout)
+            self.assertIn(b".plan-porteiro/gate.log", result.stdout)
 
     def test_gate_request_is_refused_without_a_receipt_folder(self):
         unit = self.root / "unit"
@@ -369,7 +407,7 @@ class BridgeTests(unittest.TestCase):
         ):
             result = self.ponte("gate")
             self.assertEqual(result.returncode, 1)
-            self.assertIn(b"exit code: 124 (timed out after 0.2 seconds)", result.stdout)
+            self.assertIn(b"exit code 124", result.stdout)
             receipt = json.loads(receipt_path(unit).read_text(encoding="utf-8"))
             self.assertEqual(receipt["red"], 1)
 
