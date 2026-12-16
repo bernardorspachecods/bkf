@@ -1,8 +1,3 @@
-"""Aggregate cost numbers of Claude Code sessions created in a date window.
-
-Prints numbers only (no session content, no ids). Reuses the session-review
-skill's reader. Usage: python3 -I measure.py SINCE UNTIL   (YYYY-MM-DD, UNTIL exclusive)
-"""
 import sys, datetime, statistics
 from pathlib import Path
 sys.path.insert(0, str(Path.home() / ".claude/skills/session-review/scripts"))
