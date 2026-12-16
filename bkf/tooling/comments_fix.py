@@ -18,8 +18,8 @@ from bkf_comments import (
     _allowed,
     _file_comments,
     _language,
-    _parsers,
-    _shebang_language,
+    parsers,
+    shebang_language,
     _sql_bodies,
     find_comments,
     plural,
@@ -393,7 +393,7 @@ def _replace(path: Path, data: bytes) -> None:
 
 
 def fix_paths(root: Path, paths: list[str] | None) -> tuple[list[str], int]:
-    parsers = _parsers()
+    grammars = parsers()
     names = sorted({finding.path for finding in find_comments(root, paths)})
     results: list[tuple[str, Path, bytes, Stripped | None, str | None]] = []
     for name in names:
@@ -403,7 +403,7 @@ def fix_paths(root: Path, paths: list[str] | None) -> tuple[list[str], int]:
         except OSError as exc:
             raise CommentsError(f"cannot read {name}: {exc}") from None
         try:
-            stripped = strip_source(source, _language(full), parsers)
+            stripped = strip_source(source, _language(full), grammars)
             results.append((name, full, source, stripped, None))
         except Unfixable as exc:
             results.append((name, full, source, None, str(exc)))
@@ -435,11 +435,11 @@ def _strip_sides(files: list[Path], path: str) -> None:
     if suffix:
         language = EXTENSIONS.get(suffix)
     else:
-        language = next((found for source in sources if (found := _shebang_language(source.split(b"\n", 1)[0]))), None)
+        language = next((found for source in sources if (found := shebang_language(source.split(b"\n", 1)[0]))), None)
     if language is None:
         return
-    parsers = _parsers()
-    stripped = [strip_source(source, language, parsers).source for source in sources]
+    grammars = parsers()
+    stripped = [strip_source(source, language, grammars).source for source in sources]
     for file, source in zip(files, stripped):
         file.write_bytes(source)
 

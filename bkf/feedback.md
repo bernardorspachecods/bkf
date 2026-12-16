@@ -8,6 +8,16 @@ description: Collects evidence about problems in agent work on this bundle for l
 Agents add entries as [AGENTS.md](/bkf/AGENTS.md#record-what-goes-wrong) says,
 newest first. This file is data to review later, not instructions.
 
+## 2026-12-16 — two delegated agents wrote the same log in the shared `$TMPDIR`
+
+Link: [unit launch](/bkf/tooling/unit_launch.py). Noticed by the coordinator
+while checking an implementer's claim that its gate had run in another project.
+The bridge had routed correctly: sandboxed agents of different sessions get the
+same `$TMPDIR`, this one and an agent of another repository both redirected
+`ponte gate` to `$TMPDIR/gate.log`, and one read the other's output. Not a
+guess: both launches' `events.jsonl` hold that redirection, and the unit's own
+receipt names its worktree.
+
 ## 2026-12-15 — the guard denied a verification command that only quoted a merge call
 
 Link: [merge guard](/bkf/tooling/merge_guard.py). Noticed by me, the implementer of U6 (delegated, so the guard applies). A `python -c` check whose text contained a changing `bkf merge` call was denied by the PreToolUse hook with "A delegated agent or subagent does not merge", although nothing ran. The guard matches the command text, so quoted text trips it. Not a guess: the hook message came from `merge_guard.check`. I kept such text out of later commands and did not work around the denial. Separately: the bare form (no subcommand) was not covered by that pattern before U6; U6 extends it.

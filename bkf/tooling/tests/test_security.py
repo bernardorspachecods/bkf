@@ -85,6 +85,13 @@ class SecurityFixture(unittest.TestCase):
         found = bkf_security.inspect(self.repo, settings(self.repo), ("dependencies", "ci"))
         return sorted((finding.path, finding.subject) for finding in [*found.new, *found.old] if finding.rule == rule)
 
+    def snapshot(self) -> str:
+        from unit_diffbase import snapshot_tree
+        return snapshot_tree(self.repo)
+
+    def runs(self) -> list[tuple[str, str]]:
+        return sorted((finding.path, finding.subject) for finding in security_supply.executed(self.repo, self.snapshot()))
+
     def run_command(self, *arguments: str) -> tuple[int, str]:
         output = io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
@@ -409,10 +416,9 @@ class DependencyTests(SecurityFixture):
         self.assertEqual(self.tree("floating-version"), [("package.json", "a"), ("package.json", "b")])
 
     def test_a_tool_downloaded_without_a_version_is_found(self) -> None:
-        npx, dlx = "np" + "x", "pnpm " + "dlx"
-        self.write("run.sh", f"{npx} -y cowsay hi\n{npx} -y prettier@3.1.0 .\n{npx} tsc\n{dlx} @scope/tool run\n")
-        self.write(".mcp.json", json.dumps({"mcpServers": {"x": {"command": npx, "args": ["-y", "some-mcp"]}}}))
-        self.write("README.md", f"{npx} -y anything\n")
+        self.write("run.sh", "npx -y cowsay hi\nnpx -y prettier@3.1.0 .\nnpx tsc\npnpm dlx @scope/tool run\n")
+        self.write(".mcp.json", json.dumps({"mcpServers": {"x": {"command": "npx", "args": ["-y", "some-mcp"]}}}))
+        self.write("README.md", "npx -y anything\n")
         self.assertEqual(self.tree("unpinned-run"),
                          [(".mcp.json", "some-mcp"), ("run.sh", "@scope/tool"), ("run.sh", "cowsay")])
 
@@ -459,13 +465,12 @@ class ReviewedTreeTests(SecurityFixture):
         self.assertEqual(self.run_command("ci")[0], 1)
 
     def test_the_repository_cannot_hide_files_or_switch_the_checks_off(self) -> None:
-        npx = "np" + "x"
         self.write(".gitattributes", "/.github export-ignore\npackage.json export-ignore\n")
         self.write(".github/zizmor.yml", "rules:\n  unpinned-uses:\n    disable: true\n")
         self.write(".github/workflows/ci.yml", "on: push\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n"
                                                "    steps:\n      - uses: evil/a@main\n")
         self.package_json(a="latest")
-        self.write("notas/configuração.sh", f"{npx} -y cowsay\n")
+        self.write("notas/configuração.sh", "npx -y cowsay\n")
         self.write("link", "x")
         (self.repo / "hosts").symlink_to("/etc/hosts")
         rules = {rule for rule, _ in self.tree_rules()}
@@ -482,8 +487,7 @@ class ReviewedTreeTests(SecurityFixture):
         self.write("package.json", json.dumps({"dependencies": {"a": ">=0.0.0", "b": "github:foo/bar", "c": "^1.0.0",
                                                                 "d": "git+https://x.example/y.git#" + "a" * 40}}))
         self.write("bun.lockb", "binary")
-        bunx, uvx, pipx = "bun" + "x", "uv" + "x", "pipx" + " run"
-        self.write("run.sh", f"{bunx} cowsay\n{uvx} ruff check\n{pipx} black\n{uvx} ruff==0.6.0 check\n")
+        self.write("run.sh", "bunx cowsay\nuvx ruff check\npipx run black\nuvx ruff==0.6.0 check\n")
         self.write("Cargo.toml", '[package]\nname = "x"\n[dependencies]\nserde = "*"\n')
         self.write("py/pyproject.toml", '[project]\nname = "x"\ndependencies = ["numpy"]\n[tool.uv]\n'
                                         'exclude-newer = "2099-01-01"\n')
@@ -498,18 +502,126 @@ class ReviewedTreeTests(SecurityFixture):
                          ["black", "ruff"])
 
     def test_a_python_runner_counts_only_where_it_runs_and_reads_its_options(self) -> None:
-        uvx, bunx, npm = "uv" + "x", "bun" + "x", "npm" + " exec"
-        self.write("run.sh", f"{uvx} --python 3.12 ruff@0.5.0 check\n{uvx} --from black==24.1.0 black .\n"
-                             f"{uvx} --python=3.12 mypy\n{bunx} prisma generate\n{npm} -- eslint .\nlock() {{ :; }}\n")
-        self.write("tool.py", f'print("run it with {uvx} ruff")\n')
-        self.write("lock.sh", f"{uvx} cowsay\n")
-        self.write(".mcp.json", json.dumps({"mcpServers": {"x": {"command": uvx, "args": ["mcp-server-fetch"]}}}))
+        self.write("run.sh", "uvx --python 3.12 ruff@0.5.0 check\nuvx --from black==24.1.0 black .\n"
+                             "uvx --python=3.12 mypy\nbunx prisma generate\nnpm exec -- eslint .\nlock() { :; }\n")
+        self.write("tool.py", 'print("run it with uvx ruff")\n')
+        self.write("lock.sh", "uvx cowsay\n")
+        self.write(".mcp.json", json.dumps({"mcpServers": {"x": {"command": "uvx", "args": ["mcp-server-fetch"]}}}))
         self.assertEqual(sorted((f.path, f.subject) for f in security_supply.executed(self.repo, self.snapshot())),
                          [(".mcp.json", "mcp-server-fetch"), ("lock.sh", "cowsay"), ("run.sh", "mypy")])
 
-    def snapshot(self) -> str:
-        from unit_diffbase import snapshot_tree
-        return snapshot_tree(self.repo)
+
+class UnpinnedRunTests(SecurityFixture):
+    def test_text_that_only_talks_about_a_tool_is_not_a_command(self) -> None:
+        self.write("comments.sh", "# npx -y cowsay\necho \"npx -y cowsay\"\nprintf 'pnpm dlx cowsay\\n'\n")
+        self.write("setup.sh", "cat > run.sh <<'EOF'\nnpx -y cowsay\nEOF\n")
+        self.write("tool.py", 'self.write("run.sh", "npx -y cowsay")\nprint("npx -y cowsay")\n'
+                              'def f():\n    """npx -y cowsay"""\n')
+        self.write(".claude/settings.json", json.dumps({"permissions": {"allow": ["Bash(npx -y cowsay)"]}}))
+        self.write(".github/workflows/ci.yml", "jobs:\n  a:\n    steps:\n      - name: npx -y cowsay\n"
+                                               "        run: echo ok\n")
+        self.assertEqual(self.runs(), [])
+
+    def test_a_shell_script_runs_its_commands_wherever_they_are(self) -> None:
+        self.write("run.sh", "$(npx -y a)\ntimeout 5 npx -y b\nbash -c \"npx -y c\"\n`npx -y d`\n"
+                             "if true; then npx -y e; fi\nsudo -E npx -y f\nbash <<'EOF'\nnpx -y g\nEOF\n"
+                             "eval \"npx -y h\"\n")
+        self.assertEqual(self.runs(), [("run.sh", name) for name in "abcdefgh"])
+
+    def test_the_argument_of_a_runner_is_read_by_its_own_rule(self) -> None:
+        self.write("run.sh", "npx --yes a\npnpx b\nyarn dlx c\npnpm dlx -- d\nnpx tsc\nnpx -y -p e e\n"
+                             "npx -y $PKG\nnpx -y prettier@3.1.0\nuvx --python 3.12 ruff@0.5.0 check\n"
+                             "pipx run black\n")
+        self.assertEqual(self.runs(), [("run.sh", name) for name in ["a", "b", "black", "c", "d", "e"]])
+
+    def test_package_json_scripts_and_a_workflow_run_step_are_read(self) -> None:
+        self.write("package.json", json.dumps({"scripts": {"x": "npx -y a"}, "description": "npx -y no"}))
+        self.write(".github/workflows/ci.yml", "jobs:\n  a:\n    steps:\n      - run: npx -y b\n")
+        self.assertEqual(self.runs(), [(".github/workflows/ci.yml", "b"), ("package.json", "a")])
+
+    def test_a_json_file_with_comments_and_commas_is_read(self) -> None:
+        self.write(".vscode/tasks.json", '{ // c\n "tasks": [{"command": "npx", "args": ["-y", "a"],},],}')
+        self.write("bkf.json", json.dumps({"tools": ["npx -y b"]}))
+        self.assertEqual(self.runs(), [(".vscode/tasks.json", "a"), ("bkf.json", "b")])
+
+    def test_a_dockerfile_is_read_in_both_forms(self) -> None:
+        self.write("Dockerfile", "FROM x\nRUN --mount=type=cache,target=/a npx -y a \\\n  && echo\n"
+                                 'CMD ["npx", "-y", "b"]\nENTRYPOINT npx -y c\n')
+        self.assertEqual(self.runs(), [("Dockerfile", name) for name in "abc"])
+
+    def test_a_makefile_recipe_procfile_and_unit_file_are_read(self) -> None:
+        self.write("Makefile", "build:\n\t@npx -y a\nNOT=npx -y no\n")
+        self.write("Procfile", "web: npx -y b\n")
+        self.write("app.service", "[Service]\nExecStart=/usr/bin/npx -y c\n")
+        self.assertEqual(self.runs(), [("Makefile", "a"), ("Procfile", "b"), ("app.service", "c")])
+
+    def test_a_python_program_runs_what_its_launcher_calls_take(self) -> None:
+        self.write("a.py", 'import subprocess\nfrom os import system as sy\nsubprocess.run(["uvx", "a"])\n'
+                           'sy("npx -y b")\nrun("npx", ["-y", "c"])\nsubprocess.run(f"npx -y {name}")\n'
+                           'subprocess.run(f"npx -y d")\n')
+        self.assertEqual(self.runs(), [("a.py", "a"), ("a.py", "b"), ("a.py", "c"), ("a.py", "d")])
+
+    def test_a_javascript_program_runs_what_its_launcher_calls_take(self) -> None:
+        self.write("a.js", 'execSync("npx -y a");\nconst s = "npx -y no";\n$`npx -y b`;\n/npx -y no/.exec(s);\n'
+                           'console.log("npx -y no");\nexec(`npx -y ${x}`);\n')
+        self.assertEqual(self.runs(), [("a.js", "a"), ("a.js", "b")])
+
+    def test_shell_options_that_take_a_value_do_not_hide_the_dash_c_text(self) -> None:
+        self.write("run.sh", "bash -euo pipefail -c 'npx -y x'\nbash -o pipefail -c 'npx -y y'\n")
+        self.assertEqual(self.runs(), [("run.sh", "x"), ("run.sh", "y")])
+
+    def test_a_quoted_command_given_to_ssh_or_su_is_shell_text(self) -> None:
+        self.write("run.sh", "ssh box 'npx -y x'\nsu -c 'npx -y y'\nssh -p 22 box \"npx -y z\"\n")
+        self.assertEqual(self.runs(), [("run.sh", "x"), ("run.sh", "y"), ("run.sh", "z")])
+
+    def test_find_exec_and_watch_run_the_command_they_are_given(self) -> None:
+        self.write("run.sh", "find . -exec npx -y x {} \\;\nwatch npx -y y\n")
+        self.assertEqual(self.runs(), [("run.sh", "x"), ("run.sh", "y")])
+
+    def test_shell_startup_files_and_git_hooks_are_shell_without_a_shebang(self) -> None:
+        for name in (".envrc", ".bashrc", ".zshrc", ".zprofile", ".zshenv", ".profile", ".bash_profile",
+                     ".githooks/pre-push"):
+            self.write(name, "npx -y x\n")
+        self.assertEqual(self.runs(), [(name, "x") for name in sorted(
+            [".envrc", ".bashrc", ".zshrc", ".zprofile", ".zshenv", ".profile", ".bash_profile", ".githooks/pre-push"])])
+
+    def test_a_dockerfile_run_in_heredoc_form_is_read(self) -> None:
+        self.write("Dockerfile", "FROM x\nRUN <<EOF\nnpx -y x\nEOF\n")
+        self.assertEqual(self.runs(), [("Dockerfile", "x")])
+
+    def test_escape_sequences_in_literals_are_decoded(self) -> None:
+        self.write("t.js", "execSync('npx -y x\\n')\nexecSync(`npx -y \\u{43}`)\n")
+        self.write("t.py", 'subprocess.run("npx -y y\\n")\nsubprocess.run(r"npx -y z")\n')
+        self.assertEqual(self.runs(), [("t.js", "C"), ("t.js", "x"), ("t.py", "y"), ("t.py", "z")])
+
+    def test_assertions_and_expectations_launch_nothing(self) -> None:
+        self.write("t.py", 'self.assertEqual("uvx", "black")\nself.assertEqual(["uvx", "black"], argv)\n'
+                           'run("npx", ["-y", "x"])\nrun(["uvx", "y"])\n')
+        self.write("t.js", 'expect(["npx", "-y", "z"]);\nexecSync("npx -y w");\n')
+        self.assertEqual(self.runs(), [("t.js", "w"), ("t.py", "x"), ("t.py", "y")])
+
+    def test_names_and_labels_under_a_command_key_are_data(self) -> None:
+        self.write("c.yml", "tasks:\n  - name: uvx x\n    label: npx -y y\n    description: npx -y z\n"
+                            "    command: npx -y w\n")
+        self.assertEqual(self.runs(), [("c.yml", "w")])
+
+    def test_an_escape_that_is_no_code_point_does_not_crash_the_scan(self) -> None:
+        self.write("t.js", "x('\\u{110000}')\nexecSync('npx -y z\\u{D800}')\nexecSync('npx -y w')\n")
+        self.assertEqual(self.runs(), [("t.js", "w")])
+
+    def test_a_heredoc_piped_into_a_shell_is_read(self) -> None:
+        self.write("run.sh", "cat <<'EOF' | bash\nnpx -y x\nEOF\ncat <<'EOF' | cat\nnpx -y no\nEOF\n")
+        self.assertEqual(self.runs(), [("run.sh", "x")])
+
+    def test_a_yaml_file_that_cannot_be_parsed_is_read_as_shell(self) -> None:
+        self.write("x.yml", "npx -y cowsay\nkey: [unclosed\n")
+        self.assertEqual(self.runs(), [("x.yml", "cowsay")])
+
+    def test_a_script_fed_to_a_shell_by_a_heredoc_is_read_but_not_a_file_written_by_one(self) -> None:
+        self.write("run.sh", "cat > out.sh <<'EOF'\nnpx -y cowsay\nEOF\n")
+        self.assertEqual(self.runs(), [])
+        self.write("setup.sh", "bash <<'EOF'\nnpx -y cowsay\nEOF\n")
+        self.assertEqual(self.runs(), [("setup.sh", "cowsay")])
 
 
 class BaseTests(SecurityFixture):

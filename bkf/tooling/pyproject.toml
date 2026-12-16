@@ -72,6 +72,7 @@ py-modules = [
     "prepare_record",
     "read_guard",
     "relink",
+    "security_commands",
     "security_rules",
     "security_secrets",
     "security_supply",

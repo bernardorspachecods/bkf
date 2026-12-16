@@ -15,6 +15,7 @@ from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
 import bkf_store
+import security_commands
 from security_rules import Finding, SecurityError, git, run
 from security_tools import program
 
@@ -49,17 +50,7 @@ DEPENDENCY_KEYS = ("dependencies", "devDependencies", "optionalDependencies")
 FLOATING = re.compile(r"\s*(latest|next|canary|\*|x|any|)\s*|\s*>=?\s*[\d.]+\s*|(github:|git\+|git:|https?:)(?!.*#[0-9a-f]{40}$).*",
                       re.IGNORECASE)
 IMPORT_VERSION = re.compile(r"(?:npm|jsr):/?(?:@[^/@]+/)?[^/@]+(?:@([^/]+))?(?:/.*)?")
-EXECUTED = (
-    re.compile(r"\bnpx\s+(?:--?[\w-]+\s+)*?(?:-y|--yes)\s+(?:--?[\w-]+\s+)*([@\w][\w./@^~-]*)"),
-    re.compile(r"\b(?:pnpm\s+dlx|yarn\s+dlx|pnpx)\s+(?:--?[\w-]+\s+)*([@\w][\w./@^~-]*)"),
-    re.compile(r'"npx"\s*,\s*"args"\s*:\s*\[\s*(?:"-[\w-]+"\s*,\s*)*"([@\w][\w./@^~-]*)"'),
-    re.compile(r'"uvx"\s*,\s*"args"\s*:\s*\[\s*(?:"-[\w-]+"\s*,\s*)*"([\w][\w.\[\]=<>~-]*)"'),
-)
-PYTHON_RUN = re.compile(r"(?:^|[;&|(`]|\brun:)[ \t]*(?:-[ \t]+)?[\"']?(?:uvx|pipx[ \t]+run)[ \t]+([^\n;&|)`\"']*)", re.MULTILINE)
-PYTHON_RUN_VALUED = {"--python", "-p", "--from", "--with", "--with-editable", "--index", "--index-url", "--extra-index-url",
-                     "--spec", "--python-version"}
-PYTHON_RUN_SOURCE = {"--from", "--spec"}
-EXECUTED_SEARCH = r"npx|(pnpm|yarn) dlx|pnpx|uvx|pipx run"
+EXECUTED_SEARCH = r"npx|pnpx|uvx|dlx|pipx"
 PINNED = re.compile(r"@?[^@]+@[v^~]?\d.*|[\w.-]+(\[[\w,]+\])?==\d.*")
 CI_FIXES = {
     "artipacked": "add persist-credentials: false to the with: of that checkout step, unless a later step pushes with it",
@@ -239,29 +230,12 @@ def executed(root: Path, tree: str) -> list[Finding]:
     for line in filter(None, found.split("\0")):
         where = line.split(":", 1)[1]
         text = git(root, "show", f"{tree}:{where}")
-        for package in [*(package for pattern in EXECUTED for package in pattern.findall(text)), *_python_runs(text)]:
+        for package in security_commands.unpinned_runs(where, text):
             if not PINNED.fullmatch(package):
                 findings[(where, package)] = Finding(
                     "unpinned-run", where, package, f"downloads and runs the newest {package} each time",
                     "name the version, as in tool@1.2.3, or install it as a development dependency")
     return list(findings.values())
-
-
-def _python_runs(text: str) -> list[str]:
-    packages = []
-    for arguments in PYTHON_RUN.findall(text):
-        words, source, index = arguments.split(), None, 0
-        while index < len(words) and words[index].startswith("-"):
-            option, _, value = words[index].partition("=")
-            if option in PYTHON_RUN_VALUED and not value:
-                index += 1
-                value = words[index] if index < len(words) else ""
-            if option in PYTHON_RUN_SOURCE:
-                source = value
-            index += 1
-        if source or index < len(words):
-            packages.append(source or words[index])
-    return packages
 
 
 def _database() -> Path:

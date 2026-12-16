@@ -184,7 +184,7 @@ def _listing(root: Path, positives: list[str], skip: list[str]) -> list[str]:
     return [os.fsdecode(name) for name in completed.stdout.split(b"\0") if name]
 
 
-def _shebang_language(first_line: bytes) -> str | None:
+def shebang_language(first_line: bytes) -> str | None:
     if not first_line.startswith(b"#!"):
         return None
     words = first_line[2:].split()
@@ -210,10 +210,10 @@ def _language(path: Path) -> str | None:
     if suffix:
         return EXTENSIONS.get(suffix)
     with path.open("rb") as handle:
-        return _shebang_language(handle.readline(512))
+        return shebang_language(handle.readline(512))
 
 
-def _parsers() -> dict[str, Any]:
+def parsers() -> dict[str, Any]:
     try:
         import tree_sitter
         import tree_sitter_bash
@@ -414,7 +414,7 @@ def _allowed(comments: list[_Comment], source: bytes, language: str, reads_doc: 
 def find_comments(root: Path, paths: list[str] | None = None) -> list[Finding]:
     root = Path(root)
     skip = _skip_patterns(root)
-    parsers = _parsers()
+    grammars = parsers()
     positives = [_pathspec(path) for path in paths] if paths else ["."]
     findings: list[Finding] = []
     for name in sorted(set(_listing(root, positives, skip))):
@@ -425,7 +425,7 @@ def find_comments(root: Path, paths: list[str] | None = None) -> list[Finding]:
         if language is None:
             continue
         source = full.read_bytes()
-        comments, reads_doc = _file_comments(source, language, parsers)
+        comments, reads_doc = _file_comments(source, language, grammars)
         allowed = _allowed(comments, source, language, reads_doc)
         for comment in sorted(comments, key=lambda item: item.start):
             if comment.start not in allowed:
@@ -521,7 +521,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _enforce(action: str) -> int:
     if action == "on":
-        _parsers()
+        parsers()
         set_enforcement(True)
     elif action == "off":
         set_enforcement(False)

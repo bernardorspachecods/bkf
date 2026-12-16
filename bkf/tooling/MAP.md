@@ -49,6 +49,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [check_plan.py](/bkf/tooling/check_plan.py) — Reads the `check` section and decides what changed; open it when a step runs, or is skipped, and should not be.
 - [check_store.py](/bkf/tooling/check_store.py) — Keeps what passed, the logs, the times and the machine-wide limit of steps for `bkf check`.
 - [bkf_security.py](/bkf/tooling/bkf_security.py) — Implements `bkf security`: runs the checks of each area and separates what the branch brings from what the target already had.
+- [security_commands.py](/bkf/tooling/security_commands.py) — Reads the commands each file runs and finds the unpinned package each downloads; open when `unpinned-run` is wrong.
 - [security_rules.py](/bkf/tooling/security_rules.py) — Reads the `security` section of `bkf.json` and holds what every security check shares: the finding and how commands are run.
 - [security_secrets.py](/bkf/tooling/security_secrets.py) — Decides whether a value in an env file is worth stealing, and finds private keys on disk and credentials in commits.
 - [security_supply.py](/bkf/tooling/security_supply.py) — Checks lockfiles, release age, floating versions, tools run without a version, known vulnerabilities and workflows.

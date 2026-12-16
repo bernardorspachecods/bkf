@@ -501,7 +501,7 @@ bkf security [secrets] [dependencies] [ci] [--all] [--target BRANCH] [--staged] 
   not a plain variable name is shown as its line number.
 - `dependencies`: every manifest with dependencies has its lockfile, each package
   manager waits seven days before it takes a new release, no version floats, no
-  script downloads a tool without its version, no locked package is known to be
+  command it runs downloads a tool without its version, no locked package is known to be
   malicious, and none has a known vulnerability of severity 7 or more that a newer
   version fixes, or of 9 or more that nothing fixes.
 - `ci`: the GitHub workflows, checked by zizmor.
@@ -522,7 +522,11 @@ own settings, not the repository's: the only ways to accept a finding are
 What it cannot see: a credential declared `public` that does not have the shape
 of a known credential, files outside the repository folder, vulnerabilities of
 the packages in a `deno.lock`, which osv-scanner cannot read, and `npx` without
-`-y`, `bunx` and `npm exec`, which run a local tool as often as they download one.
+`-y`, `bunx` and `npm exec`, which run a local tool as often as they download
+one. It does not see a command built in variables or by concatenation, a
+launcher not listed (unless it is called with the runner as its own argument), a
+file type with no reader (notebooks, other languages), or a command written as
+data in source code.
 
 The section, all of it optional:
 

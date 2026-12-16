@@ -16,7 +16,7 @@ import bkf_comments
 import comments_fix
 from comments_fix import Unfixable, strip_source
 
-PARSERS = bkf_comments._parsers()
+PARSERS = bkf_comments.parsers()
 
 
 def fix(source: bytes, language: str) -> bytes:
