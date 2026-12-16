@@ -92,7 +92,6 @@ def _heredocs(line, quote):
 
 
 def _heredoc_split(command):
-    """The command without heredoc bodies, and the bodies bash expands (the delimiter is not quoted)."""
     kept = []
     expanding = []
     endings = []
@@ -116,10 +115,6 @@ def _without_heredoc_bodies(command):
 
 
 def _expanded_in(text, literal_quotes):
-    """The inner text of each $(...) and backtick span that bash runs in text.
-
-    Single quotes make a span literal, except in a heredoc body (literal_quotes), where quotes are plain text.
-    """
     found = []
     quote = None
     index = 0
@@ -162,7 +157,6 @@ def _expanded_in(text, literal_quotes):
 
 
 def expansions(command):
-    """The command text that bash runs inside the command, outside single quotes and in unquoted heredoc bodies."""
     text, bodies = _heredoc_split(command)
     return _expanded_in(text, literal_quotes=False) + _expanded_in(bodies, literal_quotes=True)
 

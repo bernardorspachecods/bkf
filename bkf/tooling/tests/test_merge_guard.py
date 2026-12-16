@@ -190,8 +190,6 @@ class MergeGuardTest(unittest.TestCase):
 
 
 class MergeGuardExpansionTest(unittest.TestCase):
-    """Text that bash does not run is not a merge; text that bash runs is, wherever it sits."""
-
     def setUp(self) -> None:
         patcher = patch.dict(os.environ)
         patcher.start()

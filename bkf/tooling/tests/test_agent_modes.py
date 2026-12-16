@@ -372,8 +372,6 @@ class AntigravityModes(unittest.TestCase):
 
 
 class BashExpansions(unittest.TestCase):
-    """bash runs $(...) and backticks outside single quotes and in unquoted heredoc bodies, so the guards read those."""
-
     def test_unquoted_heredoc_expansions_are_checked_by_the_git_guard(self):
         for command in ("cat <<EOF\n$(git rebase main)\nEOF", "cat <<EOF\n`git rebase main`\nEOF",
                         "cat <<EOF\nit's `git rebase main`\nEOF"):
