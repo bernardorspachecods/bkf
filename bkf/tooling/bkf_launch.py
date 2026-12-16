@@ -29,11 +29,13 @@ TITLE_LIMIT = 80
 FALLBACK_TITLE = "session"
 STATE_DIR_ENV = "BKF_STATE_DIR"
 DELEGATED_ENV = "BKF_DELEGATED"
+AGENT_ENV = "CLAUDECODE"
+HANDOFF_DELAY = 3
 AGY_COMPACT_ENV = "AGY_CLI_AUTO_COMPACT_OVERRIDE"
 SIZE = re.compile(r"([1-9][0-9]*)x([1-9][0-9]*)")
 LAUNCH_ONLY = (
     "agent", "prompt_file", "model", "effort", "name", "permission_mode", "remote_control", "window",
-    "delegated", "title", "worktree", "no_attach", "size", "json", "mode", "role", "other",
+    "delegated", "title", "worktree", "no_attach", "size", "json", "mode", "role", "other", "handoff",
 )
 
 
@@ -69,6 +71,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--size", type=_size, metavar="COLSxROWS", help="the size of a new tmux session")
     parser.add_argument("--no-attach", dest="no_attach", action="store_true", help="do not attach a terminal")
     parser.add_argument("--json", action="store_true", help="print one JSON object instead of the lines")
+    parser.add_argument("--handoff", action="store_true",
+                        help="the new session continues this one's task: close the calling agent session")
     parser.add_argument("--session-name", dest="session_name", action="store_true",
                         help="print the tmux session where --dir's repository has windows open (else its own session) and launch nothing")
     return parser
@@ -136,7 +140,8 @@ def _launch(args: argparse.Namespace) -> int:
     composed = _compose(args, prompt_text) if _composing(args) else None
     pane = pane_state.current_pane(os.environ)
     prompt = composed if composed is not None else prompt_text
-    if pane is not None and prompt is not None:
+    reply = pane is not None and not args.handoff
+    if reply and prompt is not None:
         prompt = _with_reply_line(prompt, pane[2])
     store = bkf_store.store_dir()
 
@@ -145,7 +150,7 @@ def _launch(args: argparse.Namespace) -> int:
         worktree = _worktree(directory, _title(args, prompt_text))
     session_dir = worktree["path"] if worktree else directory
 
-    prompt_path = _prompt_path(args, prompt, reply=pane is not None)
+    prompt_path = _prompt_path(args, prompt, reply=reply)
     prepare = session_prepare.declared(session_dir)
     notice = str(session_prepare.notice_path(store, session_dir)) if prepare else None
     command = _command(args, prompt_path, notice=notice)
@@ -173,6 +178,7 @@ def _launch(args: argparse.Namespace) -> int:
         repo=bkf_store.repo_identity(directory), size=args.size, attach=not args.no_attach,
     )
 
+    closes = _close_caller(pane) if args.handoff else None
     if args.json:
         print(json.dumps({
             "session": window.session,
@@ -181,12 +187,33 @@ def _launch(args: argparse.Namespace) -> int:
             "worktree": worktree["path"] if worktree else None,
             "branch": worktree["branch"] if worktree else None,
             "needs_attach": window.needs_attach,
+            "caller_closes": closes,
         }, ensure_ascii=False, sort_keys=True))
     else:
         print(f"{window.session}:{window.window_id}")
         if window.needs_attach:
             print("attach with: " + session_tmux._attach_command(os.environ, window.session, control=False))
+    if closes is not None and not args.json:
+        print(handoff_line(closes))
     return 0
+
+
+def _close_caller(pane: tuple[str, str, str] | None) -> bool:
+    if pane is None or not os.environ.get(AGENT_ENV):
+        return False
+    try:
+        session_tmux.close_pane_later(pane[2], delay=HANDOFF_DELAY, environ=os.environ)
+    except session_tmux.TmuxError:
+        return False
+    return True
+
+
+def handoff_line(closes: bool) -> str:
+    if closes:
+        return (f"handoff: this session closes in {HANDOFF_DELAY} s. "
+                "The new session has the task: end your turn now, without a message.")
+    return ("handoff: this session cannot close itself (it is not an agent session in tmux). "
+            "The new session has the task: end your turn now, without a message.")
 
 
 def _read_prompt(path: str | None) -> str | None:

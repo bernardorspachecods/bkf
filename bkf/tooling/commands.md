@@ -776,6 +776,8 @@ The declared preparation commands must be safe to run again, because `bkf prepar
 ## bkf plan
 
 Use `bkf plan new` to create the plan before work begins. Approve it with `bkf plan approve` when the user approves the start checkpoint. Record each binding decision with its key using `bkf plan decide`; after each wave, update `Resume` with `bkf plan resume` so the next coordinator knows where to continue. Unit state is read from the unit folders, rather than duplicated in `plan.md`.
+Approval hands the plan to a new coordinator session rather than keeping the planning context: a coordinator that kept it reached its first wave with a median of 138k tokens of context, against about 40k for a fresh one. `--stay` keeps the planning session open instead.
+
 
 ## bkf unit
 
@@ -994,7 +996,8 @@ workflow runs the environment command from that tag.
 The skills start their sessions through it; it can also be run by hand.
 
 When a session is launched from a tmux pane with a prompt, the launch appends a
-reply paragraph so the session can answer its caller with `bkf send`.
+reply paragraph so the session can answer its caller with `bkf send`. Without a prompt, or with `--handoff`, nothing is added.
+`--handoff` says the new session continues the caller's task, so the caller's pane closes. Only a Claude Code caller in tmux is closed: nothing must close a shell the user typed into, nor a Codex or agy session.
 
 A declared preparation of the session folder runs in the window before the agent starts; text
 typed into the window while it runs reaches the agent only when the agent opens, or is lost.
