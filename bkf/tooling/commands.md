@@ -1273,7 +1273,7 @@ every subcommand refuses.
 
 ```sh
 bkf plan new <name>
-bkf plan approve <name>
+bkf plan approve <name> --model M [--effort E] [--stay]
 bkf plan list
 bkf plan status [<name>] [--json]
 bkf plan decide <text> [--plan <name>] [--rule <key> | --drop <key>]
@@ -1289,7 +1289,19 @@ and Resume, and prints the folder's absolute path. It does not create `decisions
 `<runs>/<repo>/` when needed, and prints the new path. It refuses when the pending
 folder is missing, when the target exists, or when a unit folder has a
 `worktree-checkout` file, because moving the folder would break git's worktree
-registration.
+registration. A plan already running and no longer pending is not moved again.
+
+Then it hands the plan to a new coordinator: `bkf launch claude --dir <this
+checkout> --title "plan <name>" --model M [--effort E] --handoff`, whose first
+message says to coordinate the plan with the agentic-work skill, that the user
+already approved it, and to start with `bkf plan status <name>` and launch the
+next wave. The planning session then closes as [bkf launch](#bkf-launch)
+describes. `--stay` leaves out `--handoff`: the planning session stays open, and
+the output says the new session owns the plan. Approval always hands off, because
+a coordinator that kept the planning context reached its first wave with a
+median of 138k tokens of context, against about 40k for a fresh one.
+When the launch fails, the plan stays approved and the command exits 1; running
+it again only opens the coordinator.
 
 **list.** One line per plan of this repository under both roots, sorted by name:
 `<name>  <pending|running>  <N> unit(s)  <absolute path>`. With no plans it prints
@@ -1646,7 +1658,7 @@ a new git worktree of it, with a first message. The skills start their sessions 
 it; it can also be run by hand.
 
 ```sh
-bkf launch <claude|codex|agy> --dir D [--prompt-file F|-] [--mode free|implement|talk] [--role implementer|reviewer] [--other TEXT] [--title T] [--model M] [--effort E] [--name N] [--permission-mode P] [--remote-control] [--window W] [--worktree none|new] [--delegated] [--size COLSxROWS] [--no-attach] [--json]
+bkf launch <claude|codex|agy> --dir D [--prompt-file F|-] [--mode free|implement|talk] [--role implementer|reviewer] [--other TEXT] [--title T] [--model M] [--effort E] [--name N] [--permission-mode P] [--remote-control] [--window W] [--worktree none|new] [--delegated] [--size COLSxROWS] [--no-attach] [--json] [--handoff]
 bkf launch --session-name --dir D
 ```
 
@@ -1668,7 +1680,7 @@ to a new temporary file (the `--prompt-file` is never changed; the title is
 computed without the paragraph): `Reply to the session that opened this one
 with: bkf send --to %N - (the text on standard input)`, where `%N` is the
 caller's pane. It applies to the composed prompt too. The session can then answer
-the caller with `bkf send`. Without a prompt nothing is added.
+the caller with `bkf send`. Without a prompt, or with `--handoff`, nothing is added.
 
 With any of the three, the prompt is composed and always written to a new
 temporary file, which the session reads. The composed text is the format of the
@@ -1732,9 +1744,22 @@ use it and never touch the user's server.
 
 **Output.** Plain: `<session>:<window id>`, then `attach with: tmux attach -t =<session>`
 when no terminal shows the session. With `--json`, one object:
-`{"session", "window", "pane", "worktree", "branch", "needs_attach"}`, where `worktree` and
+`{"session", "window", "pane", "worktree", "branch", "needs_attach", "caller_closes"}`, where `worktree` and
 `branch` are null without `--worktree new`, and `pane` is the new window's pane id
 (such as `%9`, from `session_tmux.pane_of_window`), or null when tmux cannot say it.
+`caller_closes` is null without `--handoff`, else whether the caller's pane closes;
+the `handoff:` line is then left out.
+
+**Handoff.** `--handoff` says the new session continues the caller's task, so
+the caller closes. After the window opens, when the caller is a Claude Code
+session (`CLAUDECODE` set) in a tmux pane, the launch has the tmux server kill
+that pane 3 seconds later (`run-shell -b -d 3 -C 'kill-pane -t %N'`), so the
+command returns first. A person running it from their own shell, or a Codex or
+agy session, is not recognised and keeps its pane: nothing must close a shell the
+user typed into. The plain output ends with a `handoff:` line that says whether
+the session closes and tells the agent to end its turn without a message.
+[bkf plan approve](#bkf-plan) and the `handoff` skill are its callers: a handoff
+has this one implementation.
 
 **Session name.** `--session-name --dir D` prints the tmux session that the
 placement above uses for `D` (the session holding the repository's windows, else
