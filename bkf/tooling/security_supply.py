@@ -15,7 +15,6 @@ from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
 import bkf_store
-import security_commands
 from security_rules import Finding, SecurityError, git, run
 from security_tools import program
 
@@ -52,6 +51,10 @@ FLOATING = re.compile(r"\s*(latest|next|canary|\*|x|any|)\s*|\s*>=?\s*[\d.]+\s*|
 IMPORT_VERSION = re.compile(r"(?:npm|jsr):/?(?:@[^/@]+/)?[^/@]+(?:@([^/]+))?(?:/.*)?")
 EXECUTED_SEARCH = r"npx|pnpx|uvx|dlx|pipx"
 PINNED = re.compile(r"@?[^@]+@[v^~]?\d.*|[\w.-]+(\[[\w,]+\])?==\d.*")
+RUNNERS = {"npx", "pnpx", "pnpm", "yarn", "uvx", "pipx"}
+VALUED = {"--python", "-p", "--from", "--with", "--with-editable", "--index", "--index-url",
+          "--extra-index-url", "--spec", "--python-version"}
+WORD = re.compile(r"(?:==|[^\s\"'`\[\]{}(),:;|&<>!=%])+")
 CI_FIXES = {
     "artipacked": "add persist-credentials: false to the with: of that checkout step, unless a later step pushes with it",
     "dangerous-triggers": "use pull_request or push; where the trigger is needed, never check out or run what it brings",
@@ -230,12 +233,62 @@ def executed(root: Path, tree: str) -> list[Finding]:
     for line in filter(None, found.split("\0")):
         where = line.split(":", 1)[1]
         text = git(root, "show", f"{tree}:{where}")
-        for package in security_commands.unpinned_runs(where, text):
+        for package in unpinned_runs(text):
             if not PINNED.fullmatch(package):
                 findings[(where, package)] = Finding(
                     "unpinned-run", where, package, f"downloads and runs the newest {package} each time",
                     "name the version, as in tool@1.2.3, or install it as a development dependency")
     return list(findings.values())
+
+
+def unpinned_runs(text: str) -> list[str]:
+    words = WORD.findall(text)
+    packages = []
+    for i, word in enumerate(words):
+        runner = os.path.basename(word)
+        if runner not in RUNNERS:
+            continue
+        args = words[i + 1:]
+        if args[:1] == ["args"]:
+            args = args[1:]
+        package = None
+        if runner == "npx":
+            yes = False
+            j = 0
+            while j < len(args) and args[j].startswith("-"):
+                option = args[j]
+                yes |= option in ("-y", "--yes")
+                if option in ("-p", "--package"):
+                    j += 1
+                j += 1
+            if yes and j < len(args) and not args[j].startswith("-"):
+                package = args[j]
+        elif runner in ("pnpm", "yarn"):
+            j = 0
+            while j < len(args) and args[j].startswith("-"):
+                j += 1
+            if j < len(args) and args[j] == "dlx":
+                package = args[j + 1] if j + 1 < len(args) else None
+        elif runner == "pnpx":
+            package = next((arg for arg in args if not arg.startswith("-")), None)
+        else:
+            if runner == "pipx":
+                if not args or args[0] != "run":
+                    continue
+                args = args[1:]
+            j = 0
+            while j < len(args) and args[j].startswith("-"):
+                option, _, value = args[j].partition("=")
+                if option in VALUED and not value:
+                    j += 1
+                    value = args[j] if j < len(args) else ""
+                if option in ("--from", "--spec"):
+                    package = value
+                j += 1
+            package = package or (args[j] if j < len(args) else None)
+        if package and not any(x in package for x in ("$", "{", "}")) and not PINNED.fullmatch(package):
+            packages.append(package)
+    return packages
 
 
 def _database() -> Path:

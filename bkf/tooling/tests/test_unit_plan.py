@@ -9,12 +9,15 @@ from pathlib import Path
 CLI = Path(__file__).resolve().parents[1] / "bkf_cli.py"
 
 _FAKE_CODEX = '''#!/usr/bin/env python3
-import json, pathlib, sys
+import json, os, pathlib, sys
 
 args = sys.argv[1:]
 output = pathlib.Path(args[args.index("-o") + 1])
 sys.stdin.read()
 output.write_text("done\\n", encoding="utf-8")
+tmpdir = pathlib.Path(os.environ["TMPDIR"])
+pathlib.Path(os.environ["BKF_TEST_TMPDIR_RECORD"]).write_text(
+    str(tmpdir) + "\\n" + str(tmpdir.is_dir()), encoding="utf-8")
 print(json.dumps({"type": "thread.started", "thread_id": "thread-1"}))
 print('{"type":"turn.completed","usage":{"input_tokens":1}}')
 '''
@@ -44,6 +47,7 @@ class PlanUnitTests(unittest.TestCase):
         self.env = os.environ.copy()
         self.env.update({
             "PATH": str(bin_dir) + os.pathsep + self.env["PATH"],
+            "BKF_TEST_TMPDIR_RECORD": str(root / "observed-tmpdir"),
         })
         self.brief = root / "unit.md"
 
@@ -454,6 +458,17 @@ class PlanUnitTests(unittest.TestCase):
         self.assertTrue((launch_dir / "events.jsonl").is_file())
         self.assertTrue((launch_dir / "last-message.md").is_file())
         self.assertTrue((launch_dir / "diffstat.txt").is_file())
+        observed, existed = (self.out.parent / "observed-tmpdir").read_text(encoding="utf-8").splitlines()
+        observed_tmpdir = Path(observed)
+        self.assertTrue(observed_tmpdir.name.startswith("bkf-unit-tmp-"))
+        self.assertEqual(existed, "True")
+        self.assertFalse(observed_tmpdir.exists())
+        (self.out.parent / "observed-tmpdir").unlink()
+        second = self.plan_unit("launch", "codex", str(self.brief), "--dir", str(self.out))
+        self.assertEqual(second.returncode, 0, second.stderr)
+        second_tmpdir = Path((self.out.parent / "observed-tmpdir").read_text(encoding="utf-8").splitlines()[0])
+        self.assertNotEqual(observed_tmpdir, second_tmpdir)
+        self.assertFalse(second_tmpdir.exists())
 
 
 if __name__ == "__main__":

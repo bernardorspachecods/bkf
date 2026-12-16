@@ -16,7 +16,10 @@ The bridge had routed correctly: sandboxed agents of different sessions get the
 same `$TMPDIR`, this one and an agent of another repository both redirected
 `ponte gate` to `$TMPDIR/gate.log`, and one read the other's output. Not a
 guess: both launches' `events.jsonl` hold that redirection, and the unit's own
-receipt names its worktree.
+receipt names its worktree. Codex launches now get their own `$TMPDIR`. Claude
+Code sets `$TMPDIR` for sandboxed commands to the shared `/tmp/claude-<uid>`;
+the launcher cannot change it. `CLAUDE_CODE_TMPDIR` only isolates Claude Code's
+internal temporary files.
 
 ## 2026-12-15 — the guard denied a verification command that only quoted a merge call
 

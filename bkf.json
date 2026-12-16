@@ -36,7 +36,8 @@
     "skip": []
   },
   "security": {
-    "version": 1
+    "version": 1,
+    "accepted": [{"rule": "unpinned-run", "path": "bkf/tooling/tests/test_security.py", "reason": "This file contains runner strings as test fixtures and expected examples; they are not commands executed by this repository."}]
   },
   "visual": {
     "off": "this repository has no screens to capture"

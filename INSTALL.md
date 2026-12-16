@@ -1,6 +1,6 @@
 # Install
 
-Run core setup from the repository root. Requirements are `uv` and Python 3.10 or later.
+Run core setup from the repository root. Requirements are `uv` and Python 3.12 or later.
 
 ## Core install
 

@@ -523,10 +523,10 @@ What it cannot see: a credential declared `public` that does not have the shape
 of a known credential, files outside the repository folder, vulnerabilities of
 the packages in a `deno.lock`, which osv-scanner cannot read, and `npx` without
 `-y`, `bunx` and `npm exec`, which run a local tool as often as they download
-one. It does not see a command built in variables or by concatenation, a
-launcher not listed (unless it is called with the runner as its own argument), a
-file type with no reader (notebooks, other languages), or a command written as
-data in source code.
+one. The unpinned-run check searches text in every file except `*.md` and
+lockfiles, without deciding whether it runs. It cannot see a command built by
+concatenation or whose runner or package is in a variable. A mention that does
+not run is still a finding and can be accepted in `security.accepted`.
 
 The section, all of it optional:
 

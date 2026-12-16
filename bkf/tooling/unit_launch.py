@@ -6,6 +6,7 @@ import os
 import shutil
 import signal
 import subprocess
+import tempfile
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -293,6 +294,12 @@ def _run_agent(
     last_message_path = launch_dir / "last-message.md"
 
     backend = get_backend(agent)()
+    private_tmp = tempfile.mkdtemp(prefix="bkf-unit-tmp-")
+    agent_env = dict(env)
+    if agent == "claude":
+        agent_env["CLAUDE_CODE_TMPDIR"] = private_tmp
+    else:
+        agent_env["TMPDIR"] = private_tmp
     prompt_text = prompt_path.read_text(encoding="utf-8")
     cmd, uses_stdin = backend.command(AgentRequest(
         directory=checkout,
@@ -314,7 +321,7 @@ def _run_agent(
         process = subprocess.Popen(
             cmd,
             cwd=checkout,
-            env=env,
+            env=agent_env,
             stdin=stdin_file,
             stdout=stdout_file,
             stderr=stderr_file,
@@ -325,6 +332,8 @@ def _run_agent(
         except BaseException:
             _end_group(process)
             raise
+        finally:
+            shutil.rmtree(private_tmp, ignore_errors=True)
     backend.finish(events_path, last_message_path)
     return code, stalled
 
