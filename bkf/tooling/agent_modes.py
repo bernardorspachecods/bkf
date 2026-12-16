@@ -361,10 +361,26 @@ def bash_is_readonly(command):
     return True
 
 
-def git_stash_writes(command):
+STASH_BLOCK = (
+    "git stash is blocked: the checkout is shared, and stashing moves other agents' "
+    "uncommitted changes. Ask the user; they can run it themselves with '! git stash'."
+)
+REBASE_BLOCK = (
+    "{what} is blocked: the work lands with 'bkf merge', which merges the target into the branch "
+    "instead of rebasing it. Ask the user; they can still run it with '! {what}'."
+)
+UNPARSED_STASH = re.compile(r"\bgit\b[^;&|\n]*\bstash\b(?!\s+(list|show)\b)")
+UNPARSED_REBASE = re.compile(
+    r"\bgit\b[^;&|\n]*(\brebase\b(?!\s+--(abort|quit)\b)|\bpull\b.*(--rebase(?!=false\b)|\s-[qvfnr]*r[qvfnr]*\b))"
+)
+PULL_REBASE_SHORT = re.compile(r"-[qvfnr]*r[qvfnr]*")
+
+
+def git_invocations(command):
     segments = _shell_segments(HEREDOC.sub(r"\3\n", command))
     if segments is None:
-        return bool(re.search(r"\bgit\b[^;&|\n]*\bstash\b(?!\s+(list|show)\b)", command))
+        return None
+    invocations = []
     for segment, _ in segments:
         try:
             words = shlex.split(segment)
@@ -376,9 +392,35 @@ def git_stash_writes(command):
         i = 0
         while i < len(rest) and rest[i].startswith("-"):
             i += 2 if rest[i] in ("-C", "-c") else 1
-        if rest[i:i + 1] == ["stash"] and rest[i + 1:i + 2] not in (["list"], ["show"]):
+        invocations.append((rest[i] if i < len(rest) else "", rest[i + 1:]))
+    return invocations
+
+
+def _pull_rebases(args):
+    for arg in args:
+        if arg == "--rebase" or (arg.startswith("--rebase=") and arg != "--rebase=false"):
+            return True
+        if PULL_REBASE_SHORT.fullmatch(arg):
             return True
     return False
+
+
+def git_guard_reason(command):
+    invocations = git_invocations(command)
+    if invocations is None:
+        if UNPARSED_STASH.search(command):
+            return STASH_BLOCK
+        if UNPARSED_REBASE.search(command):
+            return REBASE_BLOCK.format(what="git rebase")
+        return None
+    for sub, args in invocations:
+        if sub == "stash" and args[:1] not in (["list"], ["show"]):
+            return STASH_BLOCK
+        if sub == "rebase" and args not in (["--abort"], ["--quit"]):
+            return REBASE_BLOCK.format(what="git rebase")
+        if sub == "pull" and _pull_rebases(args):
+            return REBASE_BLOCK.format(what="git pull --rebase")
+    return None
 
 
 def is_antigravity(data):
@@ -465,11 +507,9 @@ def on_tool(data):
         command = data.get("tool_input", {}).get("command", "")
         is_shell = tool == "Bash"
 
-    if is_shell and git_stash_writes(command):
-        _deny_tool(agy, (
-            "git stash is blocked: the checkout is shared, and stashing moves other agents' "
-            "uncommitted changes. Ask the user; they can run it themselves with '! git stash'."
-        ))
+    reason = git_guard_reason(command) if is_shell else None
+    if reason:
+        _deny_tool(agy, reason)
         return
 
     mode = _read_state(state_file(session_id)).get("mode")

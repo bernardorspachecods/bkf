@@ -20,7 +20,7 @@ class GitStash(unittest.TestCase):
             "git stash $(", 
         ]:
             with self.subTest(command=command):
-                self.assertTrue(agent_modes.git_stash_writes(command))
+                self.assertIn("git stash is blocked", agent_modes.git_guard_reason(command))
 
     def test_other_commands_are_not(self):
         for command in [
@@ -28,7 +28,37 @@ class GitStash(unittest.TestCase):
             "git status", "grep stash f", "git log --stat",
         ]:
             with self.subTest(command=command):
-                self.assertFalse(agent_modes.git_stash_writes(command))
+                self.assertIsNone(agent_modes.git_guard_reason(command))
+
+
+class GitRebase(unittest.TestCase):
+    def test_rebase_and_rebasing_pull_are_detected(self):
+        for command in [
+            "git rebase main", "git -C x rebase -i HEAD~2", "git rebase", "git pull --rebase",
+            "git pull -r", "git pull -rv origin", "git pull --rebase=merges", "git fetch && git rebase main",
+            "git rebase --abort --onto x", "git rebase \"x",
+        ]:
+            with self.subTest(command=command):
+                self.assertIn("bkf merge", agent_modes.git_guard_reason(command))
+
+    def test_abort_quit_and_other_pulls_are_not(self):
+        for command in [
+            "git rebase --abort", "git rebase --quit", "git pull", "git pull --rebase=false",
+            "git pull -Xtheirs", "git pull --no-rebase", "git log --grep rebase",
+            "git -c pull.rebase=true pull", 'git commit -m "rebase later"',
+            "cat <<'EOF'\ngit rebase main\nEOF", "echo 'git pull --rebase'",
+        ]:
+            with self.subTest(command=command):
+                self.assertIsNone(agent_modes.git_guard_reason(command))
+
+    def test_hook_denies_rebase_in_every_mode(self):
+        out = io.StringIO()
+        data = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "session_id": "s-none",
+                "tool_input": {"command": "git rebase main"}}
+        with contextlib.redirect_stdout(out):
+            agent_modes.on_tool(data)
+        self.assertIn("deny", out.getvalue())
+        self.assertIn("! git rebase", out.getvalue())
 
     def test_hook_denies_in_every_mode(self):
         data = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "session_id": "s-none",
@@ -279,6 +309,13 @@ class AntigravityModes(unittest.TestCase):
         out = self.pre_tool_use("run_command", {"CommandLine": "git stash"})
         self.assertEqual(out.get("decision"), "deny")
         self.assertIn("git stash", out.get("reason", ""))
+        self.assertNotIn("hookSpecificOutput", out)
+
+    def test_git_rebase_denied_in_every_mode(self):
+        self.pre_invocation("w: build it", turn=1)
+        out = self.pre_tool_use("run_command", {"CommandLine": "git pull --rebase"})
+        self.assertEqual(out.get("decision"), "deny")
+        self.assertIn("bkf merge", out.get("reason", ""))
         self.assertNotIn("hookSpecificOutput", out)
 
     def test_talk_mode_blocks_mutating_tools_and_commands(self):

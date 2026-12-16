@@ -730,10 +730,20 @@ When the directory is in a linked git worktree, the output also holds one
 commit), and the main checkout, and tells the agent to work and commit in that
 worktree rather than create another. It comes right after the `orientation`
 line, and the bundle maps follow. The line is never trimmed by the size cap.
-Outside a bundle, a linked worktree prints only this line (no maps and no
-search hint). The main checkout (also from a subfolder of it), a folder outside
-git, and a failing or missing git print no line and no error. If the directory is
-outside a bundle and not in a linked worktree, the command prints nothing. An
+Outside a bundle, a linked worktree prints only its line (no maps and no
+search hint).
+
+A session that is not delegated (`BKF_DELEGATED` unset) gets one landing line in
+every git repository, main checkout included, from
+[landing_rule.txt](/bkf/tooling/landing_rule.txt), after the `worktree:` line
+when there is one. It says how the branch lands: commit, then `bkf merge`, which
+merges the target into the branch rather than rebasing it. It is there because
+agents not told that bkf lands the work use git directly, and a session that
+asks to commit and merge then rebases. The size cap never trims it. Subagents do
+not get it: their `SubagentStart` output is the rule on documents only.
+
+A folder outside git, and a failing or missing git, print no line and no error.
+Outside a bundle, the command prints only the lines that apply, or nothing. An
 unexpected failure prints a JSON `systemMessage`
 for the user and returns success; `--debug` prints the failure to stderr and
 returns 1.
@@ -787,7 +797,11 @@ manage twelve hook groups. Registration targets Claude Code
   session in `~/.agent-hooks/state/`. In every mode, including no mode, the hook
   also denies a `Bash` command that runs `git stash` other than `git stash list`
   or `git stash show`, because the checkout is shared and a stash moves other
-  agents' uncommitted changes. The user can still run it with `!`.
+  agents' uncommitted changes. The user can still run it with `!`. The same
+  hook denies, in every mode, `git rebase` except `git rebase --abort` and
+  `git rebase --quit` (so an agent can leave a rebase in progress), and `git pull`
+  with `--rebase` (any value but `false`) or `-r`: the work lands with `bkf merge`
+  instead. The user can still run them with `!`.
 - **orient** registers a `SessionStart` hook that runs `bkf orient`, described
   above, using the absolute path of the installed `bkf` command (or `bkf hooks run orient` on Antigravity).
   For Claude Code and Codex it also registers `SubagentStart`, because a subagent gets no `SessionStart`

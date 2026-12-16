@@ -1,0 +1,1 @@
+bkf: `bkf help` lists its commands by task. To land this branch: commit, then `bkf merge` (it merges the target into the branch, never a rebase); `bkf merge --close` also removes the worktree and the branch; `bkf prune` deletes branches already merged.

@@ -253,6 +253,55 @@ def make_repository(directory: Path, files: dict[str, str]) -> Path:
 
 
 WORKTREE_PREFIX = "worktree: this session runs in the linked worktree "
+LANDING_LINE = (TOOLING / "landing_rule.txt").read_text(encoding="utf-8").strip()
+
+
+class LandingTests(unittest.TestCase):
+    def test_landing_line_in_bundle_in_main_checkout(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            checkout = make_repository(Path(directory), {"MAP.md": map_text(root=True), "guide.md": document("Guide", "A guide.")})
+            result = run("--cwd", checkout)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines[0], "orientation (from .)")
+        self.assertEqual(lines[1], LANDING_LINE)
+        self.assertIn("bkf merge", LANDING_LINE)
+        self.assertIn("never a rebase", LANDING_LINE)
+        self.assertIn("bkf merge --close", LANDING_LINE)
+        self.assertIn("bkf prune", LANDING_LINE)
+
+    def test_landing_line_outside_bundle_in_main_checkout_is_the_only_line(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            checkout = make_repository(Path(directory), {"README.md": "no bundle here\n"})
+            result = run("--cwd", checkout)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, LANDING_LINE + "\n")
+
+    def test_landing_line_is_absent_for_a_delegated_agent(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            bundle = make_repository(base, {"MAP.md": map_text(root=True)})
+            (base / "plain").mkdir()
+            plain = make_repository(base / "plain", {"README.md": "x\n"})
+            bundle_result = run("--cwd", bundle, delegated=True)
+            plain_result = run("--cwd", plain, delegated=True)
+
+        self.assertEqual(bundle_result.returncode, 0, bundle_result.stderr)
+        self.assertNotIn(LANDING_LINE, bundle_result.stdout)
+        self.assertEqual(plain_result.returncode, 0, plain_result.stderr)
+        self.assertEqual(plain_result.stdout, "")
+
+    def test_subagent_output_has_no_landing_line(self) -> None:
+        import hook_events
+
+        with tempfile.TemporaryDirectory() as directory:
+            checkout = make_repository(Path(directory), {"MAP.md": map_text(root=True)})
+            output = hook_events.orient_hook({"hook_event_name": "SubagentStart", "cwd": str(checkout)})
+
+        self.assertEqual(output["hookSpecificOutput"]["additionalContext"], orient.document_rule())
+        self.assertNotIn(LANDING_LINE, json.dumps(output))
 
 
 class LinkedWorktreeTests(unittest.TestCase):
@@ -287,8 +336,10 @@ class LinkedWorktreeTests(unittest.TestCase):
             result = run("--cwd", worktree)
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.count("\n"), 1, result.stdout)
-        self.assertTrue(result.stdout.startswith(WORKTREE_PREFIX), result.stdout)
+        lines = result.stdout.splitlines()
+        self.assertEqual(len(lines), 2, result.stdout)
+        self.assertTrue(lines[0].startswith(WORKTREE_PREFIX), result.stdout)
+        self.assertEqual(lines[1], LANDING_LINE)
         self.assertIn(f"linked worktree {worktree.resolve()} on branch feature; ", result.stdout)
         self.assertNotIn("orientation", result.stdout)
         self.assertNotIn("documents:", result.stdout)

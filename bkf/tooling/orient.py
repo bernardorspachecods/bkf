@@ -38,6 +38,14 @@ def check_rule(root: Path) -> str | None:
     return Path(__file__).with_name("check_rule.txt").read_text(encoding="utf-8").strip()
 
 
+def landing_line(cwd: Path) -> str | None:
+    if os.environ.get("BKF_DELEGATED"):
+        return None
+    if _git(cwd, "rev-parse", "--show-toplevel") is None:
+        return None
+    return Path(__file__).with_name("landing_rule.txt").read_text(encoding="utf-8").strip()
+
+
 def _git(cwd: Path, *arguments: str) -> str | None:
     try:
         result = subprocess.run(
@@ -91,6 +99,7 @@ def _render(
     map_paths: list[Path],
     entries_by_map: list[list[object]],
     worktree_line: str | None = None,
+    landing: str | None = None,
 ) -> str:
     relative_cwd = cwd.relative_to(root).as_posix() or "."
     checks = check_rule(root)
@@ -100,6 +109,8 @@ def _render(
         lines = [f"orientation (from {relative_cwd})"]
         if worktree_line:
             lines.append(worktree_line)
+        if landing:
+            lines.append(landing)
         lines.append(document_rule())
         if checks:
             lines.append(checks)
@@ -139,13 +150,15 @@ def main(argv: list[str] | None = None) -> int:
         from bkf_common import MAP_NAME, find_bundle_root, inventory_entries
         cwd = (args.cwd or Path.cwd()).resolve()
         worktree_line = _linked_worktree_line(cwd)
+        landing = landing_line(cwd)
         reconfigure = getattr(sys.stdout, "reconfigure", None)
         if reconfigure is not None:
             reconfigure(encoding="utf-8")
         root = find_bundle_root(cwd)
         if root is None:
-            if worktree_line:
-                sys.stdout.write(worktree_line + "\n")
+            lines = [line for line in (worktree_line, landing) if line]
+            if lines:
+                sys.stdout.write("\n".join(lines) + "\n")
             return 0
 
         directories = [directory for directory in reversed(cwd.parents) if directory.is_relative_to(root)]
@@ -153,7 +166,7 @@ def main(argv: list[str] | None = None) -> int:
             directories.append(cwd)
         map_paths = [directory / MAP_NAME for directory in directories if (directory / MAP_NAME).is_file()]
         entries_by_map = [inventory_entries(root, map_path) for map_path in map_paths]
-        sys.stdout.write(_render(root, cwd, map_paths, entries_by_map, worktree_line))
+        sys.stdout.write(_render(root, cwd, map_paths, entries_by_map, worktree_line, landing))
         return 0
     except Exception as exc:
         if args.debug:
