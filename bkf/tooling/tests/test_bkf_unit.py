@@ -38,6 +38,8 @@ count = len(list(state.glob("agy-args-*.json"))) + 1
 }), encoding="utf-8")
 if os.environ.get("FAKE_CREATE_FILE"):
     pathlib.Path(os.environ["FAKE_CREATE_FILE"]).write_text("created\\n", encoding="utf-8")
+if os.environ.get("FAKE_CREATE_ON_RESUME") and "--conversation" in args:
+    pathlib.Path(os.environ["FAKE_CREATE_ON_RESUME"]).write_text("created\\n", encoding="utf-8")
 if os.environ.get("FAKE_CALL_PONTE_GATE"):
     res = subprocess.run([".plan-porteiro/ponte", "gate"], capture_output=True, text=True, check=False)
     (state / f"ponte-gate-{count}.json").write_text(json.dumps({
@@ -63,7 +65,7 @@ if not (resuming and os.environ.get("FAKE_SILENT_RESUME")):
     print(json.dumps({"event": "init", "conversation_id": os.environ.get("FAKE_SESSION_ID", "conv-1")}))
 print(json.dumps({"event": "step", "data": "working"}))
 print(json.dumps({"event": "result", "result": {"status": "ERROR", "response": "ignored"}}))
-print(json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "agy done\\n"}}))
+print(json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": os.environ.get("FAKE_RESPONSE", "agy done\\n")}}))
 sys.exit(int(os.environ.get("FAKE_EXIT_CODE", "0")))
 """
 
@@ -456,6 +458,84 @@ class BkfUnitTests(unittest.TestCase):
         self.assertEqual(self.run_bkf_unit("begin").returncode, 0)
         result = self.run_bkf_unit("launch", agent)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def _launches(self) -> list[str]:
+        return sorted((path.name for path in (self.out / "unit" / "launches").iterdir()), key=int)
+
+    def _status_lines(self) -> list[str]:
+        return (self.out / "unit" / "status.log").read_text(encoding="utf-8").splitlines()
+
+    def _launch_gated(self, rounds: str, gate: str = "test -f created.txt") -> subprocess.CompletedProcess[str]:
+        self.install_fake("agy", _FAKE_AGY)
+        self.env["BKF_UNIT_AUTO_ROUNDS"] = rounds
+        if gate:
+            self.write_brief(gate)
+        else:
+            self.brief.write_text("## Result\nDo work.\n", encoding="utf-8")
+        self.assertEqual(self.run_bkf_unit("begin").returncode, 0)
+        return self.run_bkf_unit("launch", "agy")
+
+    def test_auto_rounds_resume_twice_then_start_fresh(self) -> None:
+        result = self._launch_gated("3")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        self.assertEqual(self._launches(), ["1", "2", "3", "4"])
+        for count in (2, 3):
+            args = json.loads((self.state / f"agy-args-{count}.json").read_text(encoding="utf-8"))
+            self.assertEqual(args[args.index("--conversation") + 1], "conv-1")
+            continuation = (self.out / "unit" / "launches" / str(count) / "continuation.md").read_text(encoding="utf-8")
+            self.assertEqual(self._print_arg(count), "--print=" + continuation)
+            self.assertIn("its gate receipt is not run.", continuation)
+        fresh_args = json.loads((self.state / "agy-args-4.json").read_text(encoding="utf-8"))
+        self.assertNotIn("--conversation", fresh_args)
+        fresh_brief = (self.out / "unit" / "launches" / "4" / "brief.md").read_text(encoding="utf-8")
+        self.assertIn("## Earlier attempts", fresh_brief)
+        self.assertIn("Change seed.", fresh_brief)
+        lines = self._status_lines()
+        self.assertTrue(any(line.endswith("exit=0 auto (not run) resumed conv-1") for line in lines), lines)
+        self.assertTrue(any(line.endswith("launch 4: agy gemini-4-hydrogen-medium medium exit=0 auto fresh (not run)")
+                            for line in lines), lines)
+        self.assertTrue(lines[-1].endswith("launch 4: gate still not run after 3 automatic round(s)"), lines[-1])
+        self.assertIn("launches/4", result.stdout)
+
+    def test_auto_round_stops_at_a_green_gate(self) -> None:
+        self.env["FAKE_CALL_PONTE_GATE"] = "1"
+        self.env["FAKE_CREATE_ON_RESUME"] = "created.txt"
+        result = self._launch_gated("3")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        self.assertEqual(self._launches(), ["1", "2"])
+        continuation = (self.out / "unit" / "launches" / "2" / "continuation.md").read_text(encoding="utf-8")
+        self.assertIn("its gate receipt is red. Its output is in `.plan-porteiro/gate.log`.", continuation)
+        self.assertTrue(self._status_last().endswith("exit=0 auto (red) resumed conv-1"), self._status_last())
+        self.assertEqual(self.run_bkf_unit("check").returncode, 0)
+
+    def test_blocked_answer_gets_no_auto_round(self) -> None:
+        self.env["FAKE_RESPONSE"] = "I could not.\nBLOCKED: the brief names a file that does not exist\n"
+        result = self._launch_gated("3")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self._launches(), ["1"])
+
+    def test_failed_agent_gets_no_auto_round(self) -> None:
+        self.env["FAKE_EXIT_CODE"] = "7"
+        result = self._launch_gated("3")
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertEqual(self._launches(), ["1"])
+
+    def test_auto_rounds_zero_turns_them_off(self) -> None:
+        import unit_launch
+
+        result = self._launch_gated("0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self._launches(), ["1"])
+        self.assertEqual(unit_launch.auto_rounds({"BKF_UNIT_AUTO_ROUNDS": "x"}), unit_launch.AUTO_ROUNDS_DEFAULT)
+        self.assertEqual(unit_launch.auto_rounds({"BKF_UNIT_AUTO_ROUNDS": "-1"}), unit_launch.AUTO_ROUNDS_DEFAULT)
+        self.assertEqual(unit_launch.auto_rounds({}), 3)
+
+    def test_brief_without_gate_gets_no_auto_round(self) -> None:
+        result = self._launch_gated("3", gate="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self._launches(), ["1"])
 
     def test_first_launch_writes_session_json(self) -> None:
         self._start_unit("agy")

@@ -21,10 +21,34 @@ from unit_diffbase import snapshot_tree
 from unit_errors import RunError
 from unit_gate import gate_commands
 from unit_inject import InjectionError, inject_rules
+from unit_receipt import gate_state
 
 WAVE_ERROR = 3
+AUTO_ROUNDS_DEFAULT = 3
+_GATE_DETAILS = {
+    "red": "Its output is in `.plan-porteiro/gate.log`.",
+    "stale": "You edited files after the last gate run.",
+    "not run": "You did not run `.plan-porteiro/ponte gate`.",
+}
 _GROUP_GRACE_SECONDS = 5.0
 _GROUP_POLL_SECONDS = 0.05
+
+
+def auto_rounds(environ=None) -> int:
+    environment = os.environ if environ is None else environ
+    try:
+        value = int(environment.get("BKF_UNIT_AUTO_ROUNDS", AUTO_ROUNDS_DEFAULT))
+    except ValueError:
+        return AUTO_ROUNDS_DEFAULT
+    return value if value >= 0 else AUTO_ROUNDS_DEFAULT
+
+
+def _blocked(last_message_path: Path) -> bool:
+    try:
+        text = last_message_path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return any(line.strip().startswith("BLOCKED:") for line in text.splitlines())
 
 
 def _watched_size(paths: list[Path]) -> int:
@@ -188,9 +212,12 @@ def _problems_section(unit_dir: Path) -> str | None:
 def _gate_section() -> str:
     return (
         "\n## Gate receipt\n\n"
-        "Run the unit's whole gate with `.plan-porteiro/ponte gate` as your last step, after your final edit.\n"
-        "It runs outside your sandbox and writes the proof the reviewer uses instead of running the gate again.\n"
-        "Any edit after it makes that proof stale, so run it again then.\n"
+        "`.plan-porteiro/ponte gate` runs the unit's whole gate outside your sandbox and writes the receipt "
+        "the reviewer uses instead of running the gate again.\n"
+        "The gate decides when you are done. A red gate is the next piece of work, not the end of your turn: "
+        "read its output, fix what it reports, and run the gate again.\n"
+        "Run it after your final edit: an edit after it makes the receipt stale, so run it again then.\n"
+        "End your turn only with a green gate on your final edit, or with a `BLOCKED:` line when the brief no longer holds.\n"
         "The full gate output is in `.plan-porteiro/gate.log`; there is no need to redirect it.\n"
     )
 
@@ -223,6 +250,7 @@ def _build_prompt(
     launch_dir: Path,
     has_gate: bool,
     has_bridge: bool,
+    extra: str | None = None,
 ) -> Path:
     text = brief_path.read_text(encoding="utf-8")
     guides = unit_review.guides_path()
@@ -233,6 +261,8 @@ def _build_prompt(
     )
     text = _append_section(text, role)
     text = _append_review_sections(text, unit_dir, has_gate, has_bridge)
+    if extra is not None:
+        text = _append_section(text, extra)
     prompt_path = launch_dir / "brief.md"
     prompt_path.write_text(text, encoding="utf-8")
     try:
@@ -250,6 +280,28 @@ def _build_continuation(unit_dir: Path, launch_dir: Path, has_gate: bool, has_br
     path = launch_dir / "continuation.md"
     path.write_text(text, encoding="utf-8")
     return path
+
+
+def _auto_continuation(launch_dir: Path, state: str) -> Path:
+    text = (
+        f"Your turn ended, but the unit is not done: its gate receipt is {state}. {_GATE_DETAILS[state]} "
+        "The brief and the role guide still apply. Fix what the gate reports, run `.plan-porteiro/ponte gate` "
+        "again after your final edit, and end your turn only with a green gate, or with a `BLOCKED:` line "
+        "when the brief no longer holds.\n"
+    )
+    path = launch_dir / "continuation.md"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _earlier_attempts(state: str, base_file: Path) -> str:
+    base = base_file.read_text(encoding="utf-8").strip()
+    return (
+        "\n## Earlier attempts\n\n"
+        f"Earlier sessions of this unit ended with the gate {state} and left their edits in this checkout: "
+        f"`git status` and `git diff {base}` show them. Keep what is right, fix what the gate reports in "
+        "`.plan-porteiro/gate.log`, and finish the unit.\n"
+    )
 
 
 def compaction_notice(compactions: list[int | None]) -> str | None:
@@ -403,26 +455,70 @@ def _launch(
 
     commands = gate_commands([str(brief_path)])
     has_bridge = _has_bridge(checkout, unit_dir / "base")
-    number, launch_dir = _next_launch_dir(unit_dir)
-    prompt_path = _build_prompt(
-        brief_path,
-        unit_dir,
-        launch_dir,
-        has_gate=bool(commands),
-        has_bridge=has_bridge,
-    )
-    identifier = None if fresh else _resume_id(unit_dir, number, agent, checkout)
-    continuation_path = (
-        _build_continuation(unit_dir, launch_dir, has_gate=bool(commands), has_bridge=has_bridge)
-        if identifier
-        else None
-    )
 
     env = os.environ.copy()
     env["BKF_DELEGATED"] = "1"
     env.pop("TMUX", None)
     env.pop("TMUX_PANE", None)
     env = backend.environment(env)
+
+    def once(auto: tuple[str, str | None] | None) -> tuple[int, Path, str | None]:
+        return _launch_once(
+            agent, backend_class, brief_path, unit_dir, checkout, notes, model, effort,
+            commands, has_bridge, env, fresh, auto,
+        )
+
+    code, launch_dir, notice = once(None)
+    rounds = auto_rounds() if commands else 0
+    used = 0
+    while used < rounds and code == 0 and not _blocked(launch_dir / "last-message.md"):
+        state = gate_state(unit_dir, checkout, commands)
+        if state == "green":
+            break
+        used += 1
+        resume = None if used == rounds else unit_session.load(launch_dir / "session.json", agent, checkout)
+        code, launch_dir, notice = once((state, resume))
+    if used and used == rounds:
+        state = gate_state(unit_dir, checkout, commands)
+        if state != "green":
+            notes.note(f"launch {launch_dir.name}: gate still {state} after {used} automatic round(s)")
+    return code, launch_dir, notice
+
+
+def _launch_once(
+    agent: str,
+    backend_class,
+    brief_path: Path,
+    unit_dir: Path,
+    checkout: str,
+    notes,
+    model: str,
+    effort: str,
+    commands: list,
+    has_bridge: bool,
+    env: dict[str, str],
+    fresh: bool,
+    auto: tuple[str, str | None] | None,
+) -> tuple[int, Path, str | None]:
+    backend = backend_class()
+    number, launch_dir = _next_launch_dir(unit_dir)
+    if auto is None:
+        label = ""
+        prompt_path = _build_prompt(brief_path, unit_dir, launch_dir, has_gate=bool(commands), has_bridge=has_bridge)
+        identifier = None if fresh else _resume_id(unit_dir, number, agent, checkout)
+        continuation_path = (
+            _build_continuation(unit_dir, launch_dir, has_gate=bool(commands), has_bridge=has_bridge)
+            if identifier
+            else None
+        )
+    else:
+        state, identifier = auto
+        label = f" auto ({state})" if identifier else f" auto fresh ({state})"
+        prompt_path = _build_prompt(
+            brief_path, unit_dir, launch_dir, has_gate=bool(commands), has_bridge=has_bridge,
+            extra=_earlier_attempts(state, unit_dir / "base"),
+        )
+        continuation_path = _auto_continuation(launch_dir, state) if identifier else None
 
     bridge_ctx = (
         porteiro(
@@ -460,7 +556,7 @@ def _launch(
     )
     (launch_dir / "exit").write_text(f"{code}\n", encoding="utf-8")
     _write_diffstat(checkout, unit_dir / "base", launch_dir / "diffstat.txt")
-    note = f"launch {number}: {agent} {model} {effort} exit={code}"
+    note = f"launch {number}: {agent} {model} {effort} exit={code}{label}"
     if resumed:
         note += f" resumed {identifier}"
     notes.note(note + (" stalled" if outcome["stalled"] else ""))

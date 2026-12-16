@@ -39,3 +39,17 @@ def receipt_passes(unit_dir, checkout, commands):
     red = receipt.get("red")
     return (type(red) is int and red == 0 and receipt.get("commands") == commands
             and receipt.get("tree") == snapshot_tree(checkout))
+
+
+def gate_state(unit_dir, checkout, commands):
+    try:
+        receipt = json.loads(receipt_path(unit_dir).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "not run"
+    if not isinstance(receipt, dict):
+        return "not run"
+    if receipt_passes(unit_dir, checkout, commands):
+        return "green"
+    if receipt.get("commands") != commands or receipt.get("tree") != snapshot_tree(checkout):
+        return "stale"
+    return "red"
