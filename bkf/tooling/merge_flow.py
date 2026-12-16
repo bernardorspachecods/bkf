@@ -145,7 +145,7 @@ def _close(ctx: bkf_merge.Context, worktree: str) -> None:
     try:
         merge_git.remove_worktree(main, worktree)
         print(f"Removed the worktree {worktree}.")
-        merge_git.delete_branch(main, ctx.branch)
+        merge_git.delete_branch(main, ctx.branch, ctx.target)
     except merge_git.GitError as error:
         raise Stop(EXIT_REFUSED, f"landed on {ctx.target}, but the cleanup stopped: {error}") from None
     print(f"Deleted the branch {ctx.branch}. Next: cd {main}")

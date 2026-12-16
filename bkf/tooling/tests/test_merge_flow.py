@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import bkf_merge
 import merge_flow
+import merge_git
 import merge_store
 from test_bkf_merge import MergeFixture
 
@@ -91,6 +92,18 @@ class FlowLandTests(FlowFixture):
         self.assertIn("bkf merge --close", out)
         self.assertTrue(wa.exists())
 
+    def test_close_deletes_a_landed_branch_when_the_main_checkout_has_another_branch(self) -> None:
+        self.git(self.repo, "checkout", "-q", "-b", "task/other")
+        wa = self.session("task/alpha")
+        self.commit(wa, "alpha.txt", "alpha")
+        code, out, err = self.merge("--close", cwd=wa)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("Landed task/alpha on main", out)
+        self.assertIn("Deleted the branch task/alpha.", out)
+        self.assertFalse(wa.exists())
+        self.assertEqual(self.git(self.repo, "branch", "--list", "task/alpha"), "")
+        self.assertEqual(self.git(self.repo, "rev-parse", "--abbrev-ref", "HEAD"), "task/other")
+
     def test_close_from_the_main_checkout_removes_nothing(self) -> None:
         self.git(self.repo, "checkout", "-q", "-b", "task/main-work")
         self.commit(self.repo, "work.txt", "work")
@@ -98,6 +111,24 @@ class FlowLandTests(FlowFixture):
         self.assertEqual((code, err), (0, ""), out)
         self.assertIn("This session is in the main checkout: nothing to remove.", out)
         self.assertEqual(self.git(self.repo, "branch", "--list", "task/main-work").strip(), "* task/main-work")
+
+
+class DeleteBranchTests(FlowFixture):
+    def test_delete_branch_refuses_a_branch_not_contained_in_the_target(self) -> None:
+        self.git(self.repo, "checkout", "-q", "-b", "task/open")
+        self.commit(self.repo, "open.txt", "open")
+        self.git(self.repo, "checkout", "-q", "main")
+        with self.assertRaises(merge_git.GitError) as raised:
+            merge_git.delete_branch(self.repo, "task/open", "main")
+        self.assertIn("the branch task/open is not contained in main", str(raised.exception))
+        self.assertEqual(self.git(self.repo, "branch", "--list", "task/open").strip(), "task/open")
+
+    def test_delete_branch_keeps_a_contained_branch_that_another_worktree_has_checked_out(self) -> None:
+        wa = self.session("task/alpha")
+        with self.assertRaises(merge_git.GitError):
+            merge_git.delete_branch(self.repo, "task/alpha", "main")
+        self.assertEqual(self.git(self.repo, "branch", "--list", "task/alpha").strip(), "+ task/alpha")
+        self.assertEqual(self.git(wa, "rev-parse", "--abbrev-ref", "HEAD"), "task/alpha")
 
 
 class FlowConflictAndMoveTests(FlowFixture):

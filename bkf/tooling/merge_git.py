@@ -112,7 +112,9 @@ def remove_worktree(main: str | Path, worktree: str | Path) -> None:
         raise GitError(f"git worktree remove {worktree} failed: {(result.stderr or result.stdout).strip()}")
 
 
-def delete_branch(main: str | Path, branch: str) -> None:
-    result = _git(main, "branch", "-d", branch)
+def delete_branch(main: str | Path, branch: str, target: str) -> None:
+    if not is_ancestor(main, f"refs/heads/{branch}", f"refs/heads/{target}"):
+        raise GitError(f"the branch {branch} is not contained in {target}: not deleted")
+    result = _git(main, "branch", "-D", branch)
     if result.returncode != 0:
-        raise GitError(f"git branch -d {branch} failed: {(result.stderr or result.stdout).strip()}")
+        raise GitError(f"git branch -D {branch} failed: {(result.stderr or result.stdout).strip()}")
