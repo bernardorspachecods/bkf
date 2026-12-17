@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       identity-id:
-        description: The Infisical identity, reached through OIDC, that may read the production secrets.
+        description: The Infisical identity, reached through OIDC, that may read the secrets of the released environment; one per environment.
         required: true
         type: string
       project-id:
