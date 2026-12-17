@@ -6,11 +6,10 @@ It contains only package metadata and supported runtime metadata derived from th
 
 | Skill | When to use it | Explicit only |
 | --- | --- | --- |
-| [agentic-work](skills/agentic-work/SKILL.md) | Use when work is handed to agents or needs an independent review: one unit or many, each with a brief, a review and, where the repository has checks, a gate, driven from this conversation; or a stopped run to resume. Work you do yourself with no review is not agentic work; to explore options before the goal is agreed, use brainstorm. |  |
-| [align-intent](skills/align-intent/SKILL.md) | Use at the start of any task that is more than a small change: settle with the user what is wanted and why, and when it is done, before working. Do not use inside a plan, a delegated task or a review: the brief already carries the intent. |  |
+| [agentic-work](skills/agentic-work/SKILL.md) | Use when work is handed to agents or needs an independent review: one unit or many, each with a brief, a review and, where the repository has checks, a gate, driven from this conversation; or a stopped run to resume. Work you do yourself with no review is not agentic work; to agree the goal first, use align-intent. |  |
+| [align-intent](skills/align-intent/SKILL.md) | Use at the start of any task that is more than a small change, or when the user brings an idea with no goal yet: argue the options, lay down the plan and settle with the user what is wanted and why, and when it is done, before working. Do not use inside a plan, a delegated task or a review: the brief already carries the intent. |  |
 | [ambitious](skills/ambitious/SKILL.md) | Push a task the user names past the first answer that works, along two lenses - the cause behind the symptom, and how the best in the field would do it. Use when the user asks to be more ambitious about a task, or when you see that a fix you are about to make only treats a symptom of a recurring problem; do not use to widen the agreed scope, or for small well-bounded changes. |  |
 | [before-context-loss](skills/before-context-loss/SKILL.md) | Prepare the documents needed to resume work before the user compacts or ends a session. Use when the user is about to compact or end a session; do not use to hand work to a new chat (use handoff). Automatic compaction needs no skill, because the context hook's warning says what to write. | yes |
-| [brainstorm](skills/brainstorm/SKILL.md) | Guide open-ended conversations where the user wants to explore an idea, compare approaches, reach a decision or plan, or critically examine an idea, decision, plan, or result. Do not use for direct execution tasks or simple factual questions. |  |
 | [code-work](skills/code-work/SKILL.md) | Use whenever you write, fix, plan or review code: the rules for building and verifying it, and, for whoever decides its shape in a plan, a brief or work without a brief, the design principles. |  |
 | [disk-report](skills/disk-report/SKILL.md) | Measure what takes disk space on the user's Mac and present it as a table with a risk per item (Claude and Codex sessions, caches, Xcode, VMs, app data). Use when the user wants to free disk space or asks what is filling the disk. It is read-only and never deletes anything; do not use to clean up git branches or worktrees (use `bkf prune`). |  |
 | [explain](skills/explain/SKILL.md) | Explain what you did or suggested, why, and how it works, for a user who wants to understand and learn, not doubting. Use only when the user invokes it. | yes |
@@ -31,7 +30,7 @@ It contains only package metadata and supported runtime metadata derived from th
 
 ## agentic-work
 
-- Description: Use when work is handed to agents or needs an independent review: one unit or many, each with a brief, a review and, where the repository has checks, a gate, driven from this conversation; or a stopped run to resume. Work you do yourself with no review is not agentic work; to explore options before the goal is agreed, use brainstorm.
+- Description: Use when work is handed to agents or needs an independent review: one unit or many, each with a brief, a review and, where the repository has checks, a gate, driven from this conversation; or a stopped run to resume. Work you do yourself with no review is not agentic work; to agree the goal first, use align-intent.
 - Package: [`agent-skills/skills/agentic-work`](skills/agentic-work/SKILL.md)
 - Runtime metadata: `present`
 - Supported UI metadata:
@@ -40,7 +39,7 @@ It contains only package metadata and supported runtime metadata derived from th
 
 ## align-intent
 
-- Description: Use at the start of any task that is more than a small change: settle with the user what is wanted and why, and when it is done, before working. Do not use inside a plan, a delegated task or a review: the brief already carries the intent.
+- Description: Use at the start of any task that is more than a small change, or when the user brings an idea with no goal yet: argue the options, lay down the plan and settle with the user what is wanted and why, and when it is done, before working. Do not use inside a plan, a delegated task or a review: the brief already carries the intent.
 - Package: [`agent-skills/skills/align-intent`](skills/align-intent/SKILL.md)
 - Runtime metadata: `present`
 - Supported UI metadata:
@@ -66,15 +65,6 @@ It contains only package metadata and supported runtime metadata derived from th
   - `display_name`: Before Context Loss
   - `short_description`: Check the documents before compacting or ending a session
 - Runtime policy: `explicit invocation required`
-
-## brainstorm
-
-- Description: Guide open-ended conversations where the user wants to explore an idea, compare approaches, reach a decision or plan, or critically examine an idea, decision, plan, or result. Do not use for direct execution tasks or simple factual questions.
-- Package: [`agent-skills/skills/brainstorm`](skills/brainstorm/SKILL.md)
-- Runtime metadata: `present`
-- Supported UI metadata:
-  - `display_name`: Brainstorm
-  - `short_description`: Think through ideas and decisions together
 
 ## code-work
 
