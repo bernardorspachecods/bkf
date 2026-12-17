@@ -15,13 +15,13 @@ You are the coordinator; a unit's author is its implementer. You may hold any ot
 ## One unit
 
 1. **Brief.** Write it from the request; when the request already says what is wanted, there is no goal or split to confirm. The brief is all the implementer and the reviewer share, so it stands alone. For code, read `code-work` and its [design.md](../code-work/design.md) first: the implementer applies only the rules of `code-work` and stays inside the brief, so the design decisions must be in the brief.
-2. **Implementer and reviewer.** Use these defaults without asking; only the user changes them, and you never switch them yourself.
+2. **Implementer and reviewer.** Decide them with the user, by the unit's difficulty: propose a model and effort for each in one line with the reason, and launch only once the user agrees. Start from these, going up for a hard unit and down for an easy one:
 
    | You are | Implementer | Reviewer |
    | --- | --- | --- |
    | Claude | `bkf unit launch codex` (its defaults: `gpt-6-luna`, effort `high`) | you |
 
-   A unit that only reads and reports takes the model that [reviews the briefs](plan.md) as its implementer: `bkf unit launch claude --model sonnet --effort high`. A `codex` implementer never gets a Sol model unless the user says.
+   A unit that only reads and reports starts from the model that [reviews the briefs](plan.md): `bkf unit launch claude --model sonnet --effort high`. In a plan, agree them for every unit at the start checkpoint.
 
 3. **Run it** as [conversation-run.md](conversation-run.md) says: begin, implement, check, act on the result.
 

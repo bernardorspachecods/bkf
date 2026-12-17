@@ -21,7 +21,7 @@ Read [unit.md](unit.md) for the roles, the unit, its brief and gates; it links w
 
 ## Checkpoints
 
-At a checkpoint (an escalation, the end, and the start of a plan), stop until the user approves, and link the file instead of pasting it. Between checkpoints, decide within the agreed intent (`align-intent`) and continue without messaging the user, except to ask before doing a piece yourself.
+At a checkpoint (an escalation, the end, and the start of a plan), stop until the user approves, and link the file instead of pasting it. Between checkpoints, decide within the agreed intent (`align-intent`) and continue without messaging the user, except to ask before doing a piece yourself or to agree the models of a unit the start checkpoint did not cover.
 
 ## What the user receives
 
