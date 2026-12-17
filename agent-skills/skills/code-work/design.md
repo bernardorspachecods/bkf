@@ -9,8 +9,9 @@ Judge a design by what the next change costs, not by whether today's result work
 ## Principles
 
 - **A bug is evidence that a rule has no owner.** Find every instance of its class, across apps and layers; give the rule one owner, route every caller through it and delete the copies. A correction that reaches review is the same signal: add the check or the API change that removes the class, not only the case.
-- **Hold a rule with the strongest means,** in this order: a design or shared API that only lets it be done right, then a check, then verification at runtime, and a document only for what none of them can hold.
+- **Hold a rule with the strongest means,** in this order: a design or shared API that only lets it be done right, then a check, then verification at runtime, and a document only for what none of them can hold. A new check on existing code fixes all of it at once when the fix is mechanical and equivalent; otherwise it keeps a baseline that only goes down, failing on a new case and when the baseline is above the real count.
 - **Integrate a new requirement as if it had been there from the start:** ask what you would build from scratch with it, change the design instead of bolting it on, and deliver that in small steps.
+- **Gather what changes together:** one change that forces scattered edits (shotgun surgery) means the pieces belong in one place.
 - **Deep modules:** an operation does every mandatory step itself behind a small interface; callers choose only what is theirs to choose and cannot forget a step.
 - **Dependencies point inward:** the core (domain rules and decisions) imports nothing from the edges (routes, screens, storage, transport). Each repository names its layers in its documents and holds them with a check.
 - **Types make wrong states unwritable:** a closed type for each payload, distinct values for absent and cleared, no string that a reader must guess how to parse.

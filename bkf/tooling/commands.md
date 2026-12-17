@@ -180,8 +180,8 @@ not run is still a finding and can be accepted in `security.accepted`.
 ## bkf visual
 
 `bkf visual` lets an agent show a visible change as before and after images,
-including a report that a person can inspect. Capture `antes` from the base and
-`depois` when the change is done, then report them, following the code-work procedure.
+including a report that a person can inspect. `bkf help visual` holds the
+procedure, and each step prints the next one.
 The repository declares how its screens are captured. A breaking change to
 existing declarations raises the declaration version, so an older command
 refuses them instead of misreading them.

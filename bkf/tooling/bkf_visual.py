@@ -41,10 +41,25 @@ class Target:
     scale: int
 
 
+HAND_OVER = "next: hand over only the relatorio.html path above, never loose images, a PDF or a montage of your own"
+FOLDER_MODE = "capture however the repository can and use the folder mode: bkf visual report --antes DIR --depois DIR"
+PROCEDURE = (
+    "Show a change people see: capture antes from the base, capture depois when the change is done, then report.\n"
+    "Run the antes capture from a second worktree at the base (git worktree add --detach, then bkf prepare), so it "
+    "does not hold up the first edit. The default folder is one per worktree, so give both captures and the report "
+    "the same --dir.\n"
+    "Hand over only the relatorio.html path the report prints.\n"
+    f"When bkf.json turns visual off, {FOLDER_MODE}.\n"
+    "An agent whose sandbox cannot write the state folder passes --dir inside its worktree."
+)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="bkf visual",
         description="Capture before and after screenshots and write the report of what changed.",
+        epilog=PROCEDURE,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     commands = parser.add_subparsers(dest="command", required=True, metavar="{capture,report}")
 
@@ -115,7 +130,7 @@ def _declared(root: Path) -> dict[str, Target]:
     except ValueError as exc:
         raise VisualError(str(exc)) from None
     if reason is not None:
-        raise VisualError(f"{name}: the repository turned visual off: {reason}")
+        raise VisualError(f"{name}: the repository turned visual off: {reason}; {FOLDER_MODE}")
     if not isinstance(section, dict):
         raise VisualError(f"{name}: visual must be an object")
     _unknown(name, "visual", section, TOP_KEYS)
@@ -149,11 +164,14 @@ def _base(args: argparse.Namespace, environ: Mapping[str, str]) -> Path:
 
 def _capture_target(root: Path, base: Path, side: str, target: Target, environ: Mapping[str, str]) -> tuple[int, Path]:
     folder = base / side / target.name
-    if folder.is_symlink() or folder.is_file():
-        folder.unlink()
-    elif folder.is_dir():
-        shutil.rmtree(folder)
-    folder.mkdir(parents=True)
+    try:
+        if folder.is_symlink() or folder.is_file():
+            folder.unlink()
+        elif folder.is_dir():
+            shutil.rmtree(folder)
+        folder.mkdir(parents=True)
+    except OSError as exc:
+        raise VisualError(f"cannot write {folder}: {exc.strerror}; pass --dir inside your worktree", 1) from None
     environment = {**environ, "BKF_VISUAL_DIR": str(folder), "BKF_VISUAL_SIDE": side}
     completed = subprocess.run(["bash", "-c", target.capture], cwd=root, env=environment, check=False)
     if completed.returncode != 0:
@@ -178,7 +196,16 @@ def _capture(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
             status = 1
             continue
         print(f"{target.name}: {count} imagem(ns) em {folder}")
+    if status == 0:
+        print(f"next: {_next_step(args.side, base, args.target)}")
     return status
+
+
+def _next_step(side: str, base: Path, targets: list[str] | None) -> str:
+    chosen = "".join(f" --target {name}" for name in dict.fromkeys(targets or []))
+    if side == "antes":
+        return f"make the change, then bkf visual capture depois --dir {base}{chosen}"
+    return f"bkf visual report --dir {base}{chosen}"
 
 
 def _scale(folder: Path) -> int:
@@ -225,6 +252,8 @@ def _report_targets(args: argparse.Namespace, environ: Mapping[str, str]) -> int
         )
         print(report.line)
         print(f"Relatório em {report.path}")
+    if status == 0:
+        print(HAND_OVER)
     return status
 
 
@@ -261,6 +290,7 @@ def _report_folder(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
     )
     print(report.line)
     print(f"Relatório em {report.path}")
+    print(HAND_OVER)
     return 0
 
 

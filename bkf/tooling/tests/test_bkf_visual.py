@@ -95,6 +95,7 @@ class BKFVisualTest(unittest.TestCase):
         self.assertEqual(out.splitlines(), [
             f"pagina: 1 imagem(ns) em {pagina}",
             f"banner: 1 imagem(ns) em {banner}",
+            f"next: make the change, then bkf visual capture depois --dir {self.base}",
         ])
         self.assertFalse(stale.exists())
         self.assertTrue((pagina / "shot.png").is_file())
@@ -125,7 +126,10 @@ class BKFVisualTest(unittest.TestCase):
 
         status, out, error = self.run_visual("capture", "depois", "--target", "banner", "--dir", str(self.base))
         self.assertEqual((status, error), (0, ""))
-        self.assertEqual(out.splitlines(), [f"banner: 1 imagem(ns) em {self.base / 'depois' / 'banner'}"])
+        self.assertEqual(out.splitlines(), [
+            f"banner: 1 imagem(ns) em {self.base / 'depois' / 'banner'}",
+            f"next: bkf visual report --dir {self.base} --target banner",
+        ])
         self.assertFalse((self.base / "depois" / "pagina").exists())
 
         for name in ("nada", "../fora"):
@@ -184,6 +188,7 @@ class BKFVisualTest(unittest.TestCase):
 
         self.assertEqual((status, out), (2, ""))
         self.assertIn("the repository turned visual off: no screens", error)
+        self.assertIn("bkf visual report --antes DIR --depois DIR", error)
         self.assertNotIn("no visual section", error)
 
     def test_malformed_off_visual_section_is_refused_with_the_reason_error(self) -> None:
@@ -256,6 +261,7 @@ class BKFVisualTest(unittest.TestCase):
         self.assertTrue((pagina / "resumo.md").is_file())
         self.assertIn("repo · pagina", (pagina / "relatorio.html").read_text(encoding="utf-8"))
         lines = out.splitlines()
+        self.assertEqual(lines[-1], bkf_visual.HAND_OVER)
         self.assertEqual(lines[1], f"Relatório em {pagina / 'relatorio.html'}")
         self.assertEqual(lines[3], f"Relatório em {self.base / 'report' / 'banner' / 'relatorio.html'}")
 
@@ -291,6 +297,7 @@ class BKFVisualTest(unittest.TestCase):
         status, out, error = self.run_visual("report", "--dir", str(self.base))
 
         self.assertEqual(status, 1)
+        self.assertNotIn("next:", out)
         self.assertIn("bkf visual: banner: no depois capture", error)
         self.assertTrue((self.base / "report" / "pagina" / "relatorio.html").is_file())
         self.assertFalse((self.base / "report" / "banner").exists())
@@ -305,6 +312,7 @@ class BKFVisualTest(unittest.TestCase):
         self.assertEqual((status, error), (0, ""))
         self.assertTrue((out / "relatorio.html").is_file())
         self.assertEqual(printed.splitlines()[1], f"Relatório em {out / 'relatorio.html'}")
+        self.assertEqual(printed.splitlines()[-1], bkf_visual.HAND_OVER)
 
         status, printed, error = self.run_visual("report", "--depois", str(lado / "depois"), "--dir", str(self.base))
         self.assertEqual((status, error), (0, ""))
@@ -402,6 +410,26 @@ class BKFVisualTest(unittest.TestCase):
             )
         self.assertEqual((status, out), (2, ""))
         self.assertEqual(error, "bkf visual: a pasta de saída não é uma pasta: x\n")
+
+    def test_help_holds_the_procedure(self) -> None:
+        text = bkf_visual.build_parser().format_help()
+
+        for phrase in ("capture antes", "second worktree", "the same --dir", "relatorio.html", "--antes DIR --depois DIR"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, " ".join(text.split()))
+
+    def test_unwritable_capture_folder_names_the_way_out(self) -> None:
+        self.two_targets()
+        locked = self.root / "locked"
+        locked.mkdir()
+        locked.chmod(0o500)
+        self.addCleanup(locked.chmod, 0o700)
+
+        status, out, error = self.run_visual("capture", "antes", "--dir", str(locked / "base"))
+
+        self.assertEqual((status, out), (1, ""))
+        self.assertIn("cannot write", error)
+        self.assertIn("pass --dir inside your worktree", error)
 
 
 if __name__ == "__main__":
