@@ -1,0 +1,15 @@
+# Decisions: release-run-history
+
+- 2026-12-17 [threat]: The user is the only contributor and trusts future collaborators, but wants unforgeable evidence ready for later: the run history replaces the records. Do not reopen it.
+- 2026-12-17 [compat]: Bumping the pin needs actions: read in the calling job; a consumer pinned to an older SHA keeps the old behaviour. Accepted by the user: only the user's repositories can release (the signer list holds only the user's key) and every bump already edits every Infisical identity.
+- 2026-12-17 [rule-r]: Rule R is exactly as written in briefs/1-release-runs.md (push run of the tag at the commit, attempt 1 completed with success, referenced bkf release.yml at the pin SHA, every job of attempt 1 success with at least one '* / release' job), written once in release_runs.py and embedded verbatim in release.yml.
+- 2026-12-17 [pin]: The pin is the job's job_workflow_sha in CI and the one bkf SHA pinned in .github/workflows at the tag's commit on the Mac; every environment's workflow pins the same SHA.
+- 2026-12-17 [signed-tags]: Only signed release tags (annotated, named after their ref, signature valid) are candidates, on the Mac and in CI.
+- 2026-12-17 [host]: The API host is always github.com; only owner/name comes from origin's raw URL.
+- 2026-12-17 [tri-state]: R answers Succeeded, Rejected or Unknown; Unknown refuses a promotion and stops the summary's checks.
+- 2026-12-17 [limits]: Accepted limits: a signed tag can be pushed again within its hour and run again; whether a workflow token with checks: write can change a finished job's conclusion was not verified live (the user does not treat collaborators as adversaries); offline fakes only repeat our reading of the API, so the first real staging release is the live check.
+- 2026-12-17 [no-gh-ok]: A release without after never needs gh; its summary says when success was not checked.
+- 2026-12-17: Wave 1 closed (commit 25bb963): units 1 and 4 passed on round 1, wave gate green. Unit 1 reads rule R's pin condition strictly: every referenced_workflows entry for bkf's release.yml must carry the pin (identical to the brief with the single call a consumer makes).
+- 2026-12-17: Wave 2 closed: units 2 and 3 passed on round 1, wave gate green. Beyond the briefs: CI refuses when the module names a tag that is not one of its candidates (tested); the summary says 'No success among the last N releases' with N the signed tags read when fewer than 10. A live read-only gh GET through bkf_release._gh against bkf's own repository returned the expected listing shape.
+- 2026-12-17 [unit-model]: From now on (user, 2026-12-17): units default to bkf unit launch claude --model sonnet --effort high. Opus 5.5 high only for a hard unit where the extra cost really pays off, never just because it would do better. This replaces the plan's 'Implementer for every unit' line for any unit or back round still to come.
+- 2026-12-17: End checkpoint approved by the user: land with bkf merge; keep the plan in records/plans/release-run-history; the unit-model rule stays in this plan only, not in the agentic-work skill.
