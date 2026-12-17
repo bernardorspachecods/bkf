@@ -415,7 +415,8 @@ gives up. Claude Code's feature flags stay on because Remote Control needs them.
 
 `bkf insights` exists to turn Claude Code sessions into evidence of where the agents and the human
 lose time, so the harness is changed from what happened instead of from memory. Its database lives
-at `store_dir()/insights/insights.duckdb`.
+at `store_dir()/insights/insights.duckdb`. Its design, the stages still to build and what was
+refused are in [insights.md](/bkf/tooling/insights.md).
 
 - Transcripts never enter a repository: the database and the reports stay in the store, and only
   `bkf insights ingest` reads Claude Code transcript files. Every other step works from the database.

@@ -4,7 +4,6 @@ import os
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -215,21 +214,6 @@ class DiscoveryTests(Fixture):
         loaded = self.load("s1")
         self.assertEqual(loaded.meta, [{}])
 
-    def test_period_is_decided_by_any_file_of_the_session(self):
-        old = time.time() - 30 * 86400
-        recent = time.time() - 60
-        self.session("old-main", [turn(1, text("a"))], mtime=old)
-        self.session("recent-sub", [turn(1, text("a"))], subs={"agent-a": [turn(1, text("b"))]}, mtime=old)
-        sub = self.root / "-proj" / "recent-sub" / "subagents" / "agent-a.jsonl"
-        os.utime(sub, (recent, recent))
-        chosen = {s.session.sid for s in sr.load_selected(self.root, 14, None, time.time())}
-        self.assertEqual(chosen, {"recent-sub"})
-
-    def test_project_filter_keeps_matching_folders(self):
-        self.session("s1", [turn(1, text("a"))], project="-alpha")
-        self.session("s2", [turn(1, text("a"))], project="-beta")
-        chosen = {s.session.sid for s in sr.load_selected(self.root, 14, "alpha", time.time())}
-        self.assertEqual(chosen, {"s1"})
 
 
 class SignalThresholdTests(Fixture):
@@ -377,9 +361,6 @@ class DigestTests(Fixture):
         self.assertIn("no main file", out)
         self.assertIn("(no main file: the trail is not available)", out)
         self.assertIn("sub:agent-a", out)
-        proc = self.cli("rank")
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("(no main file)", proc.stdout)
 
     def test_ambiguous_and_unknown_ids_are_errors(self):
         self.session("abc-1", [turn(1, text("a"))])
@@ -393,26 +374,7 @@ class DigestTests(Fixture):
         self.assertTrue(proc.stderr.strip())
 
 
-class RankTests(Fixture):
-    def test_rank_prints_counts_total_and_table(self):
-        self.session("s1", [typed("first question"), turn(1, text("a"), inp=1000)])
-        self.session("s2", [turn(1, text("a"), inp=3000)])
-        proc = self.cli("rank", "--days", "14")
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        lines = proc.stdout.splitlines()
-        self.assertIn("2 sessions (2 files)", lines[0])
-        table = [line for line in lines if line.startswith("|")]
-        self.assertTrue(table[0].startswith("| Session"))
-        self.assertIn("s2", table[2])
-        self.assertIn("s1", table[3])
-
-    def test_rank_reports_unparseable_lines_only_when_there_are_some(self):
-        self.session("s1", [turn(1, text("a")), '{"broken'])
-        self.assertIn("1 unparseable", self.cli("rank").stdout.splitlines()[0])
-        self.session("s2", [turn(1, text("a"))])
-        proc = self.cli("rank", "--project", "nomatch")
-        self.assertNotIn("unparseable", proc.stdout.splitlines()[0])
-
+class TitleTests(Fixture):
     def test_title_is_last_custom_then_last_ai_then_first_typed(self):
         self.session("custom", [{"type": "ai-title", "aiTitle": "ai"}, {"type": "custom-title", "customTitle": "mine"}, turn(1, text("a"))])
         self.session("ai", [{"type": "ai-title", "aiTitle": "old"}, {"type": "ai-title", "aiTitle": "new"}, turn(1, text("a"))])
@@ -645,12 +607,6 @@ class WaitTests(Fixture):
         records = sleeps(1, 3) + [turn(4, text("pause"))] + sleeps(5, 5)
         self.session("s1", records, subs={"agent-a": sleeps(1, 2)})
         self.assertEqual(self.signal_of("s1", "wait-loops").evidence, ["R5 x5", "R1 x3", "sub:agent-a R1 x2"])
-
-    def test_rank_summary_gives_wait_shares_over_every_session(self):
-        self.session("waits", sleeps(1, 11))
-        self.session("plain", [turn(1, text("a"))])
-        first = self.cli("rank", "--top", "1").stdout.splitlines()[0]
-        self.assertIn("; waits 91.7% of the weight, repeated waits 83.3%; showing the top 1.", first)
 
 
 if __name__ == "__main__":

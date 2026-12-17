@@ -1,6 +1,6 @@
 ---
 name: session-review
-description: "Find the costliest recent Claude Code sessions and name up to 3 problems in each, with evidence and a fix. Use only when the user asks what wasted tokens or went wrong in their recent sessions. Do not use to export a session's data (use session-export) or to audit what one task read (use retrieval-chat-audit)."
+description: "Read the recent Claude Code sessions with the most failure signals and name up to 3 problems in each, with evidence and a fix. Use only when the user asks what wasted tokens or went wrong in their recent sessions. Do not use to export a session's data (use session-export) or to audit what one task read (use retrieval-chat-audit)."
 disable-model-invocation: true
 ---
 
@@ -8,14 +8,14 @@ disable-model-invocation: true
 
 The script [scripts/session_review.py](scripts/session_review.py) is in this skill's folder: `<base>` below is that base directory, which you are told when the skill loads. Add `--root DIR` only when the user names another folder.
 
-- `python3 <base>/scripts/session_review.py rank [--days N] [--top N] [--project TEXT]`
+- `bkf insights flagged [--days N] [--top N] [--project TEXT]` lists the sessions with the most failure signals (run `bkf insights run` first when the archive is stale).
 - `python3 <base>/scripts/session_review.py digest SESSION_ID [--max-chars N]`
 
 Each trail line starts with its request number and context, so you can cite it. A gap such as `... R12-R40: Bash 21, text 8 ...` stands for omitted lines: say what they could hold, do not guess their content.
 
 ## Procedure
 
-1. If the user named sessions, digest those. Otherwise run `rank` and take the 3 costliest sessions that are not the running one (this conversation's, usually the most recently modified).
+1. If the user named sessions, digest those. Otherwise run `bkf insights flagged` and take the first 3 sessions that are not the running one (this conversation's, usually the most recently modified).
 2. For each one, run `digest` and judge it from that digest before you digest the next. Never open a session file directly, never start a subagent to read one, and do not go beyond the digest looking for more.
 
 ## What to judge
