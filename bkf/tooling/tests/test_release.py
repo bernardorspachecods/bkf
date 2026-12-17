@@ -52,7 +52,7 @@ class ReleaseFixture(unittest.TestCase):
         self.commit("first change")
         self.git("remote", "add", "origin", str(self.origin))
         self.git("push", "-q", "origin", "main")
-        moments = iter(["20260101T000000Z", "20260102T000000Z", "20260103T000000Z"])
+        moments = iter([f"202601{day:02d}T000000Z" for day in range(1, 11)])
         patcher = patch.object(bkf_release, "stamp", side_effect=lambda: next(moments))
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -75,6 +75,17 @@ class ReleaseFixture(unittest.TestCase):
     def publish_commit(self, subject: str) -> None:
         self.commit(subject)
         self.git("push", "-q", "origin", "main")
+
+    def record(self, tag: str, object_name: str | None = None) -> None:
+        target = object_name or self.git("rev-parse", f"refs/tags/{tag}")
+        released = "released/" + tag.removeprefix("release/")
+        subprocess.run(["git", "-C", str(self.origin), "update-ref", f"refs/tags/{released}", target],
+                       capture_output=True, text=True, check=True)
+
+    def forge(self, released: str, tag: str, signed: bool) -> None:
+        self.git("tag", "-s" if signed else "-a", "-m", "forged", tag, "HEAD")
+        self.git("push", "-q", "origin", f"{self.git('rev-parse', f'refs/tags/{tag}')}:refs/tags/released/{released}")
+        self.git("tag", "-d", tag)
 
     def local_tags(self) -> str:
         return self.git("tag", "--list", "release/*")
@@ -150,6 +161,146 @@ class RefusalTests(ReleaseFixture):
         self.assert_refused("does not declare this release", environment="staging")
 
 
+class PromotionTests(ReleaseFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        self.write("bkf.json", json.dumps({"release": {"version": 2, "environments": {
+            "prod": {"run": "make deploy", "after": "staging"},
+            "staging": {"run": "make stage"},
+        }}}))
+        self.publish_commit("pipeline")
+
+    def refusal(self, head: str) -> str:
+        return (f"HEAD {head} has no successful release to staging: run `bkf release staging`, wait for its CI run "
+                "to pass, and run this again")
+
+    def head(self) -> str:
+        return self.git("rev-parse", "--short", "HEAD")
+
+    def staging_tag(self) -> str:
+        return self.git("tag", "--list", "release/staging/*")
+
+    def test_refuses_without_a_record_of_staging_for_head(self) -> None:
+        self.assert_refused(self.refusal(self.head()))
+
+    def test_refuses_when_the_record_is_of_another_commit(self) -> None:
+        code, output = self.run_command("staging")
+        self.assertEqual(code, 0, output)
+        staging = self.staging_tag()
+        self.record(staging)
+        self.write("next.txt", "next\n")
+        self.publish_commit("next")
+        code, output = self.run_command("prod")
+        self.assertEqual(code, 2, output)
+        self.assertIn(self.refusal(self.head()), output)
+        self.assertEqual(self.local_tags(), staging)
+        self.assertEqual(self.remote_tags(), staging)
+
+    def test_refuses_a_record_whose_signed_tag_has_another_name(self) -> None:
+        self.forge("staging/20260108T000000Z", "release/staging/20260109T000000Z", signed=True)
+        self.assert_refused(self.refusal(self.head()))
+
+    def test_refuses_an_unsigned_record(self) -> None:
+        self.forge("staging/20260101T000000Z", "release/staging/20260101T000000Z", signed=False)
+        self.assert_refused(self.refusal(self.head()))
+
+    def test_accepts_a_valid_record_and_shows_what_it_promotes(self) -> None:
+        code, output = self.run_command("staging")
+        self.assertEqual(code, 0, output)
+        staging = self.staging_tag()
+        self.record(staging)
+        code, output = self.run_command("prod")
+        self.assertEqual(code, 0, output)
+        self.assertIn(f"Promoted from: {staging}", output)
+        self.assertIn("release/prod/20260102T000000Z", self.local_tags())
+        self.assertEqual(self.local_tags(), self.remote_tags())
+
+
+class SuccessSummaryTests(ReleaseFixture):
+    def test_compares_with_the_last_record_and_lists_the_newer_tags_that_did_not_succeed(self) -> None:
+        self.assertEqual(self.run_command()[0], 0)
+        first = self.local_tags()
+        self.record(first)
+        self.write("second-change.txt", "second change\n")
+        self.publish_commit("second change")
+        self.assertEqual(self.run_command()[0], 0)
+        failed = self.local_tags().splitlines()[-1]
+        self.write("third-change.txt", "third change\n")
+        self.publish_commit("third change")
+        code, output = self.run_command(answer="n\n")
+        self.assertEqual(code, 1, output)
+        self.assertIn(f"Last successful release: {first}", output)
+        self.assertIn(f"Not succeeded (failed or still running):\n  {failed}\n", output)
+        self.assertNotIn(f"  {first}", output)
+        self.assertIn("second change", output)
+        self.assertIn("third change", output)
+        self.assertNotIn("first change", output)
+
+    def test_an_invalid_record_is_ignored_as_if_absent(self) -> None:
+        self.assertEqual(self.run_command()[0], 0)
+        first = self.local_tags()
+        self.record(first)
+        self.write("second-change.txt", "second change\n")
+        self.publish_commit("second change")
+        self.assertEqual(self.run_command()[0], 0)
+        failed = self.local_tags().splitlines()[-1]
+        self.forge("prod/20260109T000000Z", "release/prod/20260109T000000Z", signed=False)
+        self.write("third-change.txt", "third change\n")
+        self.publish_commit("third change")
+        code, output = self.run_command(answer="n\n")
+        self.assertEqual(code, 1, output)
+        self.assertIn(f"Last successful release: {first}", output)
+        self.assertIn(f"  {failed}\n", output)
+        self.assertNotIn("20260109", output)
+
+    def test_without_any_release_the_summary_says_none_yet(self) -> None:
+        code, output = self.run_command(answer="n\n")
+        self.assertEqual(code, 1, output)
+        self.assertIn("Last release: none yet", output)
+
+    def test_without_records_the_last_release_says_no_success_is_recorded(self) -> None:
+        self.assertEqual(self.run_command()[0], 0)
+        released = self.local_tags()
+        self.write("second-change.txt", "second change\n")
+        self.publish_commit("second change")
+        code, output = self.run_command(answer="n\n")
+        self.assertEqual(code, 1, output)
+        self.assertIn(f"Last release: {released} (no success recorded)", output)
+        self.assertNotIn("Not succeeded", output)
+        self.assertNotIn("Last successful release", output)
+
+
+class ChooseTests(unittest.TestCase):
+    def release(self, stamp: str, commit: str, environment: str = "prod") -> bkf_release.Release:
+        return bkf_release.Release(f"release/{environment}/{stamp}", commit)
+
+    def test_the_newest_record_by_name_is_the_last_success_and_newer_unrecorded_tags_did_not_succeed(self) -> None:
+        records = [self.release("20260101T000000Z", "a"), self.release("20260103T000000Z", "c")]
+        tags = [self.release(stamp, commit) for stamp, commit in
+                (("20260104T000000Z", "d"), ("20260103T000000Z", "c"), ("20260102T000000Z", "b"),
+                 ("20260101T000000Z", "a"))]
+        choice = bkf_release.choose("prod", None, "d", records, tags)
+        self.assertEqual(choice.last, self.release("20260103T000000Z", "c"))
+        self.assertTrue(choice.succeeded)
+        self.assertEqual(choice.unsucceeded, ("release/prod/20260104T000000Z",))
+        self.assertIsNone(choice.promoted)
+
+    def test_a_promotion_needs_a_record_of_the_after_environment_at_head(self) -> None:
+        records = [self.release("20260101T000000Z", "old", "staging"), self.release("20260102T000000Z", "head", "staging")]
+        choice = bkf_release.choose("prod", "staging", "head", records, [])
+        self.assertEqual(choice.promoted, self.release("20260102T000000Z", "head", "staging"))
+        choice = bkf_release.choose("prod", "staging", "other", records, [])
+        self.assertIsNone(choice.promoted)
+
+    def test_without_records_the_newest_tag_is_the_fallback_and_nothing_is_said_to_be_unsucceeded(self) -> None:
+        tags = [self.release("20260102T000000Z", "b"), self.release("20260101T000000Z", "a")]
+        choice = bkf_release.choose("prod", None, "c", [], tags)
+        self.assertEqual(choice.last, self.release("20260102T000000Z", "b"))
+        self.assertFalse(choice.succeeded)
+        self.assertEqual(choice.unsucceeded, ())
+        self.assertIsNone(bkf_release.choose("prod", None, "c", [], []).last)
+
+
 class VersionTwoTests(ReleaseFixture):
     def declare(self, release: dict) -> None:
         self.write("bkf.json", json.dumps({"release": release}))
@@ -166,14 +317,14 @@ class VersionTwoTests(ReleaseFixture):
         self.assert_created(code, output)
         self.assertIn("CI runs: make deploy", output)
 
-    def test_version_2_with_a_valid_after_gets_past_the_refusals(self) -> None:
+    def test_version_2_with_an_after_that_has_no_record_is_refused(self) -> None:
         self.declare({"version": 2, "environments": {
             "prod": {"run": "make deploy", "after": "staging"},
             "staging": {"run": "make stage"},
         }})
-        code, output = self.run_command()
-        self.assert_created(code, output)
-        self.assertIn("CI runs: make deploy", output)
+        self.assert_refused("HEAD " + self.git("rev-parse", "--short", "HEAD") +
+                            " has no successful release to staging: run `bkf release staging`, wait for its CI run "
+                            "to pass, and run this again")
 
     def test_refuses_a_release_version_that_is_not_1_or_2(self) -> None:
         self.declare({"version": 3, "environments": {"prod": {"run": "make deploy"}}})

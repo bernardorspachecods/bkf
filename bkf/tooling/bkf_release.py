@@ -19,6 +19,7 @@ EXIT_REFUSED = 2
 TARGET = "main"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 ENVIRONMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+RELEASED = "refs/tags/released/"
 RELEASE_EXAMPLE = '"release": {"version": 1, "environments": {"<environment>": {"run": "<command>"}}}'
 
 
@@ -27,14 +28,28 @@ class ReleaseError(Exception):
 
 
 @dataclasses.dataclass(frozen=True)
+class Release:
+    tag: str
+    commit: str
+
+
+@dataclasses.dataclass(frozen=True)
+class Choice:
+    promoted: Release | None
+    last: Release | None
+    succeeded: bool
+    unsucceeded: tuple[str, ...]
+
+
+@dataclasses.dataclass(frozen=True)
 class Plan:
     environment: str
     commit: str
     short: str
     subject: str
-    previous: str | None
     run: str
     after: str | None
+    choice: Choice
     tag: str
 
 
@@ -125,6 +140,53 @@ def _declared_run(root: Path, environment: str) -> Declaration:
     return Declaration(run=run, after=target)
 
 
+def _named(environment: str, releases: list[Release]) -> list[Release]:
+    prefix = f"release/{environment}/"
+    return sorted((release for release in releases if release.tag.startswith(prefix)),
+                  key=lambda release: release.tag, reverse=True)
+
+
+def choose(environment: str, after: str | None, head: str, records: list[Release], tags: list[Release]) -> Choice:
+    promoted = None
+    if after is not None:
+        promoted = next((record for record in _named(after, records) if record.commit == head), None)
+    successes = _named(environment, records)
+    ordered = _named(environment, tags)
+    if successes:
+        last = successes[0]
+        recorded = {record.tag for record in records}
+        unsucceeded = tuple(tag.tag for tag in ordered if tag.tag > last.tag and tag.tag not in recorded)
+        return Choice(promoted, last, True, unsucceeded)
+    return Choice(promoted, ordered[0] if ordered else None, False, ())
+
+
+def _tags(root: Path, environment: str) -> list[Release]:
+    names = _output(root, "for-each-ref", "--format=%(refname)", f"refs/tags/release/{environment}/").splitlines()
+    return [Release(name.removeprefix("refs/tags/"), _output(root, "rev-parse", f"{name}^{{commit}}")) for name in names]
+
+
+def _valid_record(root: Path, ref: str) -> str | None:
+    if _git(root, "cat-file", "-t", ref).stdout.strip() != "tag":
+        return None
+    body = _git(root, "cat-file", "tag", ref)
+    headers = [line.removeprefix("tag ") for line in body.stdout.splitlines() if line.startswith("tag ")]
+    if body.returncode != 0 or not headers or headers[0] != "release/" + ref.removeprefix(RELEASED):
+        return None
+    if _git(root, "verify-tag", ref).returncode != 0:
+        return None
+    commit = _git(root, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}")
+    return commit.stdout.strip() if commit.returncode == 0 else None
+
+
+def _records(root: Path) -> list[Release]:
+    records = []
+    for ref in _output(root, "for-each-ref", "--format=%(refname)", RELEASED).splitlines():
+        commit = _valid_record(root, ref)
+        if commit is not None:
+            records.append(Release("release/" + ref.removeprefix(RELEASED), commit))
+    return records
+
+
 def _refusals(root: Path, environment: str) -> tuple[list[str], str | None, str | None]:
     problems: list[str] = []
     branch = merge_git.branch_of(root)
@@ -141,6 +203,11 @@ def _refusals(root: Path, environment: str) -> tuple[list[str], str | None, str 
         if head is None or head != remote:
             problems.append(f"HEAD {_short(head)} is not origin/{TARGET} {_short(remote)}: push with `git push origin {TARGET}`, "
                             f"or update with `git pull --ff-only origin {TARGET}`, then run this again")
+    released = _git(root, "fetch", "origin", "+refs/tags/release/*:refs/tags/release/*",
+                    f"+{RELEASED}*:{RELEASED}*")
+    if released.returncode != 0:
+        problems.append(f"git fetch of the release tags and records from origin failed ({_text(released)}): "
+                        "check the origin remote with `git remote -v`")
     declaration = _declared_run(root, environment)
     if declaration.off is not None:
         problems.append(f"the repository turned the release off ({declaration.off}): there is nothing to release")
@@ -156,30 +223,44 @@ def _refusals(root: Path, environment: str) -> tuple[list[str], str | None, str 
 
 
 def _plan(root: Path, environment: str, run: str, after: str | None) -> Plan:
-    tags = _output(root, "tag", "--list", f"release/{environment}/*", "--sort=-refname").splitlines()
+    commit = _output(root, "rev-parse", "HEAD")
+    short = _output(root, "rev-parse", "--short", "HEAD")
+    choice = choose(environment, after, commit, _records(root), _tags(root, environment))
+    if after is not None and choice.promoted is None:
+        raise ReleaseError(f"HEAD {short} has no successful release to {after}: run `bkf release {after}`, "
+                           "wait for its CI run to pass, and run this again")
     return Plan(
         environment=environment,
-        commit=_output(root, "rev-parse", "HEAD"),
-        short=_output(root, "rev-parse", "--short", "HEAD"),
+        commit=commit,
+        short=short,
         subject=_output(root, "log", "-1", "--format=%s"),
-        previous=tags[0] if tags else None,
         run=run,
         after=after,
+        choice=choice,
         tag=f"release/{environment}/{stamp()}",
     )
 
 
+def _last_lines(choice: Choice) -> list[str]:
+    if choice.last is None:
+        return ["Last release: none yet"]
+    if choice.succeeded:
+        return [f"Last successful release: {choice.last.tag}"]
+    return [f"Last release: {choice.last.tag} (no success recorded)"]
+
+
 def _show(root: Path, plan: Plan) -> None:
-    if plan.previous:
-        log = _output(root, "log", "--oneline", f"{plan.previous}..HEAD")
-        since = plan.previous
-    else:
-        log = _output(root, "log", "--oneline", "HEAD")
-        since = EMPTY_TREE
+    choice = plan.choice
+    since = choice.last.commit if choice.last else EMPTY_TREE
+    log = _output(root, "log", "--oneline", f"{since}..HEAD") if choice.last else _output(root, "log", "--oneline", "HEAD")
     stat = _output(root, "diff", "--stat", since, "HEAD")
-    print("\n".join([
-        f"Release {plan.environment} of {TARGET} at {plan.short}: {plan.subject}",
-        f"Last release: {plan.previous or 'none yet'}",
+    lines = [f"Release {plan.environment} of {TARGET} at {plan.short}: {plan.subject}"]
+    if choice.promoted is not None:
+        lines.append(f"Promoted from: {choice.promoted.tag}")
+    lines += _last_lines(choice)
+    if choice.unsucceeded:
+        lines += ["Not succeeded (failed or still running):", *(f"  {tag}" for tag in choice.unsucceeded)]
+    lines += [
         f"CI runs: {plan.run}",
         "",
         "Commits:",
@@ -189,7 +270,8 @@ def _show(root: Path, plan: Plan) -> None:
         stat or "  no file changes",
         "",
         f"This creates the signed tag {plan.tag} at {plan.short} and pushes it to origin.",
-    ]))
+    ]
+    print("\n".join(lines))
 
 
 def _confirmed() -> bool:
