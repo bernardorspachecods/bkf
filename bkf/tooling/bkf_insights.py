@@ -37,6 +37,7 @@ def main(argv=None):
     run.add_argument("--root", type=Path, default=Path.home() / ".claude")
     run.add_argument("--db", type=Path)
     run.add_argument("--split", type=date.fromisoformat)
+    run.add_argument("--exclude", action="append", default=[])
     args = parser.parse_args(argv)
     db_path = args.db if args.db is not None else insights_store.default_db_path()
     con = insights_store.connect(db_path)
@@ -57,7 +58,7 @@ def main(argv=None):
             insights_store.ingest(con, args.root)
             print(f"signal scores written {insights_signals.compute(con)}")
             insights_repeats.cluster(con)
-            print(insights_report.write(con, db_path, split=args.split))
+            print(insights_report.write(con, db_path, split=args.split, exclude=args.exclude))
     finally:
         con.close()
     return 0
