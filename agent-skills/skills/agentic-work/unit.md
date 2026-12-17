@@ -45,7 +45,7 @@ What exists when this unit is done, and when to stop.
 What this unit must not touch, written by exclusion, never as the list of files that may change. Tests and documents made wrong by the change belong to this unit and are adapted without weakening assertions.
 
 ## Gate
-*Only when the repository already has a check that applies; otherwise omit the fence and say so in one line.*
+*Only for a command the repository already has that the declared check does not run ([Gates](#gates)); otherwise omit the fence and say so in one line.*
 ```gate
 pnpm test:unit
 ```
@@ -58,6 +58,6 @@ The tools read the `gate` fence and the Removes and Creates sections; a section 
 
 ## Gates
 
-**Where `bkf.json` declares `check` (not off), the gate is `bkf check --fast`,** which picks the steps from what the unit changed: do not choose tests. Add a command only for a criterion of this unit that no declared step decides.
+**Where `bkf.json` declares `check` (not off), `bkf unit` runs `bkf check --fast` as every unit's gate,** before the brief's own lines: do not choose tests. Write a gate line only for a criterion of this unit that no declared step decides.
 
 **Where `check` is off, gates are optional.** Use one only where the repository clearly already has tests or checks that can decide the unit, commands you have seen (a documented script, a test suite, CI). Never invent a gate: no new test setup, no ad-hoc `grep` or script, no command guessed from the stack. With nothing that applies, the reviewer alone judges the unit (so does a unit that creates the tests). A criterion such a command decides goes in the gate, however slow (an end-to-end run, a journey against the running app); a criterion that needs a one-off run, such as the old code on the same input, is the reviewer's. An implementer's report is never the proof of either. **The gate leaves a receipt** that the check and the reviewer use instead of running it again: never run a unit's gate commands by hand outside the check.

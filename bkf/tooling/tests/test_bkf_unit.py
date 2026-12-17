@@ -167,6 +167,43 @@ class BkfUnitTests(unittest.TestCase):
             cwd=self.repo, capture_output=True, text=True, env=self.env, check=False,
         )
 
+    def declare_check(self, check: object) -> None:
+        (self.repo / "bkf.json").write_text(json.dumps({"check": check}) + "\n", encoding="utf-8")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "declare check")
+
+    def test_declared_check_is_the_gate_of_a_brief_without_one(self) -> None:
+        self.declare_check({"version": 1, "steps": {}})
+        self.install_fake("bkf", '#!/bin/sh\necho "$@" >> "$FAKE_STATE/bkf-calls"\n')
+        self.brief.write_text("## Result\nChange seed.\n", encoding="utf-8")
+        self.assertEqual(self.run_bkf_unit("begin").returncode, 0)
+
+        gate = self.run_bkf_unit("gate")
+
+        self.assertEqual(gate.returncode, 0, gate.stdout + gate.stderr)
+        self.assertIn("receipt: pass (1 command(s))", gate.stdout)
+        self.assertEqual((self.state / "bkf-calls").read_text(encoding="utf-8"), "check --fast\n")
+
+    def test_declared_check_runs_before_the_brief_gate_lines_once(self) -> None:
+        self.declare_check({"version": 1, "steps": {}})
+        self.install_fake("bkf", '#!/bin/sh\necho "$@" >> "$FAKE_STATE/bkf-calls"\n')
+        self.write_brief("bkf check --fast\necho extra >> \"$FAKE_STATE/bkf-calls\"")
+        self.assertEqual(self.run_bkf_unit("begin").returncode, 0)
+
+        gate = self.run_bkf_unit("gate")
+
+        self.assertIn("receipt: pass (2 command(s))", gate.stdout)
+        self.assertEqual((self.state / "bkf-calls").read_text(encoding="utf-8"), "check --fast\nextra\n")
+
+    def test_check_turned_off_adds_no_gate(self) -> None:
+        self.declare_check({"off": "no tests"})
+        self.brief.write_text("## Result\nChange seed.\n", encoding="utf-8")
+        self.assertEqual(self.run_bkf_unit("begin").returncode, 0)
+
+        gate = self.run_bkf_unit("gate")
+
+        self.assertIn("receipt: none (no gate commands)", gate.stdout)
+
     def test_default_guides_path_resolves_to_roles(self) -> None:
         import unit_review
 

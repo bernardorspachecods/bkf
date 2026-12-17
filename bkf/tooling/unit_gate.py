@@ -33,6 +33,34 @@ def gate_commands(brief_paths):
     return commands
 
 
+DECLARED_CHECK_GATE = "bkf check --fast"
+
+
+def _declares_check(checkout, base_file):
+    base_sha = base_file.read_text(encoding="utf-8").strip() if base_file.is_file() else ""
+    if not base_sha:
+        return False
+    result = subprocess.run(
+        ["git", "-C", str(checkout), "show", "{0}:bkf.json".format(base_sha)],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False,
+    )
+    if result.returncode != 0:
+        return False
+    try:
+        content = json.loads(result.stdout.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return False
+    check = content.get("check") if isinstance(content, dict) else None
+    return isinstance(check, dict) and "off" not in check
+
+
+def unit_gate_commands(brief_path, checkout, unit_dir):
+    commands = gate_commands([str(brief_path)])
+    if _declares_check(checkout, unit_dir / "base") and DECLARED_CHECK_GATE not in commands:
+        commands.insert(0, DECLARED_CHECK_GATE)
+    return commands
+
+
 def _group_exists(process_group):
     try:
         os.killpg(process_group, 0)

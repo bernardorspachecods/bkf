@@ -19,7 +19,7 @@ from unit_agent import STALLED_EXIT, AgentRequest, get_backend, stall_seconds
 from unit_bridge import porteiro
 from unit_diffbase import snapshot_tree
 from unit_errors import RunError
-from unit_gate import gate_commands
+from unit_gate import unit_gate_commands
 from unit_inject import InjectionError, inject_rules
 from unit_receipt import gate_state
 
@@ -453,7 +453,7 @@ def _launch(
     model = model or backend.default_model
     effort = effort or backend.default_effort
 
-    commands = gate_commands([str(brief_path)])
+    commands = unit_gate_commands(brief_path, checkout, unit_dir)
     has_bridge = _has_bridge(checkout, unit_dir / "base")
 
     env = os.environ.copy()

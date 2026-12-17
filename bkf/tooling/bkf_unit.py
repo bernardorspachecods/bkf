@@ -36,7 +36,7 @@ import unit_review
 from unit_checkout import add_worktree, prepare_tree, remove_worktree
 from unit_diffbase import make_patch, snapshot_base, snapshot_commit, write_base
 from unit_errors import RunError
-from unit_gate import gate_commands, run_gate
+from unit_gate import gate_commands, run_gate, unit_gate_commands
 from unit_receipt import forget_receipt, receipt_passes, write_receipt
 
 PASS, BACK, ESCALATE, ERROR = 0, 1, 2, 3
@@ -94,6 +94,11 @@ def _brief_commands(brief):
     if not Path(brief).is_file():
         raise RunError("missing brief: {0}".format(brief))
     return gate_commands([str(brief)])
+
+
+def _unit_commands(brief, checkout, unit_dir):
+    _brief_commands(brief)
+    return unit_gate_commands(brief, checkout, Path(unit_dir))
 
 
 def _worktree_owner(unit_dir):
@@ -502,7 +507,7 @@ def gate(args):
     unit_dir = _unit_dir(args)
     _require_begun(unit_dir)
     checkout = _unit_checkout(unit_dir)
-    commands = _brief_commands(args.brief)
+    commands = _unit_commands(args.brief, checkout, unit_dir)
     brief = Path(args.brief).resolve()
     if not commands:
         forget_receipt(unit_dir)
@@ -541,7 +546,7 @@ def _check(args):
     patch = round_dir / "diff.patch"
     make_patch(unit_dir, patch, checkout)
 
-    commands = _brief_commands(args.brief)
+    commands = _unit_commands(args.brief, checkout, unit_dir)
     gate_text = "none (no gate commands)"
     if commands and receipt_passes(unit_dir, checkout, commands):
         gate_text = "pass (receipt, {0} command(s))".format(len(commands))
