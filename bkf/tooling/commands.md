@@ -356,6 +356,36 @@ release; run it in your own terminal. The workflow trusted signing key must
 match the release key fingerprint; the key lives in the Secure Enclave and
 requires Touch ID, so a process on this Mac cannot approve a release on its own.
 
+Every check runs in the job that receives the secrets, before any step that reads
+them: a re-run of failed jobs reuses the outputs of the jobs it does not re-run, so
+a check in another job would not run again.
+
+The signature protects the secrets only if each environment's Infisical identity
+accepts tokens from this workflow alone. Use one identity per environment, with
+access to that environment only, bound to these claims:
+
+| Claim | Value |
+| --- | --- |
+| `iss` | `https://token.actions.githubusercontent.com` |
+| `aud` | `https://github.com/<owner>` |
+| `sub` | `repo:<owner>/<repository>:ref:refs/tags/release/<environment>/*`; a customized subject, or GitHub's subject format with owner and repository IDs, changes the prefix |
+| `job_workflow_ref` | `bernardorspachecods/bkf/.github/workflows/release.yml@<the full commit SHA the repository pins>` |
+| `run_attempt` | `1` |
+
+Bound only by `sub`, an identity accepts any workflow that runs for a release tag,
+and that workflow can skip the checks. Bind `job_workflow_ref` exactly, with no
+glob: a pattern also accepts commits outside bkf's own history. Changing the pinned
+SHA needs the same change in every identity. The release job prints the values its
+own token carries.
+
+A successful release leaves `released/<environment>/<stamp>`, pointing at the
+signed tag; promotion (`after` in [bkf.json](/bkf/tooling/bkf-json.md)) and the
+summary read it. Accepted limit: anyone who can push can create a record, but only
+over a tag the user signed for that environment and commit, so a forged record can
+at most claim that a signed release succeeded when it failed. Refused alternative:
+the run history from the GitHub API cannot be forged, but needs `actions: read`
+from every caller, which breaks the callers that do not grant it.
+
 The repository calls the reusable workflow for a push of a release tag. The
 workflow runs the environment command from that tag.
 

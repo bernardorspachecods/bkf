@@ -41,7 +41,8 @@ cannot be off.
 - `visual`: how the repository captures the screens `bkf visual` compares. Owned by
   [the commands](/bkf/tooling/commands.md#bkf-visual).
 - `release`: the environments a release can name, each with the `run` command the CI
-  workflow executes for it. Owned by [bkf release](/bkf/tooling/commands.md#bkf-release).
+  workflow executes for it; version 2 adds an optional `after`, the environment it is
+  promoted from. Owned by [bkf release](/bkf/tooling/commands.md#bkf-release).
 
 ## Changing it
 
