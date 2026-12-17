@@ -222,6 +222,118 @@ class VerifyTests(ReleaseFixture):
         self.assertRefused(self.verify(ref=f"refs/tags/{name}", script=shipped), "signer list")
 
 
+class PromotionTests(ReleaseFixture):
+    RECORDED = "20260101T000000Z"
+    NEWER = "20260102T000000Z"
+
+    def commit_bkf(self, document: dict) -> None:
+        self.write_bkf(document)
+        self.git_repo("add", "-A")
+        self.git_repo("commit", "-q", "-m", "bkf")
+        self.git_repo("push", "-q", "origin", "main")
+
+    def promotable(self, after: str | None = "test", version: int = 2) -> None:
+        production = {"run": "echo p"}
+        if after is not None:
+            production["after"] = after
+        self.commit_bkf({"release": {"version": version,
+                                     "environments": {"test": {"run": "echo t"}, "production": production}}})
+
+    def record(self, recorded_stamp: str, *, signed_stamp: str | None = None, key: str = "signer") -> None:
+        name = f"release/test/{signed_stamp or recorded_stamp}"
+        self.sign_tag(name, key=key)
+        target = self.git_repo("rev-parse", f"refs/tags/{name}")
+        self.git_repo("update-ref", f"refs/tags/released/test/{recorded_stamp}", target)
+
+    def production(self) -> tuple[str, subprocess.CompletedProcess]:
+        name = self.tag_name()
+        self.sign_tag(name)
+        return name, self.verify(ref=f"refs/tags/{name}")
+
+    def test_a_version_2_promotion_with_a_record_of_the_commit_passes(self) -> None:
+        self.promotable()
+        self.record(self.RECORDED)
+        name, result = self.production()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.outputs()["version"], "2")
+        self.assertEqual(self.outputs()["tag"], name)
+        self.assertEqual(self.outputs()["promoted-from"], f"release/test/{self.RECORDED}")
+
+    def test_the_newest_valid_record_wins(self) -> None:
+        self.promotable()
+        self.record(self.RECORDED)
+        self.record(self.NEWER)
+        _, result = self.production()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.outputs()["promoted-from"], f"release/test/{self.NEWER}")
+
+    def test_an_invalid_newer_record_is_skipped_for_an_older_valid_one(self) -> None:
+        self.promotable()
+        self.record(self.RECORDED)
+        self.record(self.NEWER, key="other")
+        _, result = self.production()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.outputs()["promoted-from"], f"release/test/{self.RECORDED}")
+
+    def test_a_promotion_without_a_record_is_refused(self) -> None:
+        self.promotable()
+        _, result = self.production()
+        self.assertRefused(result, "has no successful release to test")
+
+    def test_a_record_of_another_commit_is_refused(self) -> None:
+        self.promotable()
+        self.record(self.RECORDED)
+        self.git_repo("commit", "-q", "--allow-empty", "-m", "later")
+        self.git_repo("push", "-q", "origin", "main")
+        _, result = self.production()
+        self.assertRefused(result, "has no successful release to test")
+
+    def test_a_record_whose_tag_object_has_another_name_is_refused(self) -> None:
+        self.promotable()
+        self.record(self.RECORDED, signed_stamp=self.NEWER)
+        _, result = self.production()
+        self.assertRefused(result, "has no successful release to test")
+
+    def test_a_record_signed_by_an_unlisted_key_is_refused(self) -> None:
+        self.promotable()
+        self.record(self.RECORDED, key="other")
+        _, result = self.production()
+        self.assertRefused(result, "has no successful release to test")
+
+    def test_after_with_version_1_is_refused(self) -> None:
+        self.promotable(version=1)
+        _, result = self.production()
+        self.assertRefused(result, "release.environments.production.after needs release.version 2")
+
+    def test_after_naming_the_environment_itself_is_refused(self) -> None:
+        self.promotable(after="production")
+        _, result = self.production()
+        self.assertRefused(result, "release.environments.production.after must name another environment")
+
+    def test_after_naming_an_undeclared_environment_is_refused(self) -> None:
+        self.promotable(after="staging")
+        _, result = self.production()
+        self.assertRefused(result, "release.environments.production.after must name another environment")
+
+    def test_a_version_2_release_without_after_passes_with_an_empty_source(self) -> None:
+        self.promotable(after=None)
+        _, result = self.production()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.outputs()["version"], "2")
+        self.assertEqual(self.outputs()["promoted-from"], "")
+
+    def test_a_version_1_release_passes_with_an_empty_source(self) -> None:
+        _, result = self.production()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.outputs()["version"], "1")
+        self.assertEqual(self.outputs()["promoted-from"], "")
+
+    def test_any_other_version_is_refused(self) -> None:
+        self.promotable(version=3)
+        _, result = self.production()
+        self.assertRefused(result, "bkf.json does not have release.version 1 or 2")
+
+
 class SecretFolderTests(ReleaseFixture):
     def passing(self, **inputs: str) -> subprocess.CompletedProcess:
         name = self.tag_name()

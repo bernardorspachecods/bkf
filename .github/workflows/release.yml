@@ -49,6 +49,11 @@ jobs:
             exit 1
           }
 
+          # The name a tag object carries: its first tag header, which the tag check and the records both compare.
+          embedded_name() {
+            git cat-file tag "$1" | awk 'NF == 0 { exit } /^tag / { print substr($0, 5); exit }'
+          }
+
           ref="$GITHUB_REF"
           if [[ ! "$ref" =~ ^refs/tags/release/([A-Za-z0-9_-]+)/([0-9]{8}T[0-9]{6}Z)$ ]]; then
             fail "the ref '$ref' is not a tag refs/tags/release/<environment>/<stamp>" "create the tag with bkf release, as release/<environment>/YYYYMMDDTHHMMSSZ"
@@ -75,8 +80,7 @@ jobs:
           fi
 
           # The name the tag object carries must be the name of the ref, or a signed tag can be copied under a new ref.
-          object=$(git cat-file tag "$ref")
-          embedded=$(awk 'NF == 0 { exit } /^tag / { print substr($0, 5); exit }' <<<"$object")
+          embedded=$(embedded_name "$ref")
           if [[ "$embedded" != "${ref#refs/tags/}" ]]; then
             fail "the tag object is named '$embedded', not '${ref#refs/tags/}'" "create the tag with bkf release, which names the tag object after its ref"
           fi
@@ -107,11 +111,54 @@ jobs:
 
           git show "$commit:bkf.json" > "$RUNNER_TEMP/bkf.json" \
             || fail "the tagged commit has no bkf.json" "add a bkf.json with release.version and release.environments.$environment.run"
-          if ! jq -e '.release.version == 1' "$RUNNER_TEMP/bkf.json" >/dev/null; then
-            fail "bkf.json does not have release.version 1" "add \"release\": {\"version\": 1, ...} to bkf.json"
+          if ! jq -e '.release.version == 1 or .release.version == 2' "$RUNNER_TEMP/bkf.json" >/dev/null; then
+            fail "bkf.json does not have release.version 1 or 2" "set release.version to 1, or to 2 to use after"
           fi
+          version=$(jq -r '.release.version' "$RUNNER_TEMP/bkf.json")
           if ! jq -e --arg environment "$environment" '.release.environments[$environment].run | type == "string" and length > 0' "$RUNNER_TEMP/bkf.json" >/dev/null; then
             fail "bkf.json has no release.environments.$environment.run" "declare the release command of that environment in bkf.json, or use one that exists"
+          fi
+
+          # after names the environment this one is promoted from; only the released environment's entry is read.
+          after=""
+          if jq -e --arg environment "$environment" '.release.environments[$environment] | has("after")' "$RUNNER_TEMP/bkf.json" >/dev/null; then
+            if [[ "$version" != "2" ]]; then
+              fail "release.environments.$environment.after needs release.version 2" "set release.version to 2"
+            fi
+            if ! jq -e --arg environment "$environment" '
+              .release.environments as $environments
+              | $environments[$environment].after as $after
+              | ($after | type) == "string" and $after != $environment and ($environments | has($after))
+            ' "$RUNNER_TEMP/bkf.json" >/dev/null; then
+              fail "release.environments.$environment.after must name another environment of release.environments" "set it to the environment this one is promoted from"
+            fi
+            after=$(jq -r --arg environment "$environment" '.release.environments[$environment].after' "$RUNNER_TEMP/bkf.json")
+          fi
+
+          # A record of a success: refs/tags/released/<env>/<stamp> points at the signed tag object of release/<env>/<stamp>.
+          # It is valid only if it is a tag named after its own ref and verifies with the listed signers.
+          valid_record() {
+            local name="${1#refs/tags/released/}"
+            [[ "$(git cat-file -t "$1" 2>/dev/null)" == "tag" ]] || return 1
+            [[ "$(embedded_name "$1")" == "release/$name" ]] || return 1
+            git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$signers" verify-tag "$1" 2>/dev/null
+          }
+
+          promoted=""
+          if [[ -n "$after" ]]; then
+            records=$(git for-each-ref --sort=-refname --format='%(refname)' "refs/tags/released/$after/")
+            while IFS= read -r record; do
+              [[ -n "$record" ]] || continue
+              peeled=$(git rev-parse -q --verify "$record^{commit}") || continue
+              [[ "$peeled" == "$commit" ]] || continue
+              if valid_record "$record"; then
+                promoted="release/${record#refs/tags/released/}"
+                break
+              fi
+            done <<<"$records"
+            if [[ -z "$promoted" ]]; then
+              fail "commit $commit has no successful release to $after" "release it to $after with bkf release $after, wait for that run to pass, then release this environment again"
+            fi
           fi
 
           if [[ ! "$DOMAIN" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]]; then
@@ -144,6 +191,9 @@ jobs:
           fi
 
           echo "environment=$environment" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=release/$environment/$stamp" >> "$GITHUB_OUTPUT"
+          echo "promoted-from=$promoted" >> "$GITHUB_OUTPUT"
           for ((i = 0; i < 5; i++)); do
             echo "path-$((i + 1))=${folders[i]:-}" >> "$GITHUB_OUTPUT"
           done
