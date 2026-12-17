@@ -30,5 +30,3 @@ When the work finishes, or stops on an escalation, report only what the user act
 1. **Whether the goal is met:** yes, in part or no, in one line, taken from the reviews, your own checks and the diff.
 2. **What diverged from the plan:** what was done differently, skipped or escalated, and the decisions you took alone that change what was agreed, each with its reason; or "none".
 3. **Weak points and next step,** including what appeared outside the focus.
-
-A finished branch lands on the target branch with bare `bkf merge`, which runs the whole flow; its rules are in [bkf merge](../../../bkf/tooling/commands.md#bkf-merge).

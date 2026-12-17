@@ -4,8 +4,6 @@ Read this when the work is more than one unit. Everything in [SKILL.md](SKILL.md
 
 ## How the run is set
 
-The implementer and the reviewer are the [defaults](unit.md#one-unit) unless the user named others; do not ask about them.
-
 The run's checkpoints are the start (the goal and the split), the end and an escalation.
 
 ## 1. The goal and the units
@@ -18,7 +16,7 @@ Write the goal once, as `align-intent` defines the intent, and have the user con
 
 **When the split depends on something you do not know yet,** run a unit that only reads and reports first, with the [reading implementer](unit.md#one-unit).
 
-**Gates** follow the rules in [unit.md](unit.md#gates). Run each gate line once before the first unit, and include the repository's quick check, if it has one. Where `bkf.json` declares `check` (not off), every unit and wave runs `bkf check --fast`; the slow steps run once, when `bkf merge verify` lands the plan.
+**Gates** follow the rules in [unit.md](unit.md#gates). Run each gate line once before the first unit, and include the repository's quick check, if it has one. Where `bkf check --fast` is the gate, its slow steps run once, when `bkf merge verify` lands the plan.
 
 **Review the briefs before the start checkpoint when the plan is long and needs much review; you judge which.** A short, simple plan needs no review; if you review it anyway, use `--model haiku --effort medium` and ask only for flagrant errors. For a long plan, a unit that only reads, on Sonnet with effort `high` unless the user names another, reads with fresh context the plan and briefs. It answers whether the plan serves the goal, any brief is incomplete, any unit is too large, independent units remain in sequence, and an implementer can build each unit on the first attempt from its brief. It also reads `decisions.md` and says whether `In force` lost or contradicts a decision that still binds. Put its findings in the plan; the coordinator itself fixes the briefs from them.
 
@@ -39,7 +37,7 @@ grep -q "photo" db/schema.sql
 
 Receives and leaves ready are the contracts between units, the same facts on both sides; the tools read the `premise` fence. **Check each gate line against the state the unit finds and the one it leaves:** a check of a rule a later unit closes cannot pass yet.
 
-**Run independent units in waves.** Units with no dependency form a wave and run in parallel by default, each in its own worktree; units in one wave may change the same files. Run units in sequence only when one receives what another leaves ready, a command its gate needs included. The coordinator integrates the wave: a clean integration needs only the wave's gate. Send a hand-resolved conflict to a reviewer as the resolution diff, judged against both briefs. See [conversation-run.md](conversation-run.md) for mechanics.
+**Run independent units in waves.** Units with no dependency form a wave and run in parallel by default, each in its own worktree; units in one wave may change the same files. Run units in sequence only when one receives what another leaves ready, a command its gate needs included. The coordinator integrates the wave: a clean integration needs only the wave's gate. See [conversation-run.md](conversation-run.md) for mechanics.
 
 ## 3. Plan state
 
