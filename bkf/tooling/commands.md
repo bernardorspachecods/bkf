@@ -394,8 +394,10 @@ workflow runs the environment command from that tag.
 `bkf launch` opens an interactive agent session in tmux with a composed prompt.
 The skills start their sessions through it; it can also be run by hand.
 
-When a session is launched from a tmux pane with a prompt, the launch appends a
-reply paragraph so the session can answer its caller with `bkf send`. Without a prompt, or with `--handoff`, nothing is added.
+A launched session talks to the user, not to the session that opened it: a reply line added by
+default was read as an order, and sessions reported to their caller instead of the user.
+`--reply-to-caller`, only when the user asked the two sessions to talk, ends the prompt with how to
+answer the caller's pane with `bkf send`.
 `--handoff` says the new session continues the caller's task, so the caller's pane closes. A handoff from a repository's main checkout gets its own branch and worktree; from a linked worktree it continues the work in progress there. Only a Claude Code caller in tmux is closed: nothing must close a shell the user typed into, nor a Codex or agy session.
 
 A declared preparation of the session folder runs in the window before the agent starts; text

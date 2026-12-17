@@ -530,10 +530,24 @@ class LaunchTests(unittest.TestCase):
         self.assertIsNone(session_tmux.pane_of_window("@7", runner=runner(session_tmux.Result(1, "", "no"))))
         self.assertIsNone(session_tmux.pane_of_window("@7", runner=runner(session_tmux.Result(0, "\n", ""))))
 
-    def test_inside_tmux_the_prompt_gets_the_reply_line_in_a_new_file(self) -> None:
-        prompt = self.write("user.md", "Do the thing\n\n")
+    def test_inside_tmux_the_prompt_gets_no_reply_line_unless_asked(self) -> None:
+        prompt = self.write("user.md", "Do the thing\n")
         with patch.dict(os.environ, {"TMUX": "/tmp/s,1,0", "TMUX_PANE": "%7"}):
             status, _, error = self.launch("claude", "--dir", str(self.plain), "--prompt-file", prompt)
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(self.command(), f'{HAND} "$(cat {shlex.quote(prompt)})"')
+
+    def test_reply_to_caller_cannot_go_with_handoff(self) -> None:
+        status, _, error = self.launch("claude", "--dir", str(self.plain), "--handoff", "--model", "opus",
+                                       "--reply-to-caller")
+        self.assertEqual(status, 2)
+        self.assertIn("--reply-to-caller cannot go with --handoff", error)
+
+    def test_inside_tmux_reply_to_caller_adds_the_reply_line_in_a_new_file(self) -> None:
+        prompt = self.write("user.md", "Do the thing\n\n")
+        with patch.dict(os.environ, {"TMUX": "/tmp/s,1,0", "TMUX_PANE": "%7"}):
+            status, _, error = self.launch("claude", "--dir", str(self.plain), "--prompt-file", prompt,
+                                           "--reply-to-caller")
         self.assertEqual((status, error), (0, ""))
         path = self.command().split("$(cat ", 1)[1][:-2]
         self.assertTrue(path.startswith(str(self.tempdir)), path)
@@ -547,7 +561,7 @@ class LaunchTests(unittest.TestCase):
     def test_inside_tmux_the_reply_line_follows_the_composed_prompt(self) -> None:
         with patch.dict(os.environ, {"TMUX": "/tmp/s,1,0", "TMUX_PANE": "%7"}):
             status, _, error = self.launch("claude", "--dir", str(self.plain), "--mode", "implement",
-                                           "--title", "T", "--other", "haiku (low)")
+                                           "--title", "T", "--other", "haiku (low)", "--reply-to-caller")
         self.assertEqual((status, error), (0, ""))
         path = self.command().split("$(cat ", 1)[1][:-2]
         self.assertEqual(
@@ -559,7 +573,7 @@ class LaunchTests(unittest.TestCase):
 
     def test_inside_tmux_without_a_prompt_adds_no_line(self) -> None:
         with patch.dict(os.environ, {"TMUX": "/tmp/s,1,0", "TMUX_PANE": "%7"}):
-            status, _, _ = self.launch("claude", "--dir", str(self.plain))
+            status, _, _ = self.launch("claude", "--dir", str(self.plain), "--reply-to-caller")
         self.assertEqual(status, 0)
         self.assertEqual(self.command(), HAND)
 
@@ -567,7 +581,7 @@ class LaunchTests(unittest.TestCase):
         prompt = self.write("titled.md", "Plain title\nsecond line\n")
         with patch.dict(os.environ, {"TMUX": "/tmp/s,1,0", "TMUX_PANE": "%7"}):
             status, out, error = self.launch("claude", "--dir", str(self.repo), "--prompt-file", prompt,
-                                             "--worktree", "new", "--json")
+                                             "--worktree", "new", "--json", "--reply-to-caller")
         self.assertEqual((status, error), (0, ""))
         branch = json.loads(out)["branch"]
         self.assertIn("plain-title", branch)
