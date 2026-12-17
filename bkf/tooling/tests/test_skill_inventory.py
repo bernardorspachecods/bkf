@@ -102,6 +102,7 @@ class SkillInjectionTests(unittest.TestCase):
         stale = run_inventory(self.library, self.skills, "--check")
         self.assertEqual(stale.returncode, 1, stale.stdout + stale.stderr)
         self.assertIn("stale: sample/SKILL.md", stale.stdout)
+        self.assertIn("fix: run the same command with --write instead of --check", stale.stdout)
         run_inventory(self.library, self.skills, "--write")
         text = self.skill.read_text(encoding="utf-8")
         self.assertIn("Never skip the thing", text)

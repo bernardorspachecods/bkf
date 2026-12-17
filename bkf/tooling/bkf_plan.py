@@ -193,7 +193,7 @@ def hand_off(scope: Scope, name: str, model: str, effort: str | None, *, stay: b
                                      delete=False) as handle:
         handle.write(coordinator_prompt(name))
     arguments = ["claude", "--dir", str(scope.checkout), "--prompt-file", handle.name,
-                 "--title", f"plan {name}", "--model", model]
+                 "--title", f"plan {name}", "--model", model, "--worktree", "none"]
     if effort is not None:
         arguments += ["--effort", effort]
     if not stay:

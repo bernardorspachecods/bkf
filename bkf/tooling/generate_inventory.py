@@ -211,6 +211,7 @@ def process_bundle(root: Path, skills: Path | None, check: bool, write: bool) ->
             skills_root = skills.resolve() if skills is not None else root
             for path, _, _ in changed_skills:
                 print(f"stale: {path.relative_to(skills_root).as_posix()}")
+            print("fix: run the same command with --write instead of --check")
             return 1
         print("all BKF map inventories are up to date")
         return 0

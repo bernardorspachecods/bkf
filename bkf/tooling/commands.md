@@ -366,7 +366,7 @@ The skills start their sessions through it; it can also be run by hand.
 
 When a session is launched from a tmux pane with a prompt, the launch appends a
 reply paragraph so the session can answer its caller with `bkf send`. Without a prompt, or with `--handoff`, nothing is added.
-`--handoff` says the new session continues the caller's task, so the caller's pane closes. Only a Claude Code caller in tmux is closed: nothing must close a shell the user typed into, nor a Codex or agy session.
+`--handoff` says the new session continues the caller's task, so the caller's pane closes. A handoff from a repository's main checkout gets its own branch and worktree; from a linked worktree it continues the work in progress there. Only a Claude Code caller in tmux is closed: nothing must close a shell the user typed into, nor a Codex or agy session.
 
 A declared preparation of the session folder runs in the window before the agent starts; text
 typed into the window while it runs reaches the agent only when the agent opens, or is lost.

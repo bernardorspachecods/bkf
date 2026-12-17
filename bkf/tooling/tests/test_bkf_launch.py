@@ -353,7 +353,8 @@ class LaunchTests(unittest.TestCase):
     def test_usage_errors_exit_two_and_write_nothing(self) -> None:
         prompt = self.write("u.md", "x")
         cases = [
-            ("claude", "--dir", str(self.plain), "--worktree", "auto"),
+            ("claude", "--dir", str(self.plain), "--worktree", "later"),
+            ("claude", "--dir", str(self.plain), "--handoff"),
             ("claude", "--dir", str(self.plain), "--title", "t", "--prompt-file", prompt, "--worktree", "x"),
             ("claude", "--dir", str(self.plain), "--title", "t", "--size", "abc"),
             ("claude", "--dir", str(self.plain), "--task", "t20260101-000000-abcd"),
@@ -580,18 +581,18 @@ class LaunchTests(unittest.TestCase):
         prompt = self.write("next.md", "Continue the task\n")
         with patch.dict(os.environ, {"TMUX": "/tmp/s,1,0", "TMUX_PANE": "%7", "CLAUDECODE": "1"}):
             status, out, error = self.launch("claude", "--dir", str(self.plain), "--prompt-file", prompt,
-                                             "--handoff")
+                                             "--handoff", "--model", "opus")
         self.assertEqual((status, error), (0, ""))
         self.assertEqual(self.run_shells(), [["tmux", "run-shell", "-b", "-d", "3", "-C", "kill-pane -t %7"]])
         self.assertIn("handoff: this session closes in 3 s", out)
         self.assertIn("end your turn now, without a message", out)
-        self.assertEqual(self.command(), f'{HAND} "$(cat {shlex.quote(prompt)})"')
+        self.assertEqual(self.command(), f'{HAND} --model opus "$(cat {shlex.quote(prompt)})"')
 
     def test_handoff_outside_an_agent_session_closes_nothing_and_says_to_stop(self) -> None:
         for environment in ({"TMUX": "/tmp/s,1,0", "TMUX_PANE": "%7"}, {"CLAUDECODE": "1"}):
             with self.subTest(environment=environment), patch.dict(os.environ, environment):
                 self.sessions.calls.clear()
-                status, out, error = self.launch("claude", "--dir", str(self.plain), "--handoff")
+                status, out, error = self.launch("claude", "--dir", str(self.plain), "--handoff", "--model", "opus")
                 self.assertEqual((status, error), (0, ""))
                 self.assertEqual(self.run_shells(), [])
                 self.assertIn("this session cannot close itself", out)
@@ -599,11 +600,40 @@ class LaunchTests(unittest.TestCase):
 
     def test_handoff_json_reports_whether_the_caller_closes(self) -> None:
         with patch.dict(os.environ, {"TMUX": "/tmp/s,1,0", "TMUX_PANE": "%7", "CLAUDECODE": "1"}):
-            status, out, _ = self.launch("claude", "--dir", str(self.plain), "--handoff", "--json")
+            status, out, _ = self.launch("claude", "--dir", str(self.plain), "--handoff", "--model", "opus", "--json")
         self.assertEqual(status, 0)
         self.assertIs(json.loads(out)["caller_closes"], True)
         status, out, _ = self.launch("claude", "--dir", str(self.plain), "--json")
         self.assertIsNone(json.loads(out)["caller_closes"])
+
+    def test_handoff_without_a_model_says_to_ask_the_user(self) -> None:
+        status, _, error = self.launch("claude", "--dir", str(self.plain), "--handoff")
+        self.assertEqual(status, 2)
+        self.assertIn("--handoff needs --model", error)
+        self.assertIn("ask the user", error)
+
+    def test_handoff_from_a_main_checkout_gets_a_worktree(self) -> None:
+        status, out, error = self.launch("claude", "--dir", str(self.repo), "--title", "Next step",
+                                         "--handoff", "--model", "opus", "--json")
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(Path(json.loads(out)["worktree"]).parent, self.repo / ".claude" / "worktrees")
+
+    def test_handoff_from_a_linked_worktree_or_a_plain_folder_stays_there(self) -> None:
+        linked = self.root / "linked"
+        subprocess.run(["git", "-C", str(self.repo), "worktree", "add", "-q", "-b", "side", str(linked)], check=True)
+        for folder in (linked, self.plain):
+            with self.subTest(folder=folder):
+                status, out, error = self.launch("claude", "--dir", str(folder), "--title", "Next",
+                                                 "--handoff", "--model", "opus", "--json")
+                self.assertEqual((status, error), (0, ""))
+                self.assertIsNone(json.loads(out)["worktree"])
+                self.assertEqual(self.windows.calls[-1]["directory"], os.path.abspath(folder))
+
+    def test_explicit_none_keeps_a_handoff_in_the_main_checkout(self) -> None:
+        status, out, _ = self.launch("claude", "--dir", str(self.repo), "--title", "Next", "--handoff",
+                                     "--model", "opus", "--worktree", "none", "--json")
+        self.assertEqual(status, 0)
+        self.assertIsNone(json.loads(out)["worktree"])
 
     def test_without_handoff_the_caller_is_never_closed(self) -> None:
         with patch.dict(os.environ, {"TMUX": "/tmp/s,1,0", "TMUX_PANE": "%7", "CLAUDECODE": "1"}):

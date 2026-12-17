@@ -10,8 +10,8 @@ This skill owns skill packaging, invocation, and resource boundaries.
 ### Invocation
 
 - **Model-invoked:** set neither marker. The description is always available for automatic selection, and the user can still invoke the skill by name.
-- **User-invoked:** set both `disable-model-invocation: true` in `SKILL.md` (Claude Code: the skill runs only through `/name`) and `policy.allow_implicit_invocation: false` in `agents/openai.yaml` (Codex). Use this when the workflow should run only when the human explicitly asks for it.
-- **Exception:** a skill that a hook or another skill tells an agent to follow stays model-invoked, so it sets only the Codex marker. Add it to `AGENT_INVOKED_SKILLS` in `bkf/tooling/skill_catalog_common.py` with the reference that makes it agent-invoked; `bkf skills --check` enforces the pairing.
+- **User-invoked:** set `disable-model-invocation: true` in `SKILL.md`, and `bkf skills` names the Codex marker that pairs with it. Use this when the workflow should run only when the human explicitly asks for it.
+- **Exception:** a skill that a hook or another skill tells an agent to follow stays model-invoked and sets only the Codex marker; `bkf skills` says what else it needs.
 
 ### Frontmatter and description
 
@@ -39,7 +39,7 @@ Choose the file structure from the work the skill must guide:
 
 ### Skills that share a module
 
-A rule that several skills need lives once in `agent-skills/modules/`. A module that every run of the skill needs, and that is short, is better injected than linked: an agent that is only told to read a file may not. Write `<!-- inject: ../../modules/name.md -->` on a line of its own where the text belongs; [`bkf skills`](../../../bkf/tooling/commands.md#bkf-skills) reports the block stale when the module changes and `bkf skills --write` fills it (frontmatter left out, headings one level lower) and regenerates the skill catalog. Link a module instead when only some uses of the skill need it, or when it is long. A role guide inside a skill (`roles/`) injects with the same line, with the path relative to the guide.
+A rule that several skills need lives once in `agent-skills/modules/`. A module that every run of the skill needs, and that is short, is better injected than linked: an agent that is only told to read a file may not. Write `<!-- inject: ../../modules/name.md -->` on a line of its own where the text belongs, then run [`bkf skills --write`](../../../bkf/tooling/commands.md#bkf-skills). Link a module instead when only some uses of the skill need it, or when it is long. A role guide inside a skill (`roles/`) injects with the same line, with the path relative to the guide.
 
 ### Bundled scripts
 
@@ -53,7 +53,3 @@ instructions that describe them.
 ### Changing a skill that misbehaves
 
 Do not edit it in the middle of the task it misbehaved in. Record the problem and fix the skill as its own change, so the edit is reviewed on its own.
-
-### Before publishing
-
-Verify that `bkf skills` passes.

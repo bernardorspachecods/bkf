@@ -22,7 +22,7 @@ import session_worktree
 
 
 AGENTS = ("claude", "codex", "agy")
-WORKTREE_MODES = ("none", "new")
+WORKTREE_MODES = ("none", "new", "auto")
 MODE_PREFIXES = {"free": "", "implement": "w: ", "talk": "t: "}
 ROLES = ("implementer", "reviewer")
 TITLE_LIMIT = 80
@@ -53,7 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dir", required=True, metavar="D", help="the folder the session works in")
     parser.add_argument("--prompt-file", dest="prompt_file", metavar="F",
                         help="the first message, read from F (or - for standard input)")
-    parser.add_argument("--model", metavar="M")
+    parser.add_argument("--model", metavar="M", help="required with --handoff")
     parser.add_argument("--effort", metavar="E")
     parser.add_argument("--name", metavar="N", help="claude only: the session name")
     parser.add_argument("--permission-mode", dest="permission_mode", metavar="P", help="claude only")
@@ -67,7 +67,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--delegated", action="store_true", help="set BKF_DELEGATED=1 in the window")
     parser.add_argument("--title", metavar="T", help="the window name and the worktree's name")
     parser.add_argument("--worktree", choices=WORKTREE_MODES,
-                        help="new: a git worktree of --dir's repository for the session; none (default): the --dir folder")
+                        help="new: a git worktree of --dir's repository for the session; none: the --dir folder; "
+                             "auto: new when --dir is a repository's main checkout, else none "
+                             "(default: auto with --handoff, none without)")
     parser.add_argument("--size", type=_size, metavar="COLSxROWS", help="the size of a new tmux session")
     parser.add_argument("--no-attach", dest="no_attach", action="store_true", help="do not attach a terminal")
     parser.add_argument("--json", action="store_true", help="print one JSON object instead of the lines")
@@ -96,6 +98,8 @@ def _check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
         return
     if args.role is not None and args.other is None:
         parser.error("--role needs --other")
+    if args.handoff and args.model is None:
+        parser.error("--handoff needs --model: use the model the user named, or ask the user which one")
     if args.agent is None:
         parser.error("an agent is required: claude, codex or agy")
     if args.agent != "claude":
@@ -146,7 +150,7 @@ def _launch(args: argparse.Namespace) -> int:
     store = bkf_store.store_dir()
 
     worktree: dict[str, Any] | None = None
-    if args.worktree == "new":
+    if _worktree_mode(args, directory) == "new":
         worktree = _worktree(directory, _title(args, prompt_text))
     session_dir = worktree["path"] if worktree else directory
 
@@ -247,6 +251,14 @@ def _window_name(args: argparse.Namespace) -> str | None:
     if args.window:
         return args.window
     return _one_line(args.title or "") or None
+
+
+def _worktree_mode(args: argparse.Namespace, directory: str) -> str:
+    mode = args.worktree or ("auto" if args.handoff else "none")
+    if mode != "auto":
+        return mode
+    main = bkf_store.git_repo(directory)
+    return "new" if main is not None and main == bkf_store.checkout_root(directory) else "none"
 
 
 def _worktree(directory: str, title: str) -> dict[str, Any]:
