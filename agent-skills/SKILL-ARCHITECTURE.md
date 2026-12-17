@@ -22,7 +22,7 @@ It contains only package metadata and supported runtime metadata derived from th
 | [repo-maintenance](skills/repo-maintenance/SKILL.md) | Use when your change makes a repository's document false or you are about to add to one, when organizing, restructuring or pruning them, or when writing or revising a document that other agents will act on, mostly under BKF. |  |
 | [retrieval-chat-audit](skills/retrieval-chat-audit/SKILL.md) | Report what repository material an agent inspected during a task, what it contributed, and where retrieval was inefficient. Use only when the user explicitly asks for a read or retrieval audit; do not add reports to ordinary task responses. | yes |
 | [session-export](skills/session-export/SKILL.md) | Export chosen Claude Code or Codex sessions to readable files with what the chat itself does not show (tokens per turn, models, what woke each turn, messages between sessions), to analyze how skills and instructions behave. Use only when the user asks to export or analyze specific sessions; do not use to summarize a conversation or to export sessions on your own initiative. | yes |
-| [session-review](skills/session-review/SKILL.md) | Find the costliest recent Claude Code sessions and name up to 3 problems in each, with evidence and a fix. Use only when the user asks what wasted tokens or went wrong in their recent sessions. Do not use to export a session's data (use session-export) or to audit what one task read (use retrieval-chat-audit). | yes |
+| [session-review](skills/session-review/SKILL.md) | Read the recent Claude Code sessions with the most failure signals and name up to 3 problems in each, with evidence and a fix. Use only when the user asks what wasted tokens or went wrong in their recent sessions. Do not use to export a session's data (use session-export) or to audit what one task read (use retrieval-chat-audit). | yes |
 | [skill-authoring](skills/skill-authoring/SKILL.md) | Create and maintain agent skills. |  |
 | [software-factory](skills/software-factory/SKILL.md) | Apply the software factory library to the current repository: see what it lacks for agents to work and verify on their own, agree where to start, clean an area, prune its documents, and report what the library missed. Use only when the user invokes it. | yes |
 | [unslop](skills/unslop/SKILL.md) | Cut AI tells from any writing. | yes |
@@ -181,12 +181,12 @@ It contains only package metadata and supported runtime metadata derived from th
 
 ## session-review
 
-- Description: Find the costliest recent Claude Code sessions and name up to 3 problems in each, with evidence and a fix. Use only when the user asks what wasted tokens or went wrong in their recent sessions. Do not use to export a session's data (use session-export) or to audit what one task read (use retrieval-chat-audit).
+- Description: Read the recent Claude Code sessions with the most failure signals and name up to 3 problems in each, with evidence and a fix. Use only when the user asks what wasted tokens or went wrong in their recent sessions. Do not use to export a session's data (use session-export) or to audit what one task read (use retrieval-chat-audit).
 - Package: [`agent-skills/skills/session-review`](skills/session-review/SKILL.md)
 - Runtime metadata: `present`
 - Supported UI metadata:
   - `display_name`: Session Review
-  - `short_description`: Find the costliest Claude Code sessions and why they cost
+  - `short_description`: Read the Claude Code sessions with the most failure signals
 - Runtime policy: `explicit invocation required`
 
 ## skill-authoring

@@ -38,6 +38,7 @@ tags: [bkf, tooling, installation, validation, map-inventory]
 | Give one session more context before automatic compaction | [bkf context](#bkf-context) |
 | Send a message into another agent session's tmux pane, as if the user typed it | [bkf send](#bkf-send) |
 | Delete merged branches and their clean worktrees, after a preview | [bkf prune](#bkf-prune) |
+| Archive Claude Code sessions and typed prompts | [bkf insights](#bkf-insights) |
 
 ## Install
 
@@ -504,3 +505,28 @@ A squash- or rebase-merged branch counts as merged only when `gh` confirms its t
 `bkf hand` starts Claude Code with the BKF harness; [bkfhand](/bkfhand/bkfhand) is the minimal
 entry point. See [bkfhand's design](/bkfhand/design.md) for why this harness exists and what it
 gives up. Claude Code's feature flags stay on because Remote Control needs them.
+
+## bkf insights
+
+`bkf insights` exists to turn Claude Code sessions into evidence of where the agents and the human
+lose time, so the harness is changed from what happened instead of from memory. Its database lives
+at `store_dir()/insights/insights.duckdb`. Its design, the stages still to build and what was
+refused are in [insights.md](/bkf/tooling/insights.md).
+
+- Transcripts never enter a repository: the database and the reports stay in the store, and only
+  `bkf insights ingest` reads Claude Code transcript files (`--root`, default `~/.claude`) and Codex
+  rollout files (`--codex-root`, default `~/.codex`), the latter stored with `source = 'codex'`. Every
+  other step works from the database.
+- `bkf insights signals` computes failure signals (interrupts, rejections, corrections, error loops
+  and others) for every ingested session and stores them as scores, replacing the previous run. The
+  scores table keeps the shape of Langfuse scores (name, value, source, version, evidence), so they
+  can move there without a conversion. `bkf insights flagged` lists the sessions with the
+  most signals, filtered by `--project` and `--days`.
+- `bkf insights repeats` embeds the typed prompts and stores, as one kept clustering run, the groups
+  of prompts that say the same thing across at least `--min-sessions` sessions.
+- `bkf insights report` writes a markdown report to `store_dir()/insights/reports/<date>.md` and
+  prints its path; `bkf insights run` runs ingest, signals, repeats and report in that order. The
+  report separates sessions in which Bernardo typed (interactive) from those agents ran alone, so
+  the rates of human-facing signals are not diluted by agent runs; guard denials and error loops,
+  which concern agents, are also rated over all sessions. The report holds counts and prompt text
+  clipped to a few lines as examples, never tool inputs or results.

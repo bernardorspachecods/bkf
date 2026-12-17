@@ -44,6 +44,11 @@ class StateDirMixin:
         patcher = mock.patch.object(pane_state, "STATE_DIR", self.root / "panes")
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.store = self.root / "state"
+        self.store.mkdir()
+        store = mock.patch.object(bkf_send.bkf_store, "store_dir", lambda environ=None: self.store)
+        store.start()
+        self.addCleanup(store.stop)
 
 
 class ArgumentTests(StateDirMixin, unittest.TestCase):

@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Rank Claude Code sessions by consumption and digest one of them.
+"""Digest one Claude Code session into a trail an agent can judge.
 
 Standard library only. Reads the session records under a projects folder and
 prints Markdown. It never writes or changes anything, and it calls no model.
 
-  session_review.py rank [--days N] [--top N] [--project TEXT] [--root DIR]
   session_review.py digest SESSION_ID [--max-chars N] [--root DIR]
 """
 
@@ -13,13 +12,10 @@ import hashlib
 import json
 import re
 import sys
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 DEFAULT_ROOT = Path.home() / ".claude" / "projects"
-DEFAULT_DAYS = 14
-DEFAULT_TOP = 10
 DEFAULT_MAX_CHARS = 28000
 
 LONG_CONTEXT_TOKENS = 200_000
@@ -54,10 +50,6 @@ LABELED_ORIGINS = {
     "auto-continuation": "AUTO-CONTINUATION",
 }
 ARG_KEYS = ("command", "file_path", "pattern", "path", "url", "query", "description", "prompt")
-WEIGHT_NOTE = (
-    "Weight is input-token equivalents (input 1, cache write 5 min 1.25, cache write 1 h 2, "
-    "cache read 0.1, output 5): not money, and not adjusted for the price of a model."
-)
 
 
 WAIT_TOOLS = ("Monitor", "ScheduleWakeup")
@@ -124,9 +116,6 @@ class Session:
     sid: str
     main: Path | None = None
     subs: list = field(default_factory=list)
-
-    def files(self):
-        return ([self.main] if self.main else []) + list(self.subs)
 
 
 @dataclass
@@ -531,17 +520,6 @@ def load_session(session, keep_trail=False):
     return Loaded(session, main, subs, meta)
 
 
-def load_selected(root, days, project, now):
-    cutoff = now - days * 86400
-    chosen = []
-    for session in discover(root).values():
-        if project and project.lower() not in session.project.lower():
-            continue
-        if any(path.stat().st_mtime >= cutoff for path in session.files()):
-            chosen.append(load_session(session))
-    return chosen
-
-
 def signals(loaded):
     scans = loaded.scans
     over = [
@@ -618,53 +596,6 @@ def signals(loaded):
         ),
         Signal("user-messages", True, str(typed), []),
     ]
-
-
-def signal_cell(items):
-    shown = ["%s %s" % (s.name, s.value) for s in items if s.shown]
-    return "; ".join(shown) if shown else "-"
-
-
-def render_rank(loaded, days, top):
-    total = sum(l.weight for l in loaded)
-    files = sum(len(l.scans) for l in loaded)
-    bad = sum(l.bad_lines for l in loaded)
-    ordered = sorted(loaded, key=lambda l: (-l.weight, l.session.sid))
-    summary = "Read %d sessions (%d files) changed in the last %d days; total weight %s M" % (
-        len(loaded), files, days, fmt_m(total))
-    if bad:
-        summary += "; %d unparseable lines skipped" % bad
-    summary += "; waits %s of the weight, repeated waits %s" % (
-        pct(sum(l.wait_weight for l in loaded), total),
-        pct(sum(l.repeated_weight for l in loaded), total),
-    )
-    summary += "; showing the top %d." % min(top, len(ordered))
-    lines = [
-        summary,
-        WEIGHT_NOTE,
-        "",
-        "| Session | Project | Title | Weight (M) | % of total | Requests | % from subagents "
-        "| First context | Peak context | Signals |",
-        "|---|---|---|---|---|---|---|---|---|---|",
-    ]
-    for l in ordered[:top]:
-        title = clip(l.title.replace("|", "/"), TITLE_CHARS)
-        lines.append(
-            "| %s | %s | %s | %s | %s | %d | %s | %s | %s | %s |"
-            % (
-                l.session.sid,
-                l.session.project,
-                title,
-                fmt_m(l.weight),
-                pct(l.weight, total),
-                l.requests,
-                pct(l.sub_weight, l.weight),
-                fmt_tokens(l.first),
-                fmt_tokens(l.peak),
-                signal_cell(signals(l)),
-            )
-        )
-    return "\n".join(lines) + "\n"
 
 
 def _event_line(event, context):
@@ -888,22 +819,13 @@ def positive(value):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    rank = commands.add_parser("rank", help="table of sessions, costliest first")
-    rank.add_argument("--days", type=positive, default=DEFAULT_DAYS)
-    rank.add_argument("--top", type=positive, default=DEFAULT_TOP)
-    rank.add_argument("--project")
-    rank.add_argument("--root", type=Path, default=DEFAULT_ROOT)
     show = commands.add_parser("digest", help="one session in at most N characters")
     show.add_argument("session")
     show.add_argument("--max-chars", type=positive, default=DEFAULT_MAX_CHARS)
     show.add_argument("--root", type=Path, default=DEFAULT_ROOT)
     args = parser.parse_args(argv)
     try:
-        if args.command == "rank":
-            loaded = load_selected(args.root, args.days, args.project, time.time())
-            sys.stdout.write(render_rank(loaded, args.days, args.top))
-        else:
-            sys.stdout.write(digest(args.root, args.session, args.max_chars))
+        sys.stdout.write(digest(args.root, args.session, args.max_chars))
     except SessionError as exc:
         print("session_review: %s" % exc, file=sys.stderr)
         return 2

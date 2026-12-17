@@ -16,6 +16,7 @@ from typing import Any
 import bkf_store
 import context_hook
 import pane_state
+import sent_log
 import session_prepare
 import session_tmux
 import session_worktree
@@ -187,6 +188,9 @@ def _launch(args: argparse.Namespace) -> int:
         directory=session_dir, command=command, window_name=_window_name(args), environment=environment,
         repo=bkf_store.repo_identity(directory), size=args.size, attach=not args.no_attach,
     )
+
+    if prompt is not None:
+        sent_log.record("launch", prompt, store)
 
     closes = _close_caller(pane) if args.handoff else None
     if args.json:

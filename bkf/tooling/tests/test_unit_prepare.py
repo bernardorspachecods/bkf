@@ -326,6 +326,7 @@ class PrepareCliTests(unittest.TestCase):
             ],
             cwd=str(TOOLING_DIR), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             start_new_session=True,
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
         )
         self.addCleanup(_stop_process, process)
         self.assertTrue(_wait_until(lambda: _read_pid(child_file) is not None), "the command did not start")

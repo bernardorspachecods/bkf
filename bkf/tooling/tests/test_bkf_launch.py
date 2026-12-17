@@ -58,7 +58,7 @@ def make_declared_repo(path: Path, text: str) -> None:
 def store_files(store: Path) -> list[Path]:
     if not store.exists():
         return []
-    return sorted(path for path in store.rglob("*") if path.is_file() and path.name != ".lock")
+    return sorted(path for path in store.rglob("*") if path.is_file() and path.name not in (".lock", "sent-prompts.jsonl"))
 
 
 def group_gone(group: int) -> bool:

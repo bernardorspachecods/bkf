@@ -35,6 +35,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 | --- | --- |
 | What the repository's bkf.json declares to the bkf tools, which sections exist and who owns each contract, and how a section changes. This document owns the file; the others link to it. | [bkf-json.md](/bkf/tooling/bkf-json.md) |
 | Explains why each bkf command exists and the rules it enforces. Usage, options, exit statuses and output are in `bkf help` and the code; the format rules are owned by the specification and profiles. | [commands.md](/bkf/tooling/commands.md) |
+| Owns the design of bkf insights, the archive and analysis of Claude Code sessions: why it replaces reading a few costly sessions, the contracts every later stage builds on, the stages still to build and what was refused. Usage is in bkf help; why the command exists is in commands.md. | [insights.md](/bkf/tooling/insights.md) |
 <!-- BKF:GENERATED-MEMBER-INVENTORY:END -->
 
 ## Artifact references
@@ -57,6 +58,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [bkf_comments.py](/bkf/tooling/bkf_comments.py) — Open it when changing `bkf comments` behavior.
 - [bkf_upgrade.py](/bkf/tooling/bkf_upgrade.py) — Open it when changing bundle upgrades.
 - [bkf_relink.py](/bkf/tooling/bkf_relink.py) — Open it when changing `bkf relink` behavior.
+- [sent_log.py](/bkf/tooling/sent_log.py) — Open to change the log of prompts that `bkf send` and `bkf launch` delivered.
 - [bkf_send.py](/bkf/tooling/bkf_send.py) — Open to change how `bkf send` checks a target pane and delivers a message.
 - [generate_skill_catalog.py](/bkf/tooling/generate_skill_catalog.py) — Open it when changing skill catalog generation.
 - [validate_skill_catalog.py](/bkf/tooling/validate_skill_catalog.py) — Open it when changing skill catalog validation.
@@ -79,6 +81,10 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [check_rule.txt](/bkf/tooling/check_rule.txt) — Open it when changing the `bkf check` orientation rule.
 - [landing_rule.txt](/bkf/tooling/landing_rule.txt) — Open it when changing the branch landing rule.
 - [document_rule.txt](/bkf/tooling/document_rule.txt) — Open it when changing the document orientation rule.
+- [insights_store.py](/bkf/tooling/insights_store.py) — Open it when changing the insights schema, how transcripts are read, or what a project is.
+- [insights_signals.py](/bkf/tooling/insights_signals.py) — Open it when a failure signal counts the wrong thing or a session is flagged wrongly.
+- [insights_repeats.py](/bkf/tooling/insights_repeats.py) — Open it when repeated prompts are grouped wrongly.
+- [insights_report.py](/bkf/tooling/insights_report.py) — Open it when changing what `bkf insights report` shows or how it counts sessions, prompts and clusters.
 - [agent_modes.py](/bkf/tooling/agent_modes.py) — Open it when changing prompt prefix behavior or git operation blocks.
 - [bkf_cli.py](/bkf/tooling/bkf_cli.py) — Open it when adding or changing command dispatch.
 - [pyproject.toml](/bkf/tooling/pyproject.toml) — Open it when changing the package install or command entry point.
