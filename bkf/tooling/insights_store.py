@@ -49,11 +49,30 @@ COLUMNS = {
         ("value", "DOUBLE"), ("source", "VARCHAR NOT NULL CHECK (source IN ('signal','human','judge'))"),
         ("version", "INTEGER"), ("evidence", "VARCHAR"), ("created_at", "VARCHAR"),
     ],
+    "prompt_vectors": [
+        ("text_sha256", "VARCHAR"), ("model", "VARCHAR"), ("vector", "FLOAT[]"),
+    ],
+    "cluster_runs": [
+        ("run_id", "INTEGER"), ("created_at", "VARCHAR"), ("model", "VARCHAR"),
+        ("threshold", "DOUBLE"), ("min_sessions", "INTEGER"), ("prompts", "INTEGER"),
+    ],
+    "clusters": [
+        ("run_id", "INTEGER"), ("cluster_id", "INTEGER"), ("prompts", "INTEGER"),
+        ("sessions", "INTEGER"), ("projects", "INTEGER"), ("first_ts", "VARCHAR"),
+        ("last_ts", "VARCHAR"),
+    ],
+    "cluster_members": [
+        ("run_id", "INTEGER"), ("cluster_id", "INTEGER"), ("session_id", "VARCHAR"),
+        ("ts", "VARCHAR"), ("similarity", "DOUBLE"),
+    ],
 }
 UNIQUE_INDEXES = {
     "sessions": ("session_id", "agent_id"),
     "typed_prompts": ("session_id", "ts", "text"),
     "scores": ("session_id", "agent_id", "name", "source", "version"),
+    "prompt_vectors": ("text_sha256", "model"),
+    "cluster_runs": ("run_id",),
+    "clusters": ("run_id", "cluster_id"),
 }
 SOURCES_PK = "path"
 TOKEN_FIELDS = (
@@ -381,7 +400,7 @@ def ingest_history(con, path):
 def ingest(con, root):
     root = Path(root).expanduser()
     files_read = skipped = bad_total = 0
-    counts = {table: 0 for table in COLUMNS if table not in ("sources", "scores")}
+    counts = {table: 0 for table in COLUMNS if table in ("sessions", "messages", "tool_calls", "typed_prompts")}
     for path in sorted((root / "projects").glob("**/*.jsonl")):
         stat = path.stat()
         known = con.execute("SELECT size, mtime FROM sources WHERE path = ?", [str(path)]).fetchone()

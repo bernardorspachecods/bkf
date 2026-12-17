@@ -415,3 +415,8 @@ gives up. Claude Code's feature flags stay on because Remote Control needs them.
 
 `bkf insights` exists to build an archive for later analysis. Its database lives at
 `store_dir()/insights/insights.duckdb`; only `bkf insights ingest` reads Claude Code transcripts.
+`bkf insights signals` computes failure signals (interrupts, rejections, corrections, error loops and
+others) for every ingested session from the database alone and stores them as scores, replacing the
+previous run. `bkf insights flagged` lists the sessions with the most signals, filtered by `--project`
+and `--days`.
+`bkf insights repeats` embeds the typed prompts and stores, as one kept clustering run, the groups of prompts that say the same thing across at least `--min-sessions` sessions.

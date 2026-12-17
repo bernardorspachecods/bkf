@@ -32,7 +32,9 @@ bkf = "bkf_cli:main"
 [tool.setuptools]
 py-modules = [
     "bkf_insights",
+    "insights_signals",
     "insights_store",
+    "insights_repeats",
     "agent_modes",
     "audit",
     "background_limit",
