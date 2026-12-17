@@ -357,16 +357,66 @@ release; run it in your own terminal. The workflow trusted signing key must
 match the release key fingerprint; the key lives in the Secure Enclave and
 requires Touch ID, so a process on this Mac cannot approve a release on its own.
 
-The repository calls the reusable workflow for a push of a release tag. The
-workflow runs the environment command from that tag.
+Every check runs in the job that receives the secrets, before any step that reads
+them: a re-run of failed jobs reuses the outputs of the jobs it does not re-run, so
+a check in another job would not run again.
+
+The signature protects the secrets only if each environment's Infisical identity
+accepts tokens from this workflow alone. Use one identity per environment, with
+access to that environment only, bound to these claims:
+
+| Claim | Value |
+| --- | --- |
+| `iss` | `https://token.actions.githubusercontent.com` |
+| `aud` | `https://github.com/<owner>` |
+| `sub` | `repo:<owner>/<repository>:ref:refs/tags/release/<environment>/*`; a customized subject, or GitHub's subject format with owner and repository IDs, changes the prefix |
+| `job_workflow_ref` | `bernardorspachecods/bkf/.github/workflows/release.yml@<the full commit SHA the repository pins>` |
+| `run_attempt` | `1` |
+
+Bound only by `sub`, an identity accepts any workflow that runs for a release tag,
+and that workflow can skip the checks. Bind `job_workflow_ref` exactly, with no
+glob: a pattern also accepts commits outside bkf's own history. Changing the pinned
+SHA needs the same change in every identity. The release job prints the values its
+own token carries.
+
+A release `release/<environment>/<stamp>` of a commit succeeded when GitHub's run
+history has a push run of that tag at that commit whose first attempt completed with
+success, that calls bkf's `release.yml` at the same commit SHA as the release that
+checks it, and whose jobs all succeeded, one of them bkf's job, named
+`<caller job> / release`. Only signed release tags count: annotated, named after
+their ref, with a valid signature. Promotion (`after` in
+[bkf.json](/bkf/tooling/bkf-json.md)) and the summary read it.
+
+`bkf release` asks the run history with the user's own `gh` before the `y`. A
+promotion without `gh` is refused; a release without `after` still works, and its
+summary says that the success was not checked. The release job asks again with its
+own token, which is why the job needs `actions: read`.
+
+Refused alternative: a record ref that CI pushes after a success. Anyone who can
+push can create a ref, and no push can write the run history. Accepted limit:
+whoever can push can delete a signed release tag and push it again within the hour
+the workflow accepts it, and the same approved release then runs again.
+
+The repository calls the reusable workflow for a push of a release tag, from one
+workflow per environment, triggered by that environment's release tags and passing
+that environment's `identity-id`. The reusable workflow runs the environment
+command from that tag. Each environment's workflow holds only the job that calls
+`release.yml`: a skipped job blocks every promotion, so a conditional job,
+such as a failure notice, goes in a workflow of its own, for example on
+`workflow_run`. The calling job grants `contents: write`, `id-token: write` and
+`actions: read`, and every environment's workflow pins the same bkf commit SHA.
+Bumping the pin also needs `actions: read` in the calling job: GitHub refuses to
+start a called workflow whose job asks for a permission the caller does not grant.
 
 ## bkf launch
 
 `bkf launch` opens an interactive agent session in tmux with a composed prompt.
 The skills start their sessions through it; it can also be run by hand.
 
-When a session is launched from a tmux pane with a prompt, the launch appends a
-reply paragraph so the session can answer its caller with `bkf send`. Without a prompt, or with `--handoff`, nothing is added.
+A launched session talks to the user, not to the session that opened it: a reply line added by
+default was read as an order, and sessions reported to their caller instead of the user.
+`--reply-to-caller`, only when the user asked the two sessions to talk, ends the prompt with how to
+answer the caller's pane with `bkf send`.
 `--handoff` says the new session continues the caller's task, so the caller's pane closes. A handoff from a repository's main checkout gets its own branch and worktree; from a linked worktree it continues the work in progress there. Only a Claude Code caller in tmux is closed: nothing must close a shell the user typed into, nor a Codex or agy session.
 
 A declared preparation of the session folder runs in the window before the agent starts; text

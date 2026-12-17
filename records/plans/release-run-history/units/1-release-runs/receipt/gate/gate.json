@@ -1,0 +1,1 @@
+{"cwd": "/Users/bernardopacheco/.plan-runs/bkf/release-run-history/units/1-release-runs/worktree", "timeout": 900.0, "commands": [{"command": "bkf check --fast", "exit_code": 0, "timed_out": false, "seconds": 589.269320374995, "log": "gate-1.log"}], "red": 0}

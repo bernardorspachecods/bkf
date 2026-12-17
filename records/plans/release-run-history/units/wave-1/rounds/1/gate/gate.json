@@ -1,0 +1,1 @@
+{"cwd": "/Users/bernardopacheco/bkf/.claude/worktrees/release-gh-check-d261", "timeout": 900.0, "commands": [{"command": "bkf check --fast", "exit_code": 0, "timed_out": false, "seconds": 825.1842409159872, "log": "gate-1.log"}], "red": 0}

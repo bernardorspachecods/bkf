@@ -1,0 +1,4 @@
+2026-12-17T14:15:16	3-release-ci	ALLOWED exit=0 552s	gate
+2026-12-17T14:26:16	3-release-ci	ALLOWED exit=1 633s	gate
+2026-12-17T14:41:31	3-release-ci	ALLOWED exit=1 900s	gate
+2026-12-17T14:53:07	3-release-ci	ALLOWED exit=0 686s	gate

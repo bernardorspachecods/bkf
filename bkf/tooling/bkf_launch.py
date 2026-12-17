@@ -37,6 +37,7 @@ SIZE = re.compile(r"([1-9][0-9]*)x([1-9][0-9]*)")
 LAUNCH_ONLY = (
     "agent", "prompt_file", "model", "effort", "name", "permission_mode", "remote_control", "window",
     "delegated", "title", "worktree", "no_attach", "size", "json", "mode", "role", "other", "handoff",
+    "reply_to_caller",
 )
 
 
@@ -76,6 +77,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--json", action="store_true", help="print one JSON object instead of the lines")
     parser.add_argument("--handoff", action="store_true",
                         help="the new session continues this one's task: close the calling agent session")
+    parser.add_argument("--reply-to-caller", dest="reply_to_caller", action="store_true",
+                        help="end the prompt with how to answer this pane with bkf send; only when the user "
+                             "asked the two sessions to talk, since otherwise the new session talks to the user")
     parser.add_argument("--session-name", dest="session_name", action="store_true",
                         help="print the tmux session where --dir's repository has windows open (else its own session) and launch nothing")
     return parser
@@ -99,6 +103,8 @@ def _check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
         return
     if args.role is not None and args.other is None:
         parser.error("--role needs --other")
+    if args.handoff and args.reply_to_caller:
+        parser.error("--reply-to-caller cannot go with --handoff: the calling session closes")
     if args.handoff and args.model is None:
         parser.error("--handoff needs --model: use the model the user named, or ask the user which one")
     if args.agent is None:
@@ -145,8 +151,8 @@ def _launch(args: argparse.Namespace) -> int:
     composed = _compose(args, prompt_text) if _composing(args) else None
     pane = pane_state.current_pane(os.environ)
     prompt = composed if composed is not None else prompt_text
-    reply = pane is not None and not args.handoff
-    if reply and prompt is not None:
+    reply = args.reply_to_caller and pane is not None and prompt is not None
+    if reply:
         prompt = _with_reply_line(prompt, pane[2])
     store = bkf_store.store_dir()
 
