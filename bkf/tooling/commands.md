@@ -419,7 +419,9 @@ at `store_dir()/insights/insights.duckdb`. Its design, the stages still to build
 refused are in [insights.md](/bkf/tooling/insights.md).
 
 - Transcripts never enter a repository: the database and the reports stay in the store, and only
-  `bkf insights ingest` reads Claude Code transcript files. Every other step works from the database.
+  `bkf insights ingest` reads Claude Code transcript files (`--root`, default `~/.claude`) and Codex
+  rollout files (`--codex-root`, default `~/.codex`), the latter stored with `source = 'codex'`. Every
+  other step works from the database.
 - `bkf insights signals` computes failure signals (interrupts, rejections, corrections, error loops
   and others) for every ingested session and stores them as scores, replacing the previous run. The
   scores table keeps the shape of Langfuse scores (name, value, source, version, evidence), so they

@@ -9,7 +9,9 @@ import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
+import bkf_store
 import pane_state
+import sent_log
 import session_tmux
 from session_tmux import Runner, default_runner
 
@@ -122,6 +124,7 @@ def send(
     if sender is not None and sender[1] == pane.server_pid:
         text += f"\n\nIf a reply is needed: bkf send --to {sender[2]} - (the text on standard input)"
     _paste(pane.pane_id, text, environ, runner)
+    sent_log.record("send", text, bkf_store.store_dir(environ))
     return pane.pane_id
 
 

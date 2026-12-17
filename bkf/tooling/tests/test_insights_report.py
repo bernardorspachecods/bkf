@@ -30,8 +30,13 @@ def section(text, title):
     return text[start:end if end >= 0 else len(text)]
 
 
-def rows_of(text, title):
-    lines = [l for l in section(text, title).splitlines() if l.startswith("|")]
+def rows_of(text, title, kind="Human signals"):
+    body = section(text, title)
+    if kind:
+        start = body.index(f"### {kind}\n")
+        end = body.find("\n### ", start + 1)
+        body = body[start:end if end >= 0 else len(body)]
+    lines = [l for l in body.splitlines() if l.startswith("|")]
     headers = cells(lines[0])
     return [dict(zip(headers, cells(l))) for l in lines[2:]]
 
@@ -110,6 +115,7 @@ class ReportTests(unittest.TestCase):
         self.con.execute("INSERT INTO clusters VALUES (2, 1, 5, 4, 3, 'a', 'b'), (2, 2, 2, 2, 2, 'a', 'b')")
 
     def build(self, **options):
+        options.setdefault("min_sessions", 1)
         return insights_report.build(self.con, "/db/insights.duckdb", now=NOW, **options)
 
     def test_header(self):
@@ -125,53 +131,116 @@ class ReportTests(unittest.TestCase):
         self.assertIn("Excluded projects containing: probe", head)
 
     def test_projects_counts_and_rates(self):
-        rows = {r["project"]: r for r in rows_of(self.build(exclude=["probe"]), "Projects")}
-        self.assertEqual(set(rows), {ALPHA, BETA})
-        alpha = rows[ALPHA]
-        self.assertEqual(
-            [alpha[k] for k in ("sessions", "interactive", "prompts", "subagents")], ["3", "2", "5", "3"])
+        text = self.build(exclude=["probe"])
+        human = {r["project"]: r for r in rows_of(text, "Projects")}
+        agent = {r["project"]: r for r in rows_of(text, "Projects", "Agent signals")}
+        self.assertEqual(set(human), {"alpha", "beta"})
+        alpha = human["alpha"]
+        self.assertEqual([alpha[k] for k in ("sessions", "interactive", "prompts")], ["3", "2", "5"])
         self.assertEqual(alpha["interrupts/10i"], "15.0")
         self.assertEqual(alpha["corrections/10i"], "5.0")
         self.assertEqual(alpha["go_aheads/10i"], "5.0")
-        self.assertEqual(alpha["guard_denials/10i"], "5.0")
-        self.assertEqual(alpha["error_loops/10i"], "0.0")
-        self.assertEqual(alpha["guard_denials/10s"], "13.3")
-        self.assertEqual(alpha["error_loops/10s"], "3.3")
-        beta = rows[BETA]
-        self.assertEqual([beta[k] for k in ("sessions", "interactive", "prompts", "subagents")], ["2", "1", "5", "0"])
-        self.assertEqual(beta["interrupts/10i"], "0.0")
-        self.assertEqual(beta["guard_denials/10s"], "0.0")
+        self.assertEqual(alpha["not_understood/10i"], "0.0")
+        self.assertEqual(alpha["user_rejections/10i"], "0.0")
+        self.assertNotIn("guard_denials/10i", alpha)
+        self.assertEqual(agent["alpha"]["subagents"], "3")
+        self.assertEqual(agent["alpha"]["guard_denials/10s"], "13.3")
+        self.assertEqual(agent["alpha"]["error_loops/10s"], "3.3")
+        self.assertEqual(agent["alpha"]["rereads/10s"], "0.0")
+        self.assertEqual(agent["alpha"]["compactions/10s"], "0.0")
+        self.assertNotIn("interrupts/10s", agent["alpha"])
+        self.assertEqual([human["beta"][k] for k in ("sessions", "interactive", "prompts")], ["2", "1", "5"])
+        self.assertEqual(human["beta"]["interrupts/10i"], "0.0")
+        self.assertEqual((agent["beta"]["subagents"], agent["beta"]["guard_denials/10s"]), ("0", "0.0"))
 
     def test_rate_is_dash_without_interactive_sessions(self):
         self.con.execute("DELETE FROM typed_prompts WHERE project = ?", [BETA])
-        rows = {r["project"]: r for r in rows_of(self.build(exclude=["probe"]), "Projects")}
-        self.assertEqual(rows[BETA]["interactive"], "0")
-        self.assertEqual(rows[BETA]["interrupts/10i"], "-")
-        self.assertEqual(rows[BETA]["guard_denials/10s"], "0.0")
+        text = self.build(exclude=["probe"])
+        rows = {r["project"]: r for r in rows_of(text, "Projects")}
+        self.assertEqual(rows["beta"]["interactive"], "0")
+        self.assertEqual(rows["beta"]["interrupts/10i"], "-")
+        agent = {r["project"]: r for r in rows_of(text, "Projects", "Agent signals")}
+        self.assertEqual(agent["beta"]["guard_denials/10s"], "0.0")
 
     def test_days_bound_sessions_and_prompts(self):
         rows = {r["project"]: r for r in rows_of(self.build(exclude=["probe"], days=30), "Projects")}
-        self.assertEqual(set(rows), {ALPHA})
-        self.assertEqual([rows[ALPHA][k] for k in ("sessions", "interactive", "prompts")], ["2", "1", "3"])
+        self.assertEqual(set(rows), {"alpha"})
+        self.assertEqual([rows["alpha"][k] for k in ("sessions", "interactive", "prompts")], ["2", "1", "3"])
         wide = {r["project"]: r for r in rows_of(self.build(exclude=["probe"], days=365), "Projects")}
-        self.assertEqual(wide[ALPHA]["sessions"], "4")
-        self.assertEqual(wide[ALPHA]["prompts"], "6")
+        self.assertEqual(wide["alpha"]["sessions"], "4")
+        self.assertEqual(wide["alpha"]["prompts"], "6")
 
-    def test_split_gives_two_rows_per_project(self):
-        rows = rows_of(self.build(exclude=["probe"], split=date(2026, 6, 1)), "Projects")
-        by_key = {(r["project"], r["period"]): r for r in rows}
-        self.assertEqual(set(by_key), {(ALPHA, "before"), (ALPHA, "from"), (BETA, "before")})
-        before, after = by_key[(ALPHA, "before")], by_key[(ALPHA, "from")]
-        self.assertEqual([before[k] for k in ("sessions", "interactive", "prompts", "subagents")], ["1", "1", "2", "2"])
-        self.assertEqual([after[k] for k in ("sessions", "interactive", "prompts", "subagents")], ["2", "1", "3", "1"])
+    def test_split_gives_two_rows_per_project_in_both_tables(self):
+        text = self.build(exclude=["probe"], split=date(2026, 6, 1))
+        human = {(r["project"], r["period"]): r for r in rows_of(text, "Projects")}
+        agent = {(r["project"], r["period"]): r for r in rows_of(text, "Projects", "Agent signals")}
+        keys = {("alpha", "before"), ("alpha", "from"), ("beta", "before")}
+        self.assertEqual((set(human), set(agent)), (keys, keys))
+        before, after = human[("alpha", "before")], human[("alpha", "from")]
+        self.assertEqual([before[k] for k in ("sessions", "interactive", "prompts")], ["1", "1", "2"])
+        self.assertEqual([after[k] for k in ("sessions", "interactive", "prompts")], ["2", "1", "3"])
         self.assertEqual(before["interrupts/10i"], "20.0")
         self.assertEqual(after["interrupts/10i"], "10.0")
-        self.assertEqual(after["guard_denials/10s"], "15.0")
+        self.assertEqual(agent[("alpha", "before")]["subagents"], "2")
+        self.assertEqual(agent[("alpha", "from")]["subagents"], "1")
+        self.assertEqual(agent[("alpha", "from")]["guard_denials/10s"], "15.0")
         self.assertIn("Split at: 2026-06-01", self.build(split=date(2026, 6, 1)))
+
+    def test_without_split_there_is_no_period_column(self):
+        text = self.build(exclude=["probe"])
+        for kind in ("Human signals", "Agent signals"):
+            self.assertNotIn("period", rows_of(text, "Projects", kind)[0])
+
+    def add_projects(self, *paths, sessions=1):
+        for path in paths:
+            for n in range(sessions):
+                self.session(f"{path}-{n}", path, "2026-06-12T10:00:00Z")
+
+    def test_projects_are_named_by_last_folder_and_by_two_on_collision(self):
+        self.add_projects("/a/shared", "/b/shared")
+        names = {r["project"] for r in rows_of(self.build(exclude=["probe"]), "Projects")}
+        self.assertEqual(names, {"alpha", "beta", "a/shared", "b/shared"})
+        self.assertNotIn("/w/", self.build(exclude=["probe"]).split("\n## ", 1)[1])
+
+    def test_small_projects_fold_into_one_row_with_their_count(self):
+        self.add_projects("/x/one", "/x/two", "/x/three")
+        text = self.build(exclude=["probe"], min_sessions=3)
+        for kind in ("Human signals", "Agent signals"):
+            rows = {r["project"]: r for r in rows_of(text, "Projects", kind)}
+            self.assertEqual(set(rows), {"alpha", "(other: 4 projects)"})
+        other = {r["project"]: r for r in rows_of(text, "Projects")}["(other: 4 projects)"]
+        self.assertEqual((other["sessions"], other["prompts"]), ("5", "5"))
+        self.assertEqual(rows_of(text, "Projects")[-1]["project"], "(other: 4 projects)")
+        self.assertNotIn("beta", section(text, "Projects"))
+
+    def test_other_sections_list_folded_projects_as_other(self):
+        text = self.build(exclude=["probe"], min_sessions=3)
+        self.assertEqual(set(rows_of(text, "Projects")[i]["project"] for i in (0, 1)),
+                         {"alpha", "(other: 1 projects)"})
+        repeated = section(text, "Repeated prompts")
+        self.assertIn("### alpha", repeated)
+        self.assertIn("### (other)", repeated)
+        self.assertNotIn("### beta", repeated)
+        go = section(text, "Go-aheads and slash commands").split("### Slash commands")[0]
+        self.assertIn("(other) 1, alpha 1", go)
+
+    def test_prompt_counts_for_the_project_of_its_session(self):
+        self.prompt("a2", "/elsewhere/stray", "2026-06-10T10:04:00+00:00", "one more")
+        self.prompt("ghost", "/elsewhere/stray", "2026-06-10T10:05:00+00:00", "unarchived")
+        rows = {r["project"]: r for r in rows_of(self.build(exclude=["probe"], min_sessions=0), "Projects")}
+        self.assertEqual(rows["alpha"]["prompts"], "6")
+        self.assertEqual(rows["stray"]["prompts"], "1")
+        self.assertEqual(rows["stray"]["sessions"], "0")
+
+    def test_prompt_of_an_excluded_session_project_is_dropped(self):
+        self.prompt("p1", "/w/alpha", "2026-05-07T10:03:00+00:00", "misfiled")
+        text = self.build(exclude=["probe"])
+        self.assertNotIn("misfiled", text)
+        self.assertEqual({r["project"]: r for r in rows_of(text, "Projects")}["alpha"]["prompts"], "5")
 
     def test_exclusion_drops_projects_everywhere(self):
         everything = self.build()
-        self.assertIn(PROBE, everything)
+        self.assertIn("probe-run", everything)
         text = self.build(exclude=["probe"])
         self.assertNotIn("probe", text.split("\n## ", 1)[1].lower())
 
@@ -191,10 +260,10 @@ class ReportTests(unittest.TestCase):
     def test_repeated_prompts_per_project(self):
         repeated = section(self.build(exclude=["probe"]), "Repeated prompts")
         by_project = dict(part.split("\n", 1) for part in repeated.split("\n### ")[1:])
-        self.assertEqual(set(by_project), {ALPHA, BETA})
-        alpha = [l for l in by_project[ALPHA].splitlines() if l.startswith("- ")]
+        self.assertEqual(set(by_project), {"alpha", "beta"})
+        alpha = [l for l in by_project["alpha"].splitlines() if l.startswith("- ")]
         self.assertEqual(alpha, ["- 2 sessions, 3 prompts, 1 projects, 2026-05-01 to 2026-06-10"])
-        beta = [l for l in by_project[BETA].splitlines() if l.startswith("- ")]
+        beta = [l for l in by_project["beta"].splitlines() if l.startswith("- ")]
         self.assertEqual(beta, [
             "- 1 sessions, 1 prompts, 1 projects, 2026-05-05 to 2026-05-05",
             "- 1 sessions, 1 prompts, 1 projects, 2026-05-05 to 2026-05-05",
@@ -208,7 +277,7 @@ class ReportTests(unittest.TestCase):
             self.con.execute("INSERT INTO cluster_members VALUES (2, ?, 'b2', ?, 0.5)",
                              [cluster, f"2026-05-06T10:00:0{cluster % 10}+00:00"])
             self.prompt("b2", BETA, f"2026-05-06T10:00:0{cluster % 10}+00:00", f"gamma prompt {cluster}")
-        beta = section(self.build(exclude=["probe"]), "Repeated prompts").split(f"### {BETA}")[1]
+        beta = section(self.build(exclude=["probe"]), "Repeated prompts").split("### beta")[1]
         self.assertEqual(len([l for l in beta.splitlines() if l.startswith("- ")]), 5)
 
     def test_example_is_clipped_to_200_characters_on_one_line(self):
@@ -229,14 +298,14 @@ class ReportTests(unittest.TestCase):
         commands = section(text, "Go-aheads and slash commands")
         go, slash = commands.split("### Slash commands")
         go_rows = [cells(l) for l in go.splitlines() if l.startswith("|")][2:]
-        self.assertEqual(go_rows, [["yes", "2", f"{ALPHA} 1, {BETA} 1"]])
+        self.assertEqual(go_rows, [["yes", "2", "alpha 1, beta 1"]])
         slash_rows = [cells(l) for l in slash.splitlines() if l.startswith("|")][2:]
         self.assertEqual(slash_rows, [
-            ["/review", "2", f"{ALPHA} 1, {BETA} 1"], ["/clear", "1", f"{BETA} 1"]])
+            ["/review", "2", "alpha 1, beta 1"], ["/clear", "1", "beta 1"]])
         self.assertNotIn("/Users", commands)
         wide = [cells(l) for l in section(self.build(days=365, exclude=["probe"]), "Go-aheads and slash commands")
                 .split("### Slash commands")[0].splitlines() if l.startswith("|")][2:]
-        self.assertEqual(wide, [["yes", "3", f"{ALPHA} 2, {BETA} 1"]])
+        self.assertEqual(wide, [["yes", "3", "alpha 2, beta 1"]])
 
     def test_flagged_sessions_honor_top_days_and_exclusion(self):
         flagged = section(self.build(exclude=["probe"]), "Flagged sessions")
@@ -299,7 +368,8 @@ class RunTests(unittest.TestCase):
                     mock.patch.object(insights_repeats, "embed_texts", embed), \
                     contextlib.redirect_stdout(out):
                 status = bkf_insights.main(
-                    ["run", "--root", str(root), "--db", str(db), "--split", recent.date().isoformat()])
+                    ["run", "--root", str(root), "--codex-root", str(root / "codex"), "--db", str(db),
+                     "--split", recent.date().isoformat(), "--min-sessions", "1"])
             self.assertEqual(status, 0)
             printed = Path(out.getvalue().strip().splitlines()[-1])
             self.assertEqual(printed.parent, state / "insights" / "reports")
@@ -309,7 +379,7 @@ class RunTests(unittest.TestCase):
         row = rows_of(text, "Projects")[0]
         self.assertEqual(
             (row["project"], row["period"], row["sessions"], row["interactive"], row["prompts"]),
-            ("/w/alpha", "from", "3", "3", "3"))
+            ("alpha", "from", "3", "3", "3"))
         self.assertEqual(row["interrupts/10i"], "10.0")
         self.assertIn("- 3 sessions, 3 prompts, 1 projects", section(text, "Repeated prompts"))
         self.assertIn("alpha please fix the build", section(text, "Repeated prompts"))

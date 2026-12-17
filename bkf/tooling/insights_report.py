@@ -12,7 +12,10 @@ import insights_store
 CLIP = 200
 EXAMPLES = 3
 PER_PROJECT_CLUSTERS = 5
-AGENT_SIGNALS = ("guard_denials", "error_loops")
+HUMAN_SIGNALS = ("go_aheads", "corrections", "not_understood", "interrupts", "user_rejections")
+AGENT_SIGNALS = ("guard_denials", "error_loops", "rereads", "compactions")
+OTHER = "(other)"
+UNKNOWN = "(unknown)"
 SLASH_COMMAND = re.compile(r"^/[\w:.-]+$")
 
 
@@ -45,12 +48,24 @@ def _rate(total, sessions):
     return f"{total * 10 / sessions:.1f}" if sessions else "-"
 
 
+def _short_names(projects):
+    def tail(project, depth):
+        parts = [p for p in project.split("/") if p]
+        return "/".join(parts[-depth:]) if parts else UNKNOWN
+
+    firsts = Counter(tail(p, 1) for p in projects)
+    return {p: tail(p, 2 if firsts[tail(p, 1)] > 1 else 1) for p in projects}
+
+
 class _Data:
-    def __init__(self, con, cutoff, split, exclude):
+    def __init__(self, con, cutoff, split, exclude, min_sessions):
         self.split = split
+        self.exclude = exclude
+        self.min_sessions = min_sessions
         main = con.execute(
             "SELECT session_id, project, started_at, ended_at FROM sessions WHERE agent_id = ''"
         ).fetchall()
+        self.session_project = {sid: project or "" for sid, project, _s, _e in main}
         self.sessions = [
             (sid, project or "", started, ended) for sid, project, started, ended in main
             if started and started >= cutoff and not _excluded(project, exclude)
@@ -66,14 +81,26 @@ class _Data:
             "GROUP BY session_id, name", [insights_signals.SIGNALS_VERSION],
         ).fetchall():
             self.scores.setdefault(sid, {})[name] = value
-        self.signal_names = sorted({n for per in self.scores.values() for n in per})
-        self.prompts = [
-            (ts, project or "", session_id, text)
-            for ts, project, session_id, text in con.execute(
-                "SELECT ts, project, session_id, text FROM typed_prompts ORDER BY ts, session_id, text"
-            ).fetchall()
-            if ts >= cutoff and not _excluded(project, exclude)
-        ]
+        self.prompts = []
+        for ts, project, session_id, text in con.execute(
+            "SELECT ts, project, session_id, text FROM typed_prompts ORDER BY ts, session_id, text"
+        ).fetchall():
+            project = self.project_of(session_id, project)
+            if ts >= cutoff and not _excluded(project, exclude):
+                self.prompts.append((ts, project, session_id, text))
+        per_project = Counter(s[1] for s in self.sessions)
+        known = set(per_project) | {p[1] for p in self.prompts}
+        self.folded = {p for p in known if per_project[p] < min_sessions}
+        self.names = _short_names(sorted(known - self.folded))
+
+    def project_of(self, session_id, own_project):
+        return self.session_project.get(session_id, own_project or "")
+
+    def excluded(self, project):
+        return _excluded(project, self.exclude)
+
+    def label(self, project):
+        return self.names.get(project, OTHER)
 
     def period(self, stamp):
         if not self.split:
@@ -85,44 +112,55 @@ def _project_rows(data):
     groups = {}
 
     def group(project, period):
-        return groups.setdefault((project, period), {
-            "sessions": [], "prompts": 0,
-        })
+        key = (OTHER, period) if project in data.folded else (data.label(project), period)
+        return groups.setdefault(key, {"sessions": [], "prompts": 0})
 
     for sid, project, started, _ended in data.sessions:
         group(project, data.period(started))["sessions"].append(sid)
     for ts, project, _sid, _text in data.prompts:
         group(project, data.period(ts))["prompts"] += 1
     rows = []
-    for (project, period), g in sorted(groups.items()):
+    for (name, period), g in sorted(groups.items(), key=lambda kv: (kv[0][0] == OTHER, kv[0])):
         ids = g["sessions"]
         interactive = [s for s in ids if s in data.interactive]
-        row = [project or "(unknown)"]
-        if data.split:
-            row.append(period)
-        row += [len(ids), len(interactive), g["prompts"], sum(data.subagents.get(s, 0) for s in ids)]
-        for name in data.signal_names:
-            row.append(_rate(sum(data.scores.get(s, {}).get(name, 0) for s in interactive), len(interactive)))
-        for name in AGENT_SIGNALS:
-            row.append(_rate(sum(data.scores.get(s, {}).get(name, 0) for s in ids), len(ids)))
-        rows.append(row)
+        rows.append({
+            "project": f"(other: {len(data.folded)} projects)" if name == OTHER else name,
+            "period": period, "sessions": len(ids), "interactive": len(interactive),
+            "prompts": g["prompts"], "subagents": sum(data.subagents.get(s, 0) for s in ids),
+            **{f"{n}/10i": _rate(sum(data.scores.get(s, {}).get(n, 0) for s in interactive), len(interactive))
+               for n in HUMAN_SIGNALS},
+            **{f"{n}/10s": _rate(sum(data.scores.get(s, {}).get(n, 0) for s in ids), len(ids))
+               for n in AGENT_SIGNALS},
+        })
     return rows
 
 
 def _projects_section(data):
-    headers = ["project"] + (["period"] if data.split else [])
-    headers += ["sessions", "interactive", "prompts", "subagents"]
-    headers += [f"{n}/10i" for n in data.signal_names] + [f"{n}/10s" for n in AGENT_SIGNALS]
     rows = _project_rows(data)
+    lead = ["project"] + (["period"] if data.split else [])
+
+    def table(columns):
+        return _table(lead + columns, [[r[c] for c in lead + columns] for r in rows])
+
+    human = ["sessions", "interactive", "prompts"] + [f"{n}/10i" for n in HUMAN_SIGNALS]
+    agent = ["sessions", "subagents"] + [f"{n}/10s" for n in AGENT_SIGNALS]
     legend = (
-        "Main transcripts only. `interactive` sessions are those with typed prompts. "
-        "`/10i` is the signal rate per 10 interactive sessions, counting only their signals; "
-        "`/10s` is the rate per 10 sessions of any kind, subagent signals included."
+        "Main transcripts only; projects are named by their last folder. "
+        f"Projects with fewer than {data.min_sessions} sessions in the period are folded into one row. "
+        "`interactive` sessions are those with typed prompts. A typed prompt counts for the project "
+        "of its session."
     )
     if data.split:
         legend += f" `before` is earlier than {data.split}, `from` is that date or later."
-    body = _table(headers, rows) if rows else "None."
-    return f"## Projects\n\n{legend}\n\n{body}"
+    if not rows:
+        return f"## Projects\n\n{legend}\n\nNone."
+    return "\n".join([
+        "## Projects", "", legend, "",
+        "### Human signals", "",
+        "Rate per 10 interactive sessions, counting only their signals.", "", table(human), "",
+        "### Agent signals", "",
+        "Rate per 10 sessions of any kind, subagent signals included.", "", table(agent),
+    ])
 
 
 def _one_text_per_member(members):
@@ -132,7 +170,7 @@ def _one_text_per_member(members):
     return list(kept.values())
 
 
-def _members(con, cutoff, exclude):
+def _members(con, cutoff, data):
     run = con.execute("SELECT max(run_id) FROM cluster_runs").fetchone()[0]
     if run is None:
         return None, []
@@ -142,7 +180,8 @@ def _members(con, cutoff, exclude):
         "WHERE m.run_id = ? ORDER BY m.cluster_id, m.session_id, m.ts, p.text", [run],
     ).fetchall()
     in_scope = (Member(*row) for row in rows)
-    in_scope = (m for m in in_scope if m.ts >= cutoff and not _excluded(m.project, exclude))
+    in_scope = (m._replace(project=data.project_of(m.session_id, m.project)) for m in in_scope)
+    in_scope = (m for m in in_scope if m.ts >= cutoff and not data.excluded(m.project))
     return run, _one_text_per_member(in_scope)
 
 
@@ -173,8 +212,8 @@ def _cluster_lines(clusters):
     return lines
 
 
-def _repeats_section(con, cutoff, exclude, top):
-    run, members = _members(con, cutoff, exclude)
+def _repeats_section(con, cutoff, data, top):
+    run, members = _members(con, cutoff, data)
     if run is None:
         return "## Repeated prompts\n\nNo clustering run yet: run `bkf insights repeats`."
     info = con.execute(
@@ -190,17 +229,17 @@ def _repeats_section(con, cutoff, exclude, top):
     lines += _cluster_lines(clusters) or ["None."]
     by_project = {}
     for m in members:
-        by_project.setdefault(m.project, []).append(m)
-    for project in sorted(by_project):
-        lines += ["", f"### {project or '(unknown)'}", ""]
+        by_project.setdefault(data.label(m.project), []).append(m)
+    for project in sorted(by_project, key=lambda p: (p == OTHER, p)):
+        lines += ["", f"### {project}", ""]
         lines += _cluster_lines(_summaries(by_project[project])[:PER_PROJECT_CLUSTERS])
     return "\n".join(lines)
 
 
-def _counts_by_project(items):
+def _counts_by_project(items, data):
     per_key = {}
     for key, project in items:
-        per_key.setdefault(key, Counter())[project or "(unknown)"] += 1
+        per_key.setdefault(key, Counter())[data.label(project)] += 1
     rows = []
     for key, counts in per_key.items():
         detail = ", ".join(f"{p} {n}" for p, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
@@ -219,9 +258,9 @@ def _commands_section(data, top):
             slash.append((words[0], project))
     headers = ["prompt", "count", "per project"]
     parts = ["## Go-aheads and slash commands", "", "### Go-aheads", ""]
-    parts.append(_table(headers, _counts_by_project(go)[:top]) if go else "None.")
+    parts.append(_table(headers, _counts_by_project(go, data)[:top]) if go else "None.")
     parts += ["", "### Slash commands", ""]
-    parts.append(_table(["command", "count", "per project"], _counts_by_project(slash)[:top]) if slash else "None.")
+    parts.append(_table(["command", "count", "per project"], _counts_by_project(slash, data)[:top]) if slash else "None.")
     return "\n".join(parts)
 
 
@@ -263,15 +302,15 @@ def _header(con, db_path, data, days, split, exclude, now):
     return "\n".join(lines)
 
 
-def build(con, db_path, days=90, split=None, exclude=(), top=30, now=None):
+def build(con, db_path, days=90, split=None, exclude=(), top=30, min_sessions=5, now=None):
     now = now or datetime.now(timezone.utc)
     cutoff = (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S")
     split = split.isoformat() if isinstance(split, date) else split
-    data = _Data(con, cutoff, split, tuple(exclude))
+    data = _Data(con, cutoff, split, tuple(exclude), min_sessions)
     sections = [
         _header(con, db_path, data, days, split, tuple(exclude), now),
         _projects_section(data),
-        _repeats_section(con, cutoff, tuple(exclude), top),
+        _repeats_section(con, cutoff, data, top),
         _commands_section(data, top),
         _flagged_section(con, data, top),
     ]

@@ -13,6 +13,8 @@ INTERRUPT_PREFIX = "[Request interrupted by user"
 ARG_KEYS = ("command", "file_path", "pattern", "url", "description")
 INPUT_JSON_CHARS = 4000
 RESULT_HEAD_CHARS = 1000
+CODEX_ARG_CHARS = 200
+EXIT_CODE = re.compile(r"exit(?:ed with)?[ _]code\W{0,3}(-?\d+)", re.IGNORECASE)
 
 COLUMNS = {
     "sources": [
@@ -26,7 +28,7 @@ COLUMNS = {
         ("ended_at", "VARCHAR"), ("title", "VARCHAR"), ("requests", "INTEGER"),
         ("input_tokens", "BIGINT"), ("output_tokens", "BIGINT"),
         ("cache_read_tokens", "BIGINT"), ("cache_write_tokens", "BIGINT"),
-        ("compactions", "INTEGER"), ("path", "VARCHAR"),
+        ("compactions", "INTEGER"), ("path", "VARCHAR"), ("model", "VARCHAR"),
     ],
     "messages": [
         ("session_id", "VARCHAR"), ("agent_id", "VARCHAR"), ("seq", "INTEGER"),
@@ -101,6 +103,10 @@ def connect(db_path=None):
     for table, cols in COLUMNS.items():
         ddl = ", ".join(f"{name} {kind}" for name, kind in cols)
         con.execute(f"CREATE TABLE IF NOT EXISTS {table} ({ddl})")
+        have = {row[0] for row in con.execute(f"SELECT name FROM pragma_table_info('{table}')").fetchall()}
+        for name, kind in cols:
+            if name not in have:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
     con.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS sources_key ON sources({SOURCES_PK})")
     for table, key in UNIQUE_INDEXES.items():
         con.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS {table}_key ON {table}({', '.join(key)})")
@@ -110,13 +116,17 @@ CLAUDE_WORKTREE = re.compile(r"/\.claude/worktrees/[^/]+(?:/.*)?$")
 PLAN_UNIT_WORKTREE = re.compile(
     r"^(.*?)/\.plan-runs(?:-pending)?/([^/]+)/[^/]+/units/[^/]+/worktree(?:/.*)?$"
 )
+CODEX_UNIT_WORKTREE = re.compile(r"^(.*?)/\.plan-runs(?:-pending)?/([^/]+)/[^/]+/[^/]+(?:/.*)?$")
 
 
 def normalize_project(cwd, fallback=""):
     if not cwd:
         return fallback
     cwd = CLAUDE_WORKTREE.sub("", cwd)
-    return PLAN_UNIT_WORKTREE.sub(r"\1/\2", cwd)
+    claude_unit = PLAN_UNIT_WORKTREE.sub(r"\1/\2", cwd)
+    if claude_unit != cwd:
+        return claude_unit
+    return CODEX_UNIT_WORKTREE.sub(r"\1/\2", cwd)
 
 
 def renormalize_projects(con):
@@ -187,18 +197,22 @@ def read_records(path):
             bad += 1
     return records, bad
 
+def new_session(session_id, agent_id, source, path):
+    session = {name: None for name in columns("sessions")}
+    session.update(
+        session_id=session_id, agent_id=agent_id, source=source, path=str(path),
+        cwd="", git_branch="", entrypoint="", version="", title="",
+        requests=0, input_tokens=0, output_tokens=0, cache_read_tokens=0,
+        cache_write_tokens=0, compactions=0,
+    )
+    return session
+
 class _TranscriptReader:
     def __init__(self, path):
         session_id, agent_id, folder = ids_from_path(path)
         self.folder = folder
         self.path = path
-        self.session = {name: None for name in columns("sessions")}
-        self.session.update(
-            session_id=session_id, agent_id=agent_id, source="claude-code", path=str(path),
-            cwd="", git_branch="", entrypoint="", version="", title="",
-            requests=0, input_tokens=0, output_tokens=0, cache_read_tokens=0,
-            cache_write_tokens=0, compactions=0,
-        )
+        self.session = new_session(session_id, agent_id, "claude-code", path)
         self.messages = []
         self.calls = {}
         self.call_rows = []
@@ -342,6 +356,156 @@ def read_transcript(path):
         reader.read(rec)
     return reader.finish(bad)
 
+CODEX_ID = re.compile(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$")
+
+def codex_text(content):
+    if not isinstance(content, list):
+        return ""
+    parts = [b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") in ("input_text", "output_text")]
+    return "\n".join(str(p) for p in parts)
+
+def codex_output_text(output):
+    if isinstance(output, str):
+        return output
+    if isinstance(output, list):
+        return "\n".join(str(b.get("text", "")) for b in output if isinstance(b, dict))
+    return ""
+
+def codex_exit_failed(result):
+    match = EXIT_CODE.search(result)
+    return match is not None and int(match.group(1)) != 0
+
+class _CodexReader:
+    ROLE_KINDS = {"user": "prompt", "assistant": "assistant_text"}
+
+    def __init__(self, path):
+        found = CODEX_ID.search(path.stem)
+        self.path = path
+        self.session = new_session(found.group(1) if found else path.stem, "", "codex", path)
+        self.messages = []
+        self.calls = {}
+        self.call_rows = []
+        self.request_no = 0
+        self.seq = 0
+
+    def read(self, rec):
+        payload = rec.get("payload")
+        if not isinstance(payload, dict):
+            return
+        ts = rec.get("timestamp")
+        if ts:
+            self.touch(ts)
+        kind = rec.get("type")
+        if kind == "session_meta":
+            self.session_meta(payload)
+        elif kind == "turn_context":
+            self.turn_context(payload)
+        elif kind == "response_item":
+            self.response_item(payload, ts)
+        elif kind == "event_msg" and payload.get("type") == "token_count":
+            self.token_count(payload.get("info"))
+        elif kind == "compacted":
+            self.session["compactions"] += 1
+
+    def touch(self, ts):
+        if self.session["started_at"] is None or ts < self.session["started_at"]:
+            self.session["started_at"] = ts
+        self.session["ended_at"] = ts
+
+    def session_meta(self, payload):
+        if payload.get("id"):
+            self.session["session_id"] = payload["id"]
+        for column, key in (("cwd", "cwd"), ("entrypoint", "originator"), ("version", "cli_version")):
+            if payload.get(key):
+                self.session[column] = payload[key]
+        if payload.get("timestamp"):
+            self.touch(payload["timestamp"])
+
+    def turn_context(self, payload):
+        if payload.get("model"):
+            self.session["model"] = payload["model"]
+        if payload.get("cwd") and not self.session["cwd"]:
+            self.session["cwd"] = payload["cwd"]
+
+    def token_count(self, info):
+        usage = info.get("total_token_usage") if isinstance(info, dict) else None
+        if not isinstance(usage, dict):
+            return
+        self.request_no += 1
+        self.session["requests"] = self.request_no
+        for source_key, column in (
+            ("input_tokens", "input_tokens"),
+            ("cached_input_tokens", "cache_read_tokens"),
+            ("output_tokens", "output_tokens"),
+        ):
+            self.session[column] = usage.get(source_key) or 0
+
+    def next_seq(self):
+        self.seq += 1
+        return self.seq
+
+    def response_item(self, payload, ts):
+        kind = payload.get("type")
+        if kind == "message":
+            self.message(payload, ts)
+        elif kind in ("custom_tool_call", "function_call"):
+            self.tool_call(payload, ts)
+        elif kind in ("custom_tool_call_output", "function_call_output"):
+            self.tool_output(payload)
+
+    def message(self, payload, ts):
+        message_kind = self.ROLE_KINDS.get(payload.get("role"))
+        text = codex_text(payload.get("content"))
+        if message_kind is None or not text:
+            return
+        self.messages.append([
+            self.session["session_id"], "", self.next_seq(), ts, self.request_no,
+            payload["role"], message_kind, None, text,
+        ])
+
+    def tool_call(self, payload, ts):
+        call_id = payload.get("call_id")
+        if call_id in self.calls:
+            return
+        raw = payload.get("input") if payload.get("type") == "custom_tool_call" else payload.get("arguments")
+        raw = raw if isinstance(raw, str) else ""
+        row = [
+            self.session["session_id"], "", self.next_seq(), ts, self.request_no, call_id,
+            payload.get("name"), raw[:CODEX_ARG_CHARS], json.dumps(raw)[:INPUT_JSON_CHARS],
+            None, None, None, None,
+        ]
+        self.calls[call_id] = row
+        self.call_rows.append(row)
+
+    def tool_output(self, payload):
+        call = self.calls.get(payload.get("call_id"))
+        if call is None:
+            return
+        result = codex_output_text(payload.get("output"))
+        call[9] = len(result)
+        call[10] = codex_exit_failed(result)
+        call[11] = result[:RESULT_HEAD_CHARS]
+
+    def finish(self, bad_lines):
+        session = self.session
+        session["project"] = normalize_project(session["cwd"])
+        for row in self.messages + self.call_rows:
+            row[0] = session["session_id"]
+        return Transcript(
+            path=self.path,
+            session=session,
+            messages=[tuple(r) for r in self.messages],
+            tool_calls=[tuple(r) for r in self.call_rows],
+            bad_lines=bad_lines,
+        )
+
+def read_codex_transcript(path):
+    records, bad = read_records(path)
+    reader = _CodexReader(path)
+    for rec in records:
+        reader.read(rec)
+    return reader.finish(bad)
+
 def insert_rows(con, table, rows):
     if not rows:
         return
@@ -397,17 +561,21 @@ def ingest_history(con, path):
     after = con.execute("SELECT count(*) FROM typed_prompts").fetchone()[0]
     return after - before, bad
 
-def ingest(con, root):
+def ingest(con, root, codex_root=None):
     root = Path(root).expanduser()
     files_read = skipped = bad_total = 0
     counts = {table: 0 for table in COLUMNS if table in ("sessions", "messages", "tool_calls", "typed_prompts")}
-    for path in sorted((root / "projects").glob("**/*.jsonl")):
+    files = [(path, read_transcript) for path in sorted((root / "projects").glob("**/*.jsonl"))]
+    if codex_root is not None:
+        codex_files = sorted((Path(codex_root).expanduser() / "sessions").glob("**/rollout-*.jsonl"))
+        files += [(path, read_codex_transcript) for path in codex_files]
+    for path, read in files:
         stat = path.stat()
         known = con.execute("SELECT size, mtime FROM sources WHERE path = ?", [str(path)]).fetchone()
         if known == (stat.st_size, stat.st_mtime):
             skipped += 1
             continue
-        transcript = read_transcript(path)
+        transcript = read(path)
         replace_transcript(con, transcript, stat.st_size, stat.st_mtime)
         files_read += 1
         bad_total += transcript.bad_lines

@@ -57,6 +57,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [bkf_comments.py](/bkf/tooling/bkf_comments.py) — Open it when changing `bkf comments` behavior.
 - [bkf_upgrade.py](/bkf/tooling/bkf_upgrade.py) — Open it when changing bundle upgrades.
 - [bkf_relink.py](/bkf/tooling/bkf_relink.py) — Open it when changing `bkf relink` behavior.
+- [sent_log.py](/bkf/tooling/sent_log.py) — Open to change the log of prompts that `bkf send` and `bkf launch` delivered.
 - [bkf_send.py](/bkf/tooling/bkf_send.py) — Open to change how `bkf send` checks a target pane and delivers a message.
 - [generate_skill_catalog.py](/bkf/tooling/generate_skill_catalog.py) — Open it when changing skill catalog generation.
 - [validate_skill_catalog.py](/bkf/tooling/validate_skill_catalog.py) — Open it when changing skill catalog validation.
