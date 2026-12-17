@@ -268,8 +268,27 @@ jobs:
           export-type: env
       - env:
           ENVIRONMENT: ${{ steps.check.outputs.environment }}
+          BKF_RELEASE_PROMOTED_FROM: ${{ steps.check.outputs.promoted-from }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           command=$(jq -er --arg environment "$ENVIRONMENT" '.release.environments[$environment].run' bkf.json)
           bash -eo pipefail -c "$command"
+      - env:
+          TAG: ${{ steps.check.outputs.tag }}
+          VERSION: ${{ steps.check.outputs.version }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          record="refs/tags/released/${TAG#release/}"
+          object=$(git rev-parse "refs/tags/$TAG")
+          auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')
+          echo "::add-mask::$auth"
+          if ! git -c http.extraheader="AUTHORIZATION: basic $auth" push "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$object:$record"; then
+            if [[ "$VERSION" == "2" ]]; then
+              echo "::error::release: the release ran, but its record $record was not pushed" >&2
+              echo "To fix: push it with git push origin $object:$record; until then a promotion from this release is refused" >&2
+              exit 1
+            fi
+            echo "::warning::release: the release ran, but its record $record was not pushed; push it with git push origin $object:$record"
+          fi

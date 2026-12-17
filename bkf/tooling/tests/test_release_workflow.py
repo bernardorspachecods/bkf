@@ -35,6 +35,10 @@ def check_script() -> str:
     return step("check")["run"]
 
 
+def record_script() -> str:
+    return workflow()["jobs"]["release"]["steps"][-1]["run"]
+
+
 def identity_script() -> str:
     return step("identity")["run"]
 
@@ -459,6 +463,69 @@ class IdentityTests(unittest.TestCase):
         self.assertNotIn("::warning::", result.stdout)
 
 
+class RecordTests(ReleaseFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        self.script = self.root / "record.sh"
+        self.script.write_text(record_script(), encoding="utf-8")
+        self.name = self.tag_name()
+        self.sign_tag(self.name)
+        self.object = self.git_repo("rev-parse", f"refs/tags/{self.name}")
+        self.record_ref = "refs/tags/released/" + self.name[len("release/"):]
+
+    def record(self, *, version: str = "2", repository: str = "origin", token: str = "token-value") -> subprocess.CompletedProcess:
+        environment = {
+            **os.environ,
+            "TAG": self.name,
+            "VERSION": version,
+            "GITHUB_TOKEN": token,
+            "GITHUB_SERVER_URL": str(self.root),
+            "GITHUB_REPOSITORY": repository,
+        }
+        return subprocess.run(["bash", str(self.script)], cwd=self.repo, env=environment,
+                              capture_output=True, text=True)
+
+    def pushed(self) -> str:
+        return subprocess.run(["git", "-C", str(self.origin), "rev-parse", "-q", "--verify", self.record_ref],
+                              capture_output=True, text=True).stdout.strip()
+
+    def test_the_record_is_pushed_and_points_at_the_tag_object(self) -> None:
+        result = self.record()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.pushed(), self.object)
+
+    def test_a_second_run_of_the_same_tag_succeeds(self) -> None:
+        self.assertEqual(self.record().returncode, 0)
+        result = self.record()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.pushed(), self.object)
+
+    def test_a_failed_push_fails_a_version_2_run(self) -> None:
+        result = self.record(version="2", repository="missing")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"::error::release: the release ran, but its record {self.record_ref} was not pushed", result.stderr)
+        self.assertIn(f"To fix: push it with git push origin {self.object}:{self.record_ref}", result.stderr)
+
+    def test_a_failed_push_only_warns_a_version_1_run(self) -> None:
+        result = self.record(version="1", repository="missing")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"::warning::release: the release ran, but its record {self.record_ref} was not pushed; "
+                      f"push it with git push origin {self.object}:{self.record_ref}", result.stdout)
+        self.assertNotIn("::error::", result.stdout + result.stderr)
+
+    def test_the_auth_value_is_masked_and_printed_nowhere_else(self) -> None:
+        token = "token-value-123"
+        auth = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+        for repository in ("origin", "missing"):
+            result = self.record(token=token, repository=repository, version="2")
+            self.assertIn(f"::add-mask::{auth}", result.stdout.splitlines(), repository)
+            output = result.stdout + result.stderr
+            self.assertNotIn(token, output, repository)
+            for line in output.splitlines():
+                if line != f"::add-mask::{auth}":
+                    self.assertNotIn(auth, line, repository)
+
+
 class WorkflowShapeTests(unittest.TestCase):
     def test_release_is_the_only_job_with_read_and_identity_permissions(self) -> None:
         jobs = workflow()["jobs"]
@@ -533,6 +600,18 @@ class WorkflowShapeTests(unittest.TestCase):
             for step_ in job["steps"]:
                 if "uses" in step_:
                     self.assertRegex(step_["uses"], r"@[0-9a-f]{40}$", f"{name}: {step_['uses']}")
+
+    def test_the_record_step_is_last_and_runs_only_when_earlier_steps_passed(self) -> None:
+        steps = workflow()["jobs"]["release"]["steps"]
+        self.assertIn("record", record_script())
+        self.assertNotIn("if", steps[-1])
+        self.assertNotIn("continue-on-error", steps[-1])
+        self.assertEqual(steps[-1]["env"]["TAG"], "${{ steps.check.outputs.tag }}")
+
+    def test_the_run_step_receives_the_promotion_from_the_check_step(self) -> None:
+        steps = workflow()["jobs"]["release"]["steps"]
+        run_step = next(s for s in steps if "ENVIRONMENT" in s.get("env", {}))
+        self.assertEqual(run_step["env"]["BKF_RELEASE_PROMOTED_FROM"], "${{ steps.check.outputs.promoted-from }}")
 
 
 if __name__ == "__main__":
