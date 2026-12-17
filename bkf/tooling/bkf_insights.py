@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import argparse
+from datetime import date
 from pathlib import Path
 
+import insights_report
 import insights_repeats
 import insights_signals
 import insights_store
@@ -25,8 +27,19 @@ def main(argv=None):
     repeats.add_argument("--db", type=Path)
     repeats.add_argument("--threshold", type=float, default=0.80)
     repeats.add_argument("--min-sessions", type=int, default=3)
+    report = sub.add_parser("report")
+    report.add_argument("--db", type=Path)
+    report.add_argument("--days", type=int, default=90)
+    report.add_argument("--split", type=date.fromisoformat)
+    report.add_argument("--exclude", action="append", default=[])
+    report.add_argument("--top", type=int, default=30)
+    run = sub.add_parser("run")
+    run.add_argument("--root", type=Path, default=Path.home() / ".claude")
+    run.add_argument("--db", type=Path)
+    run.add_argument("--split", type=date.fromisoformat)
     args = parser.parse_args(argv)
-    con = insights_store.connect(args.db)
+    db_path = args.db if args.db is not None else insights_store.default_db_path()
+    con = insights_store.connect(db_path)
     try:
         if args.action == "ingest":
             insights_store.ingest(con, args.root)
@@ -37,6 +50,14 @@ def main(argv=None):
                 print(insights_signals.format_flagged(row))
         elif args.action == "repeats":
             insights_repeats.cluster(con, args.threshold, args.min_sessions)
+        elif args.action == "report":
+            print(insights_report.write(
+                con, db_path, days=args.days, split=args.split, exclude=args.exclude, top=args.top))
+        elif args.action == "run":
+            insights_store.ingest(con, args.root)
+            print(f"signal scores written {insights_signals.compute(con)}")
+            insights_repeats.cluster(con)
+            print(insights_report.write(con, db_path, split=args.split))
     finally:
         con.close()
     return 0

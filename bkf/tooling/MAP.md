@@ -78,6 +78,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [check_rule.txt](/bkf/tooling/check_rule.txt) — Open it when changing the `bkf check` orientation rule.
 - [landing_rule.txt](/bkf/tooling/landing_rule.txt) — Open it when changing the branch landing rule.
 - [document_rule.txt](/bkf/tooling/document_rule.txt) — Open it when changing the document orientation rule.
+- [insights_report.py](/bkf/tooling/insights_report.py) — Open it when changing what `bkf insights report` shows or how it counts sessions, prompts and clusters.
 - [agent_modes.py](/bkf/tooling/agent_modes.py) — Open it when changing prompt prefix behavior or git operation blocks.
 - [bkf_cli.py](/bkf/tooling/bkf_cli.py) — Open it when adding or changing command dispatch.
 - [pyproject.toml](/bkf/tooling/pyproject.toml) — Open it when changing the package install or command entry point.
