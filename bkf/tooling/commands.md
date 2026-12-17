@@ -38,6 +38,7 @@ tags: [bkf, tooling, installation, validation, map-inventory]
 | Give one session more context before automatic compaction | [bkf context](#bkf-context) |
 | Send a message into another agent session's tmux pane, as if the user typed it | [bkf send](#bkf-send) |
 | Delete merged branches and their clean worktrees, after a preview | [bkf prune](#bkf-prune) |
+| Archive Claude Code sessions and typed prompts | [bkf insights](#bkf-insights) |
 
 ## Install
 
@@ -409,3 +410,8 @@ A squash- or rebase-merged branch counts as merged only when `gh` confirms its t
 `bkf hand` starts Claude Code with the BKF harness; [bkfhand](/bkfhand/bkfhand) is the minimal
 entry point. See [bkfhand's design](/bkfhand/design.md) for why this harness exists and what it
 gives up. Claude Code's feature flags stay on because Remote Control needs them.
+
+## bkf insights
+
+`bkf insights` exists to build an archive for later analysis. Its database lives at
+`store_dir()/insights/insights.duckdb`; only `bkf insights ingest` reads Claude Code transcripts.

@@ -27,6 +27,12 @@ OFF_SECTIONS = {
 PASSTHROUGH = frozenset({"hand"})
 
 COMMANDS = {
+    "insights": (
+        "bkf_insights",
+        "Build a searchable archive of Claude Code sessions and typed prompts",
+        "to ingest Claude Code transcripts; only ingest reads transcript files",
+        "look up",
+    ),
     "inventory": (
         "generate_inventory",
         "Generate, check, or update map inventories",

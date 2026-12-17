@@ -14,6 +14,7 @@ dependencies = [
     "ruamel.yaml>=0.18,<0.19",
     "markdown-it-py>=3.0,<4.0",
     "jsonschema>=4.21,<5.0",
+    "duckdb>=1.1,<2",
     "tree-sitter>=0.27,<0.28",
     "tree-sitter-bash>=0.25,<0.26",
     "tree-sitter-css>=0.25,<0.26",
@@ -30,6 +31,8 @@ bkf = "bkf_cli:main"
 
 [tool.setuptools]
 py-modules = [
+    "bkf_insights",
+    "insights_store",
     "agent_modes",
     "audit",
     "background_limit",
