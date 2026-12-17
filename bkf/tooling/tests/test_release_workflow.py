@@ -39,6 +39,16 @@ def identity_script() -> str:
     return step("identity")["run"]
 
 
+def workflow_inputs() -> dict:
+    document = workflow()
+    triggers = document["on"] if "on" in document else document[True]
+    return triggers["workflow_call"]["inputs"]
+
+
+def input_default(name: str) -> str:
+    return workflow_inputs()[name]["default"]
+
+
 def stamp(hours_ago: float = 0) -> str:
     moment = datetime.now(timezone.utc) - timedelta(hours=hours_ago)
     return moment.strftime("%Y%m%dT%H%M%SZ")
@@ -105,18 +115,24 @@ class ReleaseFixture(unittest.TestCase):
         return f"release/{environment}/{stamp(hours_ago)}"
 
     def verify(self, *, ref: str | None = None, attempt: str = "1", script: Path | None = None,
-               event_commit: str | None = None) -> subprocess.CompletedProcess:
+               event_commit: str | None = None, domain: str | None = None,
+               secret_paths: str | None = None) -> subprocess.CompletedProcess:
         ref = ref or f"refs/tags/{self.tag_name()}"
         environment = {
             **os.environ,
             "GITHUB_REF": ref,
             "EVENT_COMMIT": event_commit or self.git_repo("rev-parse", f"{ref}^{{commit}}"),
             "RUN_ATTEMPT": attempt,
+            "DOMAIN": domain if domain is not None else input_default("domain"),
+            "SECRET_PATHS": secret_paths if secret_paths is not None else input_default("secret-paths"),
             "RUNNER_TEMP": str(self.runner_temp),
             "GITHUB_OUTPUT": str(self.output),
         }
         return subprocess.run(["bash", str(script or self.signers)], cwd=self.repo, env=environment,
                               capture_output=True, text=True)
+
+    def outputs(self) -> dict[str, str]:
+        return dict(line.split("=", 1) for line in self.output.read_text(encoding="utf-8").splitlines() if line)
 
     def assertRefused(self, result: subprocess.CompletedProcess, reason: str) -> None:
         self.assertNotEqual(result.returncode, 0, result.stderr)
@@ -130,7 +146,8 @@ class VerifyTests(ReleaseFixture):
         self.sign_tag(name)
         result = self.verify(ref=f"refs/tags/{name}")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.output.read_text(encoding="utf-8").strip(), "environment=production")
+        self.assertEqual(self.outputs()["environment"], "production")
+        self.assertEqual(self.outputs()["path-1"], "/")
 
     def test_an_unsigned_annotated_tag_is_refused(self) -> None:
         name = self.tag_name()
@@ -203,6 +220,56 @@ class VerifyTests(ReleaseFixture):
         shipped = self.root / "shipped.sh"
         shipped.write_text(with_signers(check_script(), ""), encoding="utf-8")
         self.assertRefused(self.verify(ref=f"refs/tags/{name}", script=shipped), "signer list")
+
+
+class SecretFolderTests(ReleaseFixture):
+    def passing(self, **inputs: str) -> subprocess.CompletedProcess:
+        name = self.tag_name()
+        self.sign_tag(name)
+        return self.verify(ref=f"refs/tags/{name}", **inputs)
+
+    def paths(self, secret_paths: str) -> list[str]:
+        result = self.passing(secret_paths=secret_paths)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return [self.outputs()[f"path-{n}"] for n in range(1, 6)]
+
+    def test_the_default_reads_only_the_root_folder(self) -> None:
+        self.assertEqual(self.paths(input_default("secret-paths")), ["/", "", "", "", ""])
+
+    def test_three_folders_keep_their_order_and_skip_blank_lines(self) -> None:
+        self.assertEqual(self.paths("\n  /a  \n\n/b/c\n   /d_e-f  \n\n"), ["/a", "/b/c", "/d_e-f", "", ""])
+
+    def test_a_relative_folder_is_refused(self) -> None:
+        self.assertRefused(self.passing(secret_paths="a/b"), "the secret folder 'a/b' is not an Infisical path")
+
+    def test_a_folder_with_dot_dot_is_refused(self) -> None:
+        self.assertRefused(self.passing(secret_paths="/a/../b"), "the secret folder '/a/../b' is not an Infisical path")
+
+    def test_a_repeated_folder_is_refused(self) -> None:
+        self.assertRefused(self.passing(secret_paths="/a\n/b\n/a"), "the secret folder '/a' is listed twice")
+
+    def test_six_folders_are_refused(self) -> None:
+        self.assertRefused(self.passing(secret_paths="/a\n/b\n/c\n/d\n/e\n/f"),
+                           "secret-paths lists 6 folders; at most 5 are read")
+
+    def test_an_empty_list_is_refused(self) -> None:
+        self.assertRefused(self.passing(secret_paths="  \n\n "), "secret-paths lists no folder")
+
+    def test_an_http_domain_is_refused(self) -> None:
+        self.assertRefused(self.passing(domain="http://app.example.com"),
+                           "the domain 'http://app.example.com' is not an https URL of an Infisical instance")
+
+    def test_a_domain_with_a_path_is_refused(self) -> None:
+        self.assertRefused(self.passing(domain="https://example.com/path"),
+                           "the domain 'https://example.com/path' is not an https URL")
+
+    def test_a_domain_with_a_space_is_refused(self) -> None:
+        self.assertRefused(self.passing(domain="https://exa mple.com"),
+                           "the domain 'https://exa mple.com' is not an https URL")
+
+    def test_a_domain_with_a_port_and_a_trailing_slash_is_accepted(self) -> None:
+        result = self.passing(domain="https://infisical.example.com:8443/")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class IdentityTests(unittest.TestCase):
@@ -292,7 +359,7 @@ class WorkflowShapeTests(unittest.TestCase):
         check = next(i for i, s in enumerate(steps) if s.get("id") == "check")
         identity = next(i for i, s in enumerate(steps) if s.get("id") == "identity")
         infisical = [i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("Infisical/")]
-        self.assertEqual(len(infisical), 1)
+        self.assertEqual(len(infisical), 5)
         self.assertLess(check, infisical[0])
         self.assertLess(identity, infisical[0])
 
@@ -303,6 +370,34 @@ class WorkflowShapeTests(unittest.TestCase):
         run_step = next(s for s in steps if "GITHUB_TOKEN" in s.get("env", {}))
         self.assertEqual(run_step["env"]["ENVIRONMENT"], "${{ steps.check.outputs.environment }}")
         self.assertEqual(run_step["env"]["GITHUB_TOKEN"], "${{ github.token }}")
+
+    def test_the_check_step_gets_the_domain_and_folders_from_inputs(self) -> None:
+        self.assertEqual(step("check")["env"]["DOMAIN"], "${{ inputs.domain }}")
+        self.assertEqual(step("check")["env"]["SECRET_PATHS"], "${{ inputs.secret-paths }}")
+
+    def test_the_inputs_default_to_the_public_instance_and_the_root_folder(self) -> None:
+        inputs = workflow_inputs()
+        self.assertEqual(inputs["domain"]["default"], "https://app.infisical.com")
+        self.assertEqual(inputs["secret-paths"]["default"], "/")
+        self.assertIs(inputs["domain"]["required"], False)
+        self.assertIs(inputs["secret-paths"]["required"], False)
+
+    def test_five_secret_steps_each_read_their_folder_after_the_checks(self) -> None:
+        steps = workflow()["jobs"]["release"]["steps"]
+        check = next(i for i, s in enumerate(steps) if s.get("id") == "check")
+        identity = next(i for i, s in enumerate(steps) if s.get("id") == "identity")
+        run = next(i for i, s in enumerate(steps) if "GITHUB_TOKEN" in s.get("env", {}))
+        secrets = [(i, s) for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("Infisical/")]
+        self.assertEqual(len(secrets), 5)
+        for n, (index, secret) in enumerate(secrets, start=1):
+            self.assertGreater(index, check)
+            self.assertGreater(index, identity)
+            self.assertLess(index, run)
+            self.assertEqual(secret["if"], f"steps.check.outputs.path-{n} != ''")
+            self.assertEqual(secret["with"]["secret-path"], f"${{{{ steps.check.outputs.path-{n} }}}}")
+            self.assertEqual(secret["with"]["domain"], "${{ inputs.domain }}")
+            self.assertNotIn("recursive", secret["with"])
+            self.assertNotIn("include-imports", secret["with"])
 
     def test_release_checks_out_full_history_without_credentials(self) -> None:
         steps = workflow()["jobs"]["release"]["steps"]

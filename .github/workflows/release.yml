@@ -11,6 +11,16 @@ on:
         description: The Infisical project that holds the secrets.
         required: true
         type: string
+      domain:
+        description: The Infisical instance that holds the secrets; https only.
+        required: false
+        type: string
+        default: https://app.infisical.com
+      secret-paths:
+        description: The Infisical folders whose secrets the release reads, one per line, at most five; not recursive. A key present in two folders takes the value of the later folder.
+        required: false
+        type: string
+        default: /
 
 jobs:
   release:
@@ -29,6 +39,8 @@ jobs:
           GITHUB_REF: ${{ github.ref }}
           EVENT_COMMIT: ${{ github.sha }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
+          DOMAIN: ${{ inputs.domain }}
+          SECRET_PATHS: ${{ inputs.secret-paths }}
         run: |
           set -euo pipefail
           fail() {
@@ -102,7 +114,39 @@ jobs:
             fail "bkf.json has no release.environments.$environment.run" "declare the release command of that environment in bkf.json, or use one that exists"
           fi
 
+          if [[ ! "$DOMAIN" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]]; then
+            fail "the domain '$DOMAIN' is not an https URL of an Infisical instance" "pass domain as https://<host>, or leave it out for https://app.infisical.com"
+          fi
+
+          # The folders the secrets are read from, in the order given; blank lines and spaces around a folder are not part of it.
+          folders=()
+          while IFS= read -r line; do
+            line="${line#"${line%%[![:space:]]*}"}"
+            line="${line%"${line##*[![:space:]]}"}"
+            if [[ -z "$line" ]]; then
+              continue
+            fi
+            if [[ ! "$line" =~ ^/([A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*)?$ ]]; then
+              fail "the secret folder '$line' is not an Infisical path" "write each folder as /name or /name/sub, one per line"
+            fi
+            for ((i = 0; i < ${#folders[@]}; i++)); do
+              if [[ "${folders[i]}" == "$line" ]]; then
+                fail "the secret folder '$line' is listed twice" "list each folder once"
+              fi
+            done
+            folders+=("$line")
+          done <<<"$SECRET_PATHS"
+          if (( ${#folders[@]} == 0 )); then
+            fail "secret-paths lists no folder" "list at least one folder, or leave the input out to read /"
+          fi
+          if (( ${#folders[@]} > 5 )); then
+            fail "secret-paths lists ${#folders[@]} folders; at most 5 are read" "list at most five folders, or move secrets with a folder import in Infisical"
+          fi
+
           echo "environment=$environment" >> "$GITHUB_OUTPUT"
+          for ((i = 0; i < 5; i++)); do
+            echo "path-$((i + 1))=${folders[i]:-}" >> "$GITHUB_OUTPUT"
+          done
       - id: identity
         run: |
           set -euo pipefail
@@ -122,12 +166,55 @@ jobs:
           if [[ ! "$job_workflow_ref" =~ @[0-9a-f]{40}$ ]]; then
             echo "::warning::release: the reusable workflow is not pinned to a commit ($job_workflow_ref); pin it to a full commit SHA and bind that exact job_workflow_ref in the Infisical identity"
           fi
-      - uses: Infisical/secrets-action@d2e351f16c6ca20d17c85e6c992e04bdeb64e87d # v1.0.18
+      - if: steps.check.outputs.path-1 != ''
+        uses: Infisical/secrets-action@d2e351f16c6ca20d17c85e6c992e04bdeb64e87d # v1.0.18
         with:
           method: oidc
           identity-id: ${{ inputs.identity-id }}
           project-id: ${{ inputs.project-id }}
+          domain: ${{ inputs.domain }}
           env-slug: ${{ steps.check.outputs.environment }}
+          secret-path: ${{ steps.check.outputs.path-1 }}
+          export-type: env
+      - if: steps.check.outputs.path-2 != ''
+        uses: Infisical/secrets-action@d2e351f16c6ca20d17c85e6c992e04bdeb64e87d # v1.0.18
+        with:
+          method: oidc
+          identity-id: ${{ inputs.identity-id }}
+          project-id: ${{ inputs.project-id }}
+          domain: ${{ inputs.domain }}
+          env-slug: ${{ steps.check.outputs.environment }}
+          secret-path: ${{ steps.check.outputs.path-2 }}
+          export-type: env
+      - if: steps.check.outputs.path-3 != ''
+        uses: Infisical/secrets-action@d2e351f16c6ca20d17c85e6c992e04bdeb64e87d # v1.0.18
+        with:
+          method: oidc
+          identity-id: ${{ inputs.identity-id }}
+          project-id: ${{ inputs.project-id }}
+          domain: ${{ inputs.domain }}
+          env-slug: ${{ steps.check.outputs.environment }}
+          secret-path: ${{ steps.check.outputs.path-3 }}
+          export-type: env
+      - if: steps.check.outputs.path-4 != ''
+        uses: Infisical/secrets-action@d2e351f16c6ca20d17c85e6c992e04bdeb64e87d # v1.0.18
+        with:
+          method: oidc
+          identity-id: ${{ inputs.identity-id }}
+          project-id: ${{ inputs.project-id }}
+          domain: ${{ inputs.domain }}
+          env-slug: ${{ steps.check.outputs.environment }}
+          secret-path: ${{ steps.check.outputs.path-4 }}
+          export-type: env
+      - if: steps.check.outputs.path-5 != ''
+        uses: Infisical/secrets-action@d2e351f16c6ca20d17c85e6c992e04bdeb64e87d # v1.0.18
+        with:
+          method: oidc
+          identity-id: ${{ inputs.identity-id }}
+          project-id: ${{ inputs.project-id }}
+          domain: ${{ inputs.domain }}
+          env-slug: ${{ steps.check.outputs.environment }}
+          secret-path: ${{ steps.check.outputs.path-5 }}
           export-type: env
       - env:
           ENVIRONMENT: ${{ steps.check.outputs.environment }}
