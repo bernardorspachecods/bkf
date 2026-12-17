@@ -5,6 +5,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import duckdb
 
@@ -64,6 +65,9 @@ class CodexIngestTests(unittest.TestCase):
         self.claude = Path(tmp.name) / "claude"
         self.codex = Path(tmp.name) / "codex"
         self.claude.mkdir()
+        patch = mock.patch.dict(os.environ, {"BKF_STATE_DIR": str(Path(tmp.name) / "state")})
+        patch.start()
+        self.addCleanup(patch.stop)
         self.con = insights_store.connect(":memory:")
         self.addCleanup(self.con.close)
 

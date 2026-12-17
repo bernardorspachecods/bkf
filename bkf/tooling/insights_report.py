@@ -71,7 +71,7 @@ class _Data:
             if started and started >= cutoff and not _excluded(project, exclude)
         ]
         self.session_ids = {s[0] for s in self.sessions}
-        self.interactive = {r[0] for r in con.execute("SELECT DISTINCT session_id FROM typed_prompts").fetchall()}
+        self.interactive = {r[0] for r in con.execute("SELECT DISTINCT session_id FROM typed_prompts WHERE sent_by IS NULL").fetchall()}
         self.subagents = dict(con.execute(
             "SELECT session_id, count(*) FROM sessions WHERE agent_id <> '' GROUP BY session_id"
         ).fetchall())
@@ -82,12 +82,17 @@ class _Data:
         ).fetchall():
             self.scores.setdefault(sid, {})[name] = value
         self.prompts = []
-        for ts, project, session_id, text in con.execute(
-            "SELECT ts, project, session_id, text FROM typed_prompts ORDER BY ts, session_id, text"
+        self.sent_count = 0
+        for ts, project, session_id, text, sent_by in con.execute(
+            "SELECT ts, project, session_id, text, sent_by FROM typed_prompts ORDER BY ts, session_id, text"
         ).fetchall():
             project = self.project_of(session_id, project)
-            if ts >= cutoff and not _excluded(project, exclude):
+            if ts < cutoff or _excluded(project, exclude):
+                continue
+            if sent_by is None:
                 self.prompts.append((ts, project, session_id, text))
+            else:
+                self.sent_count += 1
         per_project = Counter(s[1] for s in self.sessions)
         known = set(per_project) | {p[1] for p in self.prompts}
         self.folded = {p for p in known if per_project[p] < min_sessions}
@@ -292,6 +297,7 @@ def _header(con, db_path, data, days, split, exclude, now):
         f"- Period: last {days} days, from {(now - timedelta(days=days)).date().isoformat()}",
         f"- Sessions in the period: {_span(starts, ends or starts)}",
         f"- Typed prompts in the period: {_span(stamps, stamps)}",
+        f"- Prompts sent by bkf in the period: {data.sent_count}, not counted as typed",
         f"- Rows in the database: {counts}",
         "- Files with bad lines: " + ("; ".join(f"{p} ({n})" for p, n in bad) if bad else "none"),
     ]

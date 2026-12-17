@@ -32,7 +32,7 @@ def without_placeholders(text):
 
 def _prompts(con):
     rows = con.execute(
-        "SELECT session_id, ts, project, text FROM typed_prompts ORDER BY ts, session_id, text"
+        "SELECT session_id, ts, project, text FROM typed_prompts WHERE sent_by IS NULL ORDER BY ts, session_id, text"
     ).fetchall()
     prompts = []
     for session_id, ts, project, text in rows:

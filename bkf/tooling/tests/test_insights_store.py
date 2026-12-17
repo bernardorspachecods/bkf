@@ -7,6 +7,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import duckdb
+
 import insights_store
 
 
@@ -38,6 +40,10 @@ class InsightsStoreTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+        self.state = self.root / "state"
+        patch = mock.patch.dict(os.environ, {"BKF_STATE_DIR": str(self.state)})
+        patch.start()
+        self.addCleanup(patch.stop)
         self.con = insights_store.connect(":memory:")
         self.addCleanup(self.con.close)
 
@@ -204,6 +210,106 @@ class InsightsStoreTests(unittest.TestCase):
     def test_schema_has_meta_version_and_empty_scores(self):
         self.assertEqual(self.q("SELECT version FROM meta"), [(1,)])
         self.assertEqual(self.q("SELECT count(*) FROM scores"), [(0,)])
+
+    def history(self, display, pasted=None, ts=1767225600000, sid="s"):
+        return {"display": display, "pastedContents": pasted or {}, "timestamp": ts,
+                "project": "/repo", "sessionId": sid}
+
+    def full_texts(self):
+        return [r[0] for r in self.q("SELECT full_text FROM typed_prompts ORDER BY ts")]
+
+    def test_inline_pasted_content_is_expanded_and_images_keep_their_placeholder(self):
+        self.write("history.jsonl", self.history(
+            "fix [Pasted text #1 +2 lines] and [Image #2] then [Pasted text #3]",
+            {"1": {"id": 1, "type": "text", "content": "line a\nline b"},
+             "2": {"id": 2, "type": "image", "content": "AAAA"},
+             "3": {"id": "3", "type": "text", "content": "third"}}))
+        self.ingest()
+        self.assertEqual(self.full_texts(), ["fix line a\nline b and [Image #2] then third"])
+        self.assertEqual(self.q("SELECT text FROM typed_prompts"),
+                         [("fix [Pasted text #1 +2 lines] and [Image #2] then [Pasted text #3]",)])
+
+    def test_cached_pasted_content_is_read_and_a_missing_cache_file_keeps_the_placeholder(self):
+        cache = self.root / "paste-cache"
+        cache.mkdir()
+        (cache / "abc123.txt").write_text("from cache")
+        self.write("history.jsonl", self.history(
+            "a [Pasted text #1] b [Pasted text #2] c [Pasted text #3]",
+            {"1": {"id": 1, "type": "text", "contentHash": "abc123"},
+             "2": {"id": 2, "type": "text", "contentHash": "missing"},
+             "3": {"id": 3, "type": "text", "contentHash": "../history"}}))
+        self.ingest()
+        self.assertEqual(self.full_texts(), ["a from cache b [Pasted text #2] c [Pasted text #3]"])
+
+    def test_full_text_is_filled_for_rows_ingested_before_the_column_existed(self):
+        self.write("history.jsonl", self.history("x [Pasted text #1]", {"1": {"id": 1, "type": "text", "content": "y"}}))
+        self.ingest()
+        self.con.execute("UPDATE typed_prompts SET full_text = NULL")
+        self.ingest()
+        self.assertEqual(self.full_texts(), ["x y"])
+
+    def sent_log(self, *lines):
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / "sent-prompts.jsonl").write_text(jl(*lines))
+
+    def entry(self, text, kind="send"):
+        return {"ts": "2026-01-01T00:00:00Z", "sha256": insights_store.text_hash(text), "kind": kind}
+
+    def test_prompt_whose_hash_is_in_the_log_gets_sent_by(self):
+        paste = {"1": {"id": 1, "type": "text", "content": "long body"}}
+        self.write("history.jsonl",
+                   self.history("typed by me", ts=1767225600000),
+                   self.history("sent one", ts=1767225601000),
+                   self.history("pasted [Pasted text #1]", paste, ts=1767225602000),
+                   self.history("launched", ts=1767225603000))
+        self.sent_log(self.entry("sent one \n"), self.entry("pasted long body"),
+                      self.entry("launched", "launch"), "not json", {"sha256": "x", "kind": "other"})
+        out = self.ingest()
+        self.assertEqual(self.q("SELECT text, sent_by FROM typed_prompts ORDER BY ts"),
+                         [("typed by me", None), ("sent one", "send"),
+                          ("pasted [Pasted text #1]", "send"), ("launched", "launch")])
+        self.assertEqual(self.q("SELECT count(*) FROM sent_prompts"), [(3,)])
+        self.assertIn("bad lines 2", out)
+
+    def test_sent_by_is_recomputed_on_every_ingest(self):
+        self.write("history.jsonl", self.history("hello"))
+        self.ingest()
+        self.assertEqual(self.q("SELECT sent_by FROM typed_prompts"), [(None,)])
+        self.sent_log(self.entry("hello", "launch"))
+        self.ingest()
+        self.assertEqual(self.q("SELECT sent_by FROM typed_prompts"), [("launch",)])
+        self.con.execute("DELETE FROM sent_prompts")
+        self.ingest()
+        self.assertEqual(self.q("SELECT sent_by FROM typed_prompts"), [("launch",)])
+        (self.state / "sent-prompts.jsonl").unlink()
+        self.con.execute("DELETE FROM sent_prompts")
+        self.ingest()
+        self.assertEqual(self.q("SELECT sent_by FROM typed_prompts"), [(None,)])
+
+    def test_missing_log_is_normal(self):
+        self.write("history.jsonl", self.history("hello"))
+        self.assertIn("bad lines 0", self.ingest())
+        self.assertEqual(self.q("SELECT count(*) FROM sent_prompts"), [(0,)])
+
+    def test_version_1_database_gains_the_columns(self):
+        db = self.root / "old.duckdb"
+        old = duckdb.connect(str(db))
+        old.execute("CREATE TABLE meta (version INTEGER)")
+        old.execute("INSERT INTO meta VALUES (1)")
+        old.execute("CREATE TABLE typed_prompts (ts VARCHAR, project VARCHAR, session_id VARCHAR, "
+                    "text VARCHAR, pasted BOOLEAN)")
+        old.execute("INSERT INTO typed_prompts VALUES ('t', 'p', 's', 'old prompt', false)")
+        old.close()
+        con = insights_store.connect(db)
+        self.addCleanup(con.close)
+        columns = [r[0] for r in con.execute("SELECT name FROM pragma_table_info('typed_prompts')").fetchall()]
+        self.assertEqual(columns, ["ts", "project", "session_id", "text", "pasted", "full_text", "sent_by"])
+        self.assertEqual(con.execute("SELECT count(*) FROM sent_prompts").fetchone(), (0,))
+        self.sent_log(self.entry("old prompt"))
+        insights_store.ingest_sent_log(con, self.state / "sent-prompts.jsonl")
+        insights_store.recompute_sent_by(con)
+        self.assertEqual(con.execute("SELECT text, full_text, sent_by FROM typed_prompts").fetchall(),
+                         [("old prompt", None, "send")])
 
 
 if __name__ == "__main__":

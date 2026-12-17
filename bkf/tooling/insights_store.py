@@ -8,6 +8,9 @@ from pathlib import Path
 
 import duckdb
 
+from sent_log import FILE_NAME as SENT_LOG_NAME
+from sent_log import digest as text_hash
+
 SCHEMA_VERSION = 1
 INTERRUPT_PREFIX = "[Request interrupted by user"
 ARG_KEYS = ("command", "file_path", "pattern", "url", "description")
@@ -45,6 +48,10 @@ COLUMNS = {
     "typed_prompts": [
         ("ts", "VARCHAR"), ("project", "VARCHAR"), ("session_id", "VARCHAR"),
         ("text", "VARCHAR"), ("pasted", "BOOLEAN"),
+        ("full_text", "VARCHAR"), ("sent_by", "VARCHAR"),
+    ],
+    "sent_prompts": [
+        ("sha256", "VARCHAR PRIMARY KEY"), ("kind", "VARCHAR"), ("ts", "VARCHAR"),
     ],
     "scores": [
         ("session_id", "VARCHAR"), ("agent_id", "VARCHAR"), ("name", "VARCHAR"),
@@ -536,6 +543,37 @@ def replace_transcript(con, transcript, size, mtime):
         con.execute("ROLLBACK")
         raise
 
+PASTE_PLACEHOLDER = re.compile(r"\[Pasted text #(\d+)[^\]]*\]")
+CACHE_NAME = re.compile(r"[\w-]+")
+SENT_KINDS = ("send", "launch")
+
+
+def _paste_content(root, pasted, number):
+    items = pasted.items() if isinstance(pasted, dict) else ((None, e) for e in pasted)
+    for key, entry in items:
+        if not isinstance(entry, dict) or entry.get("type") != "text":
+            continue
+        if str(entry.get("id", key)) != number:
+            continue
+        if isinstance(entry.get("content"), str):
+            return entry["content"]
+        name = entry.get("contentHash")
+        if isinstance(name, str) and CACHE_NAME.fullmatch(name):
+            try:
+                return (root / "paste-cache" / f"{name}.txt").read_text(errors="replace")
+            except FileNotFoundError:
+                return None
+    return None
+
+
+def expand_pastes(root, display, pasted):
+    def replace(match):
+        content = _paste_content(root, pasted, match.group(1))
+        return match.group(0) if content is None else content
+
+    return PASTE_PLACEHOLDER.sub(replace, display) if pasted else display
+
+
 def read_history(path):
     rows = []
     bad = 0
@@ -545,9 +583,11 @@ def read_history(path):
         try:
             rec = json.loads(line)
             ts = datetime.fromtimestamp(rec["timestamp"] / 1000, timezone.utc).isoformat()
+            display = rec.get("display", "")
+            pasted = rec.get("pastedContents")
             rows.append((
                 ts, normalize_project(rec.get("project", "")), rec.get("sessionId", ""),
-                rec.get("display", ""), bool(rec.get("pastedContents")),
+                display, bool(pasted), expand_pastes(path.parent, display, pasted),
             ))
         except (json.JSONDecodeError, KeyError, TypeError, ValueError, AttributeError):
             bad += 1
@@ -557,9 +597,46 @@ def ingest_history(con, path):
     rows, bad = read_history(path)
     before = con.execute("SELECT count(*) FROM typed_prompts").fetchone()[0]
     if rows:
-        con.executemany("INSERT OR IGNORE INTO typed_prompts VALUES (?, ?, ?, ?, ?)", rows)
+        con.executemany(
+            "INSERT OR IGNORE INTO typed_prompts (ts, project, session_id, text, pasted, full_text) "
+            "VALUES (?, ?, ?, ?, ?, ?)", rows,
+        )
+        con.executemany(
+            "UPDATE typed_prompts SET full_text = ? WHERE session_id = ? AND ts = ? AND text = ?",
+            [(full, sid, ts, text) for ts, _project, sid, text, _pasted, full in rows],
+        )
     after = con.execute("SELECT count(*) FROM typed_prompts").fetchone()[0]
     return after - before, bad
+
+def read_sent_log(path):
+    sent = {}
+    bad = 0
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+            digest, kind = rec["sha256"], rec["kind"]
+            if not isinstance(digest, str) or kind not in SENT_KINDS:
+                raise ValueError(line)
+            sent.setdefault(digest, (digest, kind, rec.get("ts")))
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError):
+            bad += 1
+    return list(sent.values()), bad
+
+def ingest_sent_log(con, path):
+    rows, bad = read_sent_log(path) if path.exists() else ([], 0)
+    if rows:
+        con.executemany("INSERT OR IGNORE INTO sent_prompts VALUES (?, ?, ?)", rows)
+    return bad
+
+def recompute_sent_by(con):
+    kinds = dict(con.execute("SELECT sha256, kind FROM sent_prompts").fetchall())
+    texts = con.execute("SELECT DISTINCT coalesce(full_text, text) FROM typed_prompts").fetchall()
+    found = [(kinds[text_hash(t)], t) for (t,) in texts if t is not None and text_hash(t) in kinds]
+    con.execute("UPDATE typed_prompts SET sent_by = NULL WHERE sent_by IS NOT NULL")
+    if found:
+        con.executemany("UPDATE typed_prompts SET sent_by = ? WHERE coalesce(full_text, text) = ?", found)
 
 def ingest(con, root, codex_root=None):
     root = Path(root).expanduser()
@@ -587,6 +664,10 @@ def ingest(con, root, codex_root=None):
         added, bad = ingest_history(con, history)
         counts["typed_prompts"] += added
         bad_total += bad
+    from bkf_store import store_dir
+
+    bad_total += ingest_sent_log(con, store_dir() / SENT_LOG_NAME)
     renormalize_projects(con)
+    recompute_sent_by(con)
     rows = ", ".join(f"{table} {n}" for table, n in counts.items())
     print(f"files read {files_read}, skipped {skipped}, rows added: {rows}, bad lines {bad_total}")

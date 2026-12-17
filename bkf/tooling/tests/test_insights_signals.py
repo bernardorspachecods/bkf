@@ -62,6 +62,23 @@ class SignalsTests(unittest.TestCase):
         self.assertEqual(self.value("not_understood"), 1)
         self.assertEqual(self.value("go_aheads"), 1)
 
+    def test_sent_prompts_are_not_human_signals(self):
+        self.session()
+        self.msg("first prompt")
+        sent = ["no, wrong, do it again", "explica isso", "sim pff"]
+        for text in sent:
+            self.msg(text)
+        self.msg("  no, wrong, do it again \n")
+        self.msg("sim")
+        self.con.executemany(
+            "INSERT INTO sent_prompts VALUES (?, 'send', 't')",
+            [(insights_store.text_hash(t),) for t in sent],
+        )
+        insights_signals.compute(self.con)
+        self.assertEqual(self.value("corrections"), 0)
+        self.assertEqual(self.value("not_understood"), 0)
+        self.assertEqual(self.value("go_aheads"), 1)
+
     def test_correction_matching(self):
         yes = ["No, do it", "nope", "that's not it", "isto está errado", "eu nao disse", "já te disse",
                "ja te disse", "para de fazer isso", "porque é que fizeste", "why did you do that",

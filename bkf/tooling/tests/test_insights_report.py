@@ -55,7 +55,7 @@ class ReportTests(unittest.TestCase):
         self.con.execute("INSERT INTO sessions VALUES (%s)" % ", ".join("?" for _ in row), list(row.values()))
 
     def prompt(self, sid, project, ts, text):
-        self.con.execute("INSERT INTO typed_prompts VALUES (?, ?, ?, ?, false)", [ts, project, sid, text])
+        self.con.execute("INSERT INTO typed_prompts (ts, project, session_id, text, pasted) VALUES (?, ?, ?, ?, false)", [ts, project, sid, text])
 
     def score(self, sid, name, value, agent=""):
         self.con.execute("INSERT INTO scores VALUES (?, ?, ?, ?, 'signal', ?, '', 't')",
@@ -129,6 +129,21 @@ class ReportTests(unittest.TestCase):
         self.assertIn("Files with bad lines: /x/bad.jsonl (2)", head)
         self.assertNotIn("ok.jsonl", head)
         self.assertIn("Excluded projects containing: probe", head)
+
+    def test_prompts_sent_by_bkf_are_counted_in_the_header_only(self):
+        before = self.build(exclude=["probe"])
+        self.prompt("a2", ALPHA, "2026-06-10T10:09:00+00:00", "sent by bkf, no wrong")
+        self.prompt("a2", ALPHA, "2026-06-10T10:09:01+00:00", "sent by bkf, again")
+        self.prompt("a2", ALPHA, "2025-01-01T10:09:00+00:00", "sent long ago")
+        self.con.execute("UPDATE typed_prompts SET sent_by = 'launch' WHERE text LIKE 'sent %'")
+        self.con.execute("UPDATE typed_prompts SET sent_by = 'send' WHERE text = 'sent by bkf, again'")
+        after = self.build(exclude=["probe"])
+        self.assertIn("Prompts sent by bkf in the period: 2,", after.split("\n## ")[0])
+        self.assertIn("Prompts sent by bkf in the period: 0,", before.split("\n## ")[0])
+        counted = lambda text: {r["project"]: r["prompts"] for r in rows_of(text, "Projects")}
+        self.assertEqual(counted(after), counted(before))
+        self.assertEqual(section(after, "Go-aheads and slash commands"),
+                         section(before, "Go-aheads and slash commands"))
 
     def test_projects_counts_and_rates(self):
         text = self.build(exclude=["probe"])

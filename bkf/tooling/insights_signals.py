@@ -4,6 +4,8 @@ import re
 import unicodedata
 from datetime import datetime, timedelta, timezone
 
+from insights_store import text_hash
+
 SIGNALS_VERSION = 1
 EVIDENCE_ITEMS = 5
 ERROR_RUN_MIN = 3
@@ -112,6 +114,7 @@ def _message_signals(con):
     for session_id, agent_id, seq, kind, _origin, _text in rows:
         if kind == "prompt" and agent_id == "":
             first_prompt.setdefault(session_id, seq)
+    sent = {r[0] for r in con.execute("SELECT sha256 FROM sent_prompts").fetchall()}
     found = {name: [] for name in ("interrupts", "corrections", "not_understood", "go_aheads")}
     for session_id, agent_id, seq, kind, origin, text in rows:
         item = (session_id, agent_id, seq)
@@ -120,6 +123,8 @@ def _message_signals(con):
         if origin != "human":
             continue
         text = text or ""
+        if text_hash(text) in sent:
+            continue
         if agent_id == "" and seq != first_prompt.get(session_id) and is_correction(text):
             found["corrections"].append(item)
         if is_not_understood(text):

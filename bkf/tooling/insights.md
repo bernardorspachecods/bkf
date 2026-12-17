@@ -16,7 +16,7 @@ Bernardo wants two answers that last: what he keeps repeating to agents, so it m
 - Only `ingest` reads transcript files; every analysis is a query. A normalization rule (such as what a project is) is reapplied on each ingest, so changing it never needs a re-read.
 - The session id is the key of every table about a session.
 - Every label is a row of `scores` with a source of `signal`, `human` or `judge` and a version: the shape of Langfuse scores, so stage 2 pushes rows instead of rewriting anything.
-- `history.jsonl` is the truth for what Bernardo typed; a prompt in a transcript can come from another agent.
+- `history.jsonl` is the truth for what Bernardo typed; a prompt in a transcript can come from another agent. A prompt that bkf sent or launched is recorded by hash in `sent-prompts.jsonl`; ingest marks the matching typed prompts with `sent_by`, and signals, repeats and the report leave them out, because Bernardo did not type them.
 
 ## Stages
 

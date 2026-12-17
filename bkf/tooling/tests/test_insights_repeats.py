@@ -26,7 +26,7 @@ def make_db(rows):
     con = insights_store.connect(":memory:")
     for i, (session, word, project) in enumerate(rows):
         con.execute(
-            "INSERT INTO typed_prompts VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO typed_prompts (ts, project, session_id, text, pasted) VALUES (?, ?, ?, ?, ?)",
             [f"2026-01-01T00:00:{i:02d}Z", project, session, prompt(word), False],
         )
     return con
@@ -96,10 +96,18 @@ class RepeatsTest(unittest.TestCase):
         self.assertEqual(con.execute("SELECT count(*) FROM cluster_runs").fetchone()[0], 2)
         self.assertEqual(shape(con, first), shape(con, second))
 
+    def test_prompts_sent_by_bkf_are_left_out(self):
+        con = make_db([("s0", "alpha", "p"), ("s1", "beta", "p"), ("s2", "gamma", "p")])
+        con.execute("UPDATE typed_prompts SET sent_by = 'send' WHERE text = ?", [prompt("beta")])
+        embed = Embedder()
+        run_id, _ = run(con, embed, min_sessions=1)
+        self.assertEqual(sorted(embed.calls[0]), [prompt("alpha"), prompt("gamma")])
+        self.assertEqual(con.execute("SELECT prompts FROM cluster_runs").fetchone()[0], 2)
+
     def test_short_and_slash_prompts_are_skipped(self):
         con = make_db([])
         for i, text in enumerate(["short", "/clear this long enough text", "  x  ", prompt("alpha")]):
-            con.execute("INSERT INTO typed_prompts VALUES (?, 'p', ?, ?, false)",
+            con.execute("INSERT INTO typed_prompts (ts, project, session_id, text, pasted) VALUES (?, 'p', ?, ?, false)",
                         [f"2026-01-01T00:00:0{i}Z", f"s{i}", text])
         embed = Embedder()
         run_id, _ = run(con, embed, min_sessions=1)
@@ -111,7 +119,7 @@ class RepeatsTest(unittest.TestCase):
         texts = ["[Pasted text #4 +13 lines] [Image #2]", prompt("alpha"),
                  prompt("alpha") + " [Pasted text #1]", "[Image #3] " + prompt("alpha")]
         for i, text in enumerate(texts):
-            con.execute("INSERT INTO typed_prompts VALUES (?, 'p', ?, ?, false)",
+            con.execute("INSERT INTO typed_prompts (ts, project, session_id, text, pasted) VALUES (?, 'p', ?, ?, false)",
                         [f"2026-01-01T00:00:0{i}Z", f"s{i}", text])
         embed = Embedder()
         run_id, _ = run(con, embed, min_sessions=1)
