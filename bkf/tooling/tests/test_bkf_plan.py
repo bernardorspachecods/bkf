@@ -79,7 +79,11 @@ class NewApproveTests(PlanTests):
         status, output, error = self.run_plan("new", "alpha")
         self.assertEqual((status, error), (0, ""))
         plan = self.pending_plan("alpha")
-        self.assertEqual(output, f"{plan.resolve()}\n")
+        self.assertEqual(output.splitlines(), [
+            str(plan.resolve()),
+            "next: write plan.md and the briefs, ask the user to approve the start checkpoint, "
+            "then bkf plan approve alpha --model M",
+        ])
         self.assertTrue((plan / "briefs").is_dir())
         self.assertTrue((plan / "units").is_dir())
         lines = (plan / "plan.md").read_text(encoding="utf-8").splitlines()
@@ -92,6 +96,22 @@ class NewApproveTests(PlanTests):
                 self.assertTrue(placeholder.startswith("_") and placeholder.endswith("_"))
         self.assertNotIn("## Decisions", lines)
         self.assertFalse((plan / "decisions.md").exists())
+
+    def test_each_subcommand_help_says_what_it_changes(self) -> None:
+        expected = {
+            "new": ("pending root", "briefs/", "units/"),
+            "approve": ("running root", "new session", "--stay"),
+            "status": ("unit folders", "never runs git"),
+            "decide": ("decisions.md", "In force", "replacing"),
+            "resume": ("Resume section",),
+        }
+        for command, phrases in expected.items():
+            status, output, _ = self.run_plan(command, "--help")
+            self.assertEqual(status, 0)
+            text = " ".join(output.split())
+            for phrase in phrases:
+                with self.subTest(command=command, phrase=phrase):
+                    self.assertIn(phrase, text)
 
     def test_new_refuses_invalid_names(self) -> None:
         for name in ("Bad", "a_b", "_lead", "has space", "../escape", "dot.name"):
@@ -219,7 +239,7 @@ class NewApproveTests(PlanTests):
         git(self.repo, "worktree", "add", "-q", "-b", "feature", str(linked))
         status, output, _ = self.run_plan("new", "alpha", cwd=linked)
         self.assertEqual(status, 0)
-        self.assertEqual(output, f"{self.pending_plan('alpha').resolve()}\n")
+        self.assertEqual(output.splitlines()[0], str(self.pending_plan('alpha').resolve()))
         status, output, _ = self.run_plan("list", cwd=linked)
         self.assertEqual(status, 0)
         self.assertIn(f"alpha  pending  0 unit(s)  {self.pending_plan('alpha').resolve()}", output)

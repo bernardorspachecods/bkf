@@ -283,7 +283,7 @@ The declared preparation commands must be safe to run again, because `bkf prepar
 
 ## bkf plan
 
-Use `bkf plan new` to create the plan before work begins. Approve it with `bkf plan approve` when the user approves the start checkpoint. Record each binding decision with its key using `bkf plan decide`; after each wave, update `Resume` with `bkf plan resume` so the next coordinator knows where to continue. Unit state is read from the unit folders, rather than duplicated in `plan.md`.
+Unit state is read from the unit folders rather than copied into `plan.md`, so the two never disagree.
 Approval hands the plan to a new coordinator session rather than keeping the planning context: a coordinator that kept it reached its first wave with a median of 138k tokens of context, against about 40k for a fresh one. `--stay` keeps the planning session open instead.
 
 

@@ -77,25 +77,39 @@ class Scope:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="bkf plan", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    new = commands.add_parser("new", help="create a pending plan folder")
+    new = commands.add_parser(
+        "new", help="create a pending plan folder",
+        description="Create the plan folder under the pending root, with a plan.md template, briefs/ and units/. "
+                    "It stays pending until bkf plan approve.")
     new.add_argument("name")
     approve = commands.add_parser(
-        "approve", help="move a pending plan to running and hand it to a new coordinator session")
+        "approve", help="move a pending plan to running and hand it to a new coordinator session",
+        description="Move the plan to the running root and open its coordinator in a new session, whose first "
+                    "message says the plan is approved and to start with bkf plan status. This session closes "
+                    "unless --stay.")
     approve.add_argument("name")
     approve.add_argument("--model", required=True, metavar="M", help="the new coordinator's model")
     approve.add_argument("--effort", metavar="E", help="the new coordinator's effort")
     approve.add_argument("--stay", action="store_true", help="keep this session open after the handoff")
     commands.add_parser("list", help="list the plans of this repository")
-    status = commands.add_parser("status", help="report one plan")
+    status = commands.add_parser(
+        "status", help="report one plan",
+        description="Report a plan: each unit's state, read from the unit folders, and the Resume section of "
+                    "plan.md. It never runs git or a gate.")
     status.add_argument("name", nargs="?")
     status.add_argument("--json", action="store_true", help="print the report as JSON")
-    decide = commands.add_parser("decide", help="log a decision, and set or drop a rule in force")
+    decide = commands.add_parser(
+        "decide", help="log a decision, and set or drop a rule in force",
+        description="Append the decision, dated, to decisions.md. --rule KEY also sets KEY's entry in the In force "
+                    "section of plan.md, replacing the old one; --drop KEY removes it.")
     decide.add_argument("text")
     decide.add_argument("--plan", metavar="NAME")
     rules = decide.add_mutually_exclusive_group()
     rules.add_argument("--rule", metavar="KEY", help="set the rule KEY in the In force section")
     rules.add_argument("--drop", metavar="KEY", help="remove the rule KEY from the In force section")
-    resume_parser = commands.add_parser("resume", help="replace the Resume section of plan.md")
+    resume_parser = commands.add_parser(
+        "resume", help="replace the Resume section of plan.md",
+        description="Replace the Resume section of plan.md with the text given.")
     resume_parser.add_argument("text")
     resume_parser.add_argument("--plan", metavar="NAME")
     return parser
@@ -146,7 +160,9 @@ def cmd_new(scope: Scope, name: str) -> str:
     (path / "briefs").mkdir(parents=True)
     (path / "units").mkdir()
     (path / "plan.md").write_text(PLAN_TEMPLATE.format(name=name), encoding="utf-8")
-    return f"{path.resolve()}\n"
+    return (f"{path.resolve()}\n"
+            f"next: write plan.md and the briefs, ask the user to approve the start checkpoint, "
+            f"then bkf plan approve {name} --model M\n")
 
 
 def cmd_approve(scope: Scope, name: str) -> str:
