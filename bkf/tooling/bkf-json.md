@@ -42,7 +42,8 @@ cannot be off.
   [the commands](/bkf/tooling/commands.md#bkf-visual).
 - `release`: the environments a release can name, each with the `run` command the CI
   workflow executes for it; version 2 adds an optional `after`, the environment it is
-  promoted from. Owned by [bkf release](/bkf/tooling/commands.md#bkf-release).
+  promoted from; a release of it needs a successful run of that environment at the
+  same commit. Owned by [bkf release](/bkf/tooling/commands.md#bkf-release).
 
 ## Changing it
 

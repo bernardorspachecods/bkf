@@ -378,16 +378,34 @@ glob: a pattern also accepts commits outside bkf's own history. Changing the pin
 SHA needs the same change in every identity. The release job prints the values its
 own token carries.
 
-A successful release leaves `released/<environment>/<stamp>`, pointing at the
-signed tag; promotion (`after` in [bkf.json](/bkf/tooling/bkf-json.md)) and the
-summary read it. Accepted limit: anyone who can push can create a record, but only
-over a tag the user signed for that environment and commit, so a forged record can
-at most claim that a signed release succeeded when it failed. Refused alternative:
-the run history from the GitHub API cannot be forged, but needs `actions: read`
-from every caller, which breaks the callers that do not grant it.
+A release `release/<environment>/<stamp>` of a commit succeeded when GitHub's run
+history has a push run of that tag at that commit whose first attempt completed with
+success, that calls bkf's `release.yml` at the same commit SHA as the release that
+checks it, and whose jobs all succeeded, one of them bkf's job, named
+`<caller job> / release`. Only signed release tags count: annotated, named after
+their ref, with a valid signature. Promotion (`after` in
+[bkf.json](/bkf/tooling/bkf-json.md)) and the summary read it.
 
-The repository calls the reusable workflow for a push of a release tag. The
-workflow runs the environment command from that tag.
+`bkf release` asks the run history with the user's own `gh` before the `y`. A
+promotion without `gh` is refused; a release without `after` still works, and its
+summary says that the success was not checked. The release job asks again with its
+own token, which is why the job needs `actions: read`.
+
+Refused alternative: a record ref that CI pushes after a success. Anyone who can
+push can create a ref, and no push can write the run history. Accepted limit:
+whoever can push can delete a signed release tag and push it again within the hour
+the workflow accepts it, and the same approved release then runs again.
+
+The repository calls the reusable workflow for a push of a release tag, from one
+workflow per environment, triggered by that environment's release tags and passing
+that environment's `identity-id`. The reusable workflow runs the environment
+command from that tag. Each environment's workflow holds only the job that calls
+`release.yml`: a skipped job blocks every promotion, so a conditional job,
+such as a failure notice, goes in a workflow of its own, for example on
+`workflow_run`. The calling job grants `contents: write`, `id-token: write` and
+`actions: read`, and every environment's workflow pins the same bkf commit SHA.
+Bumping the pin also needs `actions: read` in the calling job: GitHub refuses to
+start a called workflow whose job asks for a permission the caller does not grant.
 
 ## bkf launch
 

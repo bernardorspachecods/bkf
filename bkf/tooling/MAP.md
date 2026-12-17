@@ -93,6 +93,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [bkf_merge.py](/bkf/tooling/bkf_merge.py) — Open it when changing `bkf merge` commands or status output.
 - [merge_flow.py](/bkf/tooling/merge_flow.py) — Runs the bare `bkf merge` flow; open it when that flow stops at the wrong step.
 - [bkf_release.py](/bkf/tooling/bkf_release.py) — Open to change what `bkf release` checks, shows or signs before it pushes a release tag.
+- [release_runs.py](/bkf/tooling/release_runs.py) — Rule R: decides from GitHub's run history whether a release tag of a commit succeeded; open it when a successful release is not recognized, or a failed one is.
 - [bkf_plan.py](/bkf/tooling/bkf_plan.py) — Implements `bkf plan`: creates, approves, lists, reports and writes plan folders; open it when a plan lands in the wrong folder.
 - [bkf_unit.py](/bkf/tooling/bkf_unit.py) — Open it when changing the `bkf unit` driver.
 - [unit_launch.py](/bkf/tooling/unit_launch.py) — Open it when changing unit launch.
