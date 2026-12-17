@@ -7,5 +7,3 @@ disable-model-invocation: true
 # Before context loss
 
 The user is about to compact the chat or end the session, for example while a long check runs or before going away, so that coming back does not reread cached content. Check that everything needed to continue is written in documents, and write what is missing: the documents alone must guide the next agent.
-
-When you coordinate an agentic-work plan, the plan is the document to update, as its `plan.md` says.
