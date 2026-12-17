@@ -13,12 +13,11 @@ on:
         type: string
 
 jobs:
-  verify:
+  release:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
-    outputs:
-      environment: ${{ steps.check.outputs.environment }}
+      contents: write
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,6 +27,7 @@ jobs:
       - id: check
         env:
           GITHUB_REF: ${{ github.ref }}
+          EVENT_COMMIT: ${{ github.sha }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           set -euo pipefail
@@ -62,6 +62,13 @@ jobs:
             fail "the tag is lightweight, not annotated" "create the annotated, signed tag with bkf release"
           fi
 
+          # The name the tag object carries must be the name of the ref, or a signed tag can be copied under a new ref.
+          object=$(git cat-file tag "$ref")
+          embedded=$(awk 'NF == 0 { exit } /^tag / { print substr($0, 5); exit }' <<<"$object")
+          if [[ "$embedded" != "${ref#refs/tags/}" ]]; then
+            fail "the tag object is named '$embedded', not '${ref#refs/tags/}'" "create the tag with bkf release, which names the tag object after its ref"
+          fi
+
           # The public SSH keys that approve releases, one per line: * namespaces="git" <type> <key>
           cat > "$RUNNER_TEMP/allowed_signers" <<'SIGNERS'
           * namespaces="git" sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBAKTsedeVRyEwbB29cqNxQ1y0AwnKi5FasLBLdqG2BOJ9VhOQsLUhPFHojlN2FWJzEHhEGdDcMCQkrsQsXR8u50AAAAEc3NoOg==
@@ -76,6 +83,9 @@ jobs:
           fi
 
           commit=$(git rev-parse "$ref^{commit}")
+          if [[ "$commit" != "$EVENT_COMMIT" ]]; then
+            fail "the tag points at $commit but the run was started for $EVENT_COMMIT" "create a new tag with bkf release instead of moving this one"
+          fi
           if ! git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then
             fail "this checkout has no origin/main" "check out with fetch-depth: 0"
           fi
@@ -93,28 +103,34 @@ jobs:
           fi
 
           echo "environment=$environment" >> "$GITHUB_OUTPUT"
-
-  release:
-    needs: verify
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
+      - id: identity
+        run: |
+          set -euo pipefail
+          response=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL")
+          token=$(jq -er '.value' <<<"$response")
+          echo "::add-mask::$token"
+          claims=$(python3 -c 'import base64, sys; p = sys.argv[1].split(".")[1]; print(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)).decode())' "$token")
+          sub=$(jq -er '.sub' <<<"$claims")
+          aud=$(jq -er '.aud' <<<"$claims")
+          job_workflow_ref=$(jq -er '.job_workflow_ref' <<<"$claims")
+          run_attempt=$(jq -er '.run_attempt' <<<"$claims")
+          echo "The Infisical identity of this environment must bind these claims:"
+          echo "  sub: $sub"
+          echo "  aud: $aud"
+          echo "  job_workflow_ref: $job_workflow_ref"
+          echo "  run_attempt: $run_attempt"
+          if [[ ! "$job_workflow_ref" =~ @[0-9a-f]{40}$ ]]; then
+            echo "::warning::release: the reusable workflow is not pinned to a commit ($job_workflow_ref); pin it to a full commit SHA and bind that exact job_workflow_ref in the Infisical identity"
+          fi
       - uses: Infisical/secrets-action@d2e351f16c6ca20d17c85e6c992e04bdeb64e87d # v1.0.18
         with:
           method: oidc
           identity-id: ${{ inputs.identity-id }}
           project-id: ${{ inputs.project-id }}
-          env-slug: ${{ needs.verify.outputs.environment }}
+          env-slug: ${{ steps.check.outputs.environment }}
           export-type: env
       - env:
-          ENVIRONMENT: ${{ needs.verify.outputs.environment }}
+          ENVIRONMENT: ${{ steps.check.outputs.environment }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail

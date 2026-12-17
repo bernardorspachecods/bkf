@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
 import subprocess
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 from ruamel.yaml import YAML
@@ -21,12 +24,19 @@ def workflow() -> dict:
     return YAML(typ="safe").load(WORKFLOW.read_text(encoding="utf-8"))
 
 
-def verify_script() -> str:
-    steps = workflow()["jobs"]["verify"]["steps"]
-    scripts = [step["run"] for step in steps if "run" in step]
-    if len(scripts) != 1:
-        raise AssertionError(f"verify must have exactly one run step, found {len(scripts)}")
-    return scripts[0]
+def step(step_id: str) -> dict:
+    steps = [s for s in workflow()["jobs"]["release"]["steps"] if s.get("id") == step_id]
+    if len(steps) != 1:
+        raise AssertionError(f"release must have exactly one step with id {step_id}, found {len(steps)}")
+    return steps[0]
+
+
+def check_script() -> str:
+    return step("check")["run"]
+
+
+def identity_script() -> str:
+    return step("identity")["run"]
 
 
 def stamp(hours_ago: float = 0) -> str:
@@ -34,10 +44,16 @@ def stamp(hours_ago: float = 0) -> str:
     return moment.strftime("%Y%m%dT%H%M%SZ")
 
 
+def jwt(claims: dict) -> str:
+    def encode(data: bytes) -> str:
+        return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+    return ".".join([encode(b'{"alg":"RS256"}'), encode(json.dumps(claims).encode()), "signature"])
+
 
 def with_signers(script: str, lines: str) -> str:
     if len(SIGNERS_BLOCK.findall(script)) != 1:
-        raise AssertionError("the signers list must appear once in the verify script")
+        raise AssertionError("the signers list must appear once in the check script")
     return SIGNERS_BLOCK.sub(lambda _: f"<<'SIGNERS'\n{lines}SIGNERS\n", script)
 
 
@@ -72,7 +88,7 @@ class ReleaseFixture(unittest.TestCase):
         return path, f"{public[0]} {public[1]}"
 
     def script_with_key(self, public_key: str) -> str:
-        return with_signers(verify_script(), f"* {public_key}\n")
+        return with_signers(check_script(), f"* {public_key}\n")
 
     def git_repo(self, *arguments: str) -> str:
         return subprocess.run(["git", "-C", str(self.repo), *GIT_IDENTITY, *arguments], capture_output=True,
@@ -88,10 +104,13 @@ class ReleaseFixture(unittest.TestCase):
     def tag_name(self, environment: str = "production", hours_ago: float = 0) -> str:
         return f"release/{environment}/{stamp(hours_ago)}"
 
-    def verify(self, *, ref: str | None = None, attempt: str = "1", script: Path | None = None) -> subprocess.CompletedProcess:
+    def verify(self, *, ref: str | None = None, attempt: str = "1", script: Path | None = None,
+               event_commit: str | None = None) -> subprocess.CompletedProcess:
+        ref = ref or f"refs/tags/{self.tag_name()}"
         environment = {
             **os.environ,
-            "GITHUB_REF": ref or f"refs/tags/{self.tag_name()}",
+            "GITHUB_REF": ref,
+            "EVENT_COMMIT": event_commit or self.git_repo("rev-parse", f"{ref}^{{commit}}"),
             "RUN_ATTEMPT": attempt,
             "RUNNER_TEMP": str(self.runner_temp),
             "GITHUB_OUTPUT": str(self.output),
@@ -128,6 +147,27 @@ class VerifyTests(ReleaseFixture):
         self.git_repo("tag", name)
         self.assertRefused(self.verify(ref=f"refs/tags/{name}"), "not annotated")
 
+    def test_a_signed_tag_copied_to_another_environment_is_refused(self) -> None:
+        signed = self.tag_name(environment="test")
+        self.sign_tag(signed)
+        copied = f"refs/tags/release/production/{stamp()}"
+        self.git_repo("update-ref", copied, self.git_repo("rev-parse", f"refs/tags/{signed}"))
+        self.assertRefused(self.verify(ref=copied), "the tag object is named 'release/test/")
+
+    def test_a_signed_tag_copied_under_a_new_stamp_is_refused(self) -> None:
+        signed = self.tag_name(hours_ago=3)
+        self.sign_tag(signed)
+        copied = f"refs/tags/release/production/{stamp()}"
+        self.git_repo("update-ref", copied, self.git_repo("rev-parse", f"refs/tags/{signed}"))
+        self.assertRefused(self.verify(ref=copied), f"the tag object is named 'release/production/{signed.split('/')[-1]}'")
+
+    def test_a_tag_on_another_commit_than_the_run_is_refused(self) -> None:
+        name = self.tag_name()
+        self.sign_tag(name)
+        self.git_repo("commit", "-q", "--allow-empty", "-m", "later")
+        later = self.git_repo("rev-parse", "HEAD")
+        self.assertRefused(self.verify(ref=f"refs/tags/{name}", event_commit=later), "the tag points at")
+
     def test_a_commit_outside_main_is_refused(self) -> None:
         name = self.tag_name()
         self.git_repo("checkout", "-q", "-b", "feature")
@@ -161,42 +201,131 @@ class VerifyTests(ReleaseFixture):
         name = self.tag_name()
         self.sign_tag(name)
         shipped = self.root / "shipped.sh"
-        shipped.write_text(with_signers(verify_script(), ""), encoding="utf-8")
+        shipped.write_text(with_signers(check_script(), ""), encoding="utf-8")
         self.assertRefused(self.verify(ref=f"refs/tags/{name}", script=shipped), "signer list")
 
 
-class WorkflowShapeTests(unittest.TestCase):
-    def test_verify_has_only_read_permissions_and_no_identity_token(self) -> None:
-        self.assertEqual(workflow()["jobs"]["verify"]["permissions"], {"contents": "read"})
+class IdentityTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.script = Path(directory.name) / "identity.sh"
+        self.script.write_text(identity_script(), encoding="utf-8")
 
-    def test_release_waits_for_verify_and_asks_for_an_identity_token(self) -> None:
-        release = workflow()["jobs"]["release"]
-        self.assertEqual(release["needs"], "verify")
-        self.assertEqual(release["permissions"], {"contents": "write", "id-token": "write"})
-        checkout = next(
-            s for s in release["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")
-        )
-        self.assertEqual(checkout["with"]["fetch-depth"], 0)
-        run_step = next(s for s in release["steps"] if "run" in s)
+    def run_identity(self, token: str) -> subprocess.CompletedProcess:
+        body = json.dumps({"value": token}).encode()
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *arguments: object) -> None:
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        environment = {
+            **os.environ,
+            "ACTIONS_ID_TOKEN_REQUEST_URL": f"http://127.0.0.1:{server.server_address[1]}/",
+            "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "request-token",
+            "NO_PROXY": "127.0.0.1",
+            "no_proxy": "127.0.0.1",
+        }
+        return subprocess.run(["bash", str(self.script)], env=environment, capture_output=True, text=True)
+
+    def claims(self, **overrides: str) -> dict:
+        claims = {
+            "sub": "repo:owner/repo:environment:production",
+            "aud": "https://github.com/owner",
+            "job_workflow_ref": "owner/repo/.github/workflows/release.yml@" + "a" * 40,
+            "run_attempt": "1",
+        }
+        claims.update(overrides)
+        return claims
+
+    def test_prints_the_four_claims_and_never_the_token(self) -> None:
+        token = jwt(self.claims())
+        result = self.run_identity(token)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"::add-mask::{token}", result.stdout)
+        for line in ("  sub: repo:owner/repo:environment:production", "  aud: https://github.com/owner",
+                     f"  job_workflow_ref: owner/repo/.github/workflows/release.yml@{'a' * 40}",
+                     "  run_attempt: 1"):
+            self.assertIn(line, result.stdout.splitlines())
+        visible = "\n".join(line for line in result.stdout.splitlines() if not line.startswith("::add-mask::"))
+        self.assertNotIn(token, visible)
+        self.assertNotIn(token, result.stderr)
+
+    def test_a_token_without_job_workflow_ref_fails_the_step(self) -> None:
+        claims = self.claims()
+        del claims["job_workflow_ref"]
+        result = self.run_identity(jwt(claims))
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_a_branch_ref_warns_and_passes(self) -> None:
+        result = self.run_identity(jwt(self.claims(job_workflow_ref="owner/repo/.github/workflows/release.yml@refs/heads/main")))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("::warning::release: the reusable workflow is not pinned to a commit", result.stdout)
+
+    def test_a_full_commit_sha_does_not_warn(self) -> None:
+        result = self.run_identity(jwt(self.claims()))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("::warning::", result.stdout)
+
+
+class WorkflowShapeTests(unittest.TestCase):
+    def test_release_is_the_only_job_with_read_and_identity_permissions(self) -> None:
+        jobs = workflow()["jobs"]
+        self.assertEqual(list(jobs), ["release"])
+        self.assertEqual(jobs["release"]["permissions"], {"contents": "write", "id-token": "write"})
+        self.assertNotIn("needs", jobs["release"])
+
+    def test_checks_run_before_the_secrets_are_read(self) -> None:
+        steps = workflow()["jobs"]["release"]["steps"]
+        check = next(i for i, s in enumerate(steps) if s.get("id") == "check")
+        identity = next(i for i, s in enumerate(steps) if s.get("id") == "identity")
+        infisical = [i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("Infisical/")]
+        self.assertEqual(len(infisical), 1)
+        self.assertLess(check, infisical[0])
+        self.assertLess(identity, infisical[0])
+
+    def test_the_environment_comes_from_the_check_step(self) -> None:
+        steps = workflow()["jobs"]["release"]["steps"]
+        infisical = next(s for s in steps if str(s.get("uses", "")).startswith("Infisical/"))
+        self.assertEqual(infisical["with"]["env-slug"], "${{ steps.check.outputs.environment }}")
+        run_step = next(s for s in steps if "GITHUB_TOKEN" in s.get("env", {}))
+        self.assertEqual(run_step["env"]["ENVIRONMENT"], "${{ steps.check.outputs.environment }}")
         self.assertEqual(run_step["env"]["GITHUB_TOKEN"], "${{ github.token }}")
+
+    def test_release_checks_out_full_history_without_credentials(self) -> None:
+        steps = workflow()["jobs"]["release"]["steps"]
+        checkout = next(s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@"))
+        self.assertEqual(checkout["with"]["fetch-depth"], 0)
 
     def test_expressions_never_enter_a_run_step(self) -> None:
         for name, job in workflow()["jobs"].items():
-            for step in job["steps"]:
-                if "run" in step:
-                    self.assertNotIn("${{", step["run"], f"{name} has an expression in run")
+            for step_ in job["steps"]:
+                if "run" in step_:
+                    self.assertNotIn("${{", step_["run"], f"{name} has an expression in run")
 
     def test_every_checkout_keeps_no_credentials(self) -> None:
         for name, job in workflow()["jobs"].items():
-            for step in job["steps"]:
-                if str(step.get("uses", "")).startswith("actions/checkout@"):
-                    self.assertIs(step["with"]["persist-credentials"], False, name)
+            for step_ in job["steps"]:
+                if str(step_.get("uses", "")).startswith("actions/checkout@"):
+                    self.assertIs(step_["with"]["persist-credentials"], False, name)
 
     def test_every_action_is_pinned_to_a_full_sha(self) -> None:
         for name, job in workflow()["jobs"].items():
-            for step in job["steps"]:
-                if "uses" in step:
-                    self.assertRegex(step["uses"], r"@[0-9a-f]{40}$", f"{name}: {step['uses']}")
+            for step_ in job["steps"]:
+                if "uses" in step_:
+                    self.assertRegex(step_["uses"], r"@[0-9a-f]{40}$", f"{name}: {step_['uses']}")
 
 
 if __name__ == "__main__":
