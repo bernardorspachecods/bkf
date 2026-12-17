@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -48,7 +49,7 @@ COLUMNS = {
     "typed_prompts": [
         ("ts", "VARCHAR"), ("project", "VARCHAR"), ("session_id", "VARCHAR"),
         ("text", "VARCHAR"), ("pasted", "BOOLEAN"),
-        ("full_text", "VARCHAR"), ("sent_by", "VARCHAR"),
+        ("full_text", "VARCHAR"), ("sent_by", "VARCHAR"), ("source", "VARCHAR"),
     ],
     "sent_prompts": [
         ("sha256", "VARCHAR PRIMARY KEY"), ("kind", "VARCHAR"), ("ts", "VARCHAR"),
@@ -124,6 +125,7 @@ PLAN_UNIT_WORKTREE = re.compile(
     r"^(.*?)/\.plan-runs(?:-pending)?/([^/]+)/[^/]+/units/[^/]+/worktree(?:/.*)?$"
 )
 CODEX_UNIT_WORKTREE = re.compile(r"^(.*?)/\.plan-runs(?:-pending)?/([^/]+)/[^/]+/[^/]+(?:/.*)?$")
+DELEGATE_RUN_WORKTREE = re.compile(r"^(.*?/\.delegate-runs/[^/]+)/[^/]+/worktree(?:/.*)?$")
 
 
 def normalize_project(cwd, fallback=""):
@@ -133,6 +135,9 @@ def normalize_project(cwd, fallback=""):
     claude_unit = PLAN_UNIT_WORKTREE.sub(r"\1/\2", cwd)
     if claude_unit != cwd:
         return claude_unit
+    delegate = DELEGATE_RUN_WORKTREE.sub(r"\1", cwd)
+    if delegate != cwd:
+        return delegate
     return CODEX_UNIT_WORKTREE.sub(r"\1/\2", cwd)
 
 
@@ -587,24 +592,59 @@ def read_history(path):
             pasted = rec.get("pastedContents")
             rows.append((
                 ts, normalize_project(rec.get("project", "")), rec.get("sessionId", ""),
-                display, bool(pasted), expand_pastes(path.parent, display, pasted),
+                display, bool(pasted), expand_pastes(path.parent, display, pasted), "claude-code",
             ))
         except (json.JSONDecodeError, KeyError, TypeError, ValueError, AttributeError):
             bad += 1
     return rows, bad
 
-def ingest_history(con, path):
-    rows, bad = read_history(path)
+def read_codex_history(path):
+    rows = []
+    bad = 0
+    with path.open(errors="replace") as lines:
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                rec = json.loads(line)
+                text = rec["text"]
+                if not isinstance(text, str):
+                    raise TypeError(line)
+                ts = datetime.fromtimestamp(rec["ts"], timezone.utc).isoformat()
+                rows.append((ts, "", str(rec["session_id"]), text, False, text, "codex"))
+            except (json.JSONDecodeError, KeyError, TypeError, ValueError, OverflowError, OSError):
+                bad += 1
+    return rows, bad
+
+HISTORY_JSON_COLUMNS = (
+    ("ts", "VARCHAR"), ("project", "VARCHAR"), ("session_id", "VARCHAR"), ("text", "VARCHAR"),
+    ("pasted", "BOOLEAN"), ("full_text", "VARCHAR"), ("source", "VARCHAR"),
+)
+
+def bulk_insert_history_rows(con, rows):
+    names = [name for name, _ in HISTORY_JSON_COLUMNS]
+    spec = ", ".join(f"'{name}': '{kind}'" for name, kind in HISTORY_JSON_COLUMNS)
+    with tempfile.TemporaryDirectory() as tmp:
+        staged = Path(tmp) / "history.ndjson"
+        staged.write_text("\n".join(json.dumps(dict(zip(names, row))) for row in rows), encoding="utf-8")
+        con.execute(
+            f"INSERT OR IGNORE INTO typed_prompts ({', '.join(names)}) SELECT {', '.join(names)} "
+            f"FROM read_json(?, format = 'newline_delimited', columns = {{{spec}}})", [str(staged)],
+        )
+
+def ingest_history(con, path, read=read_history):
+    rows, bad = read(path)
     before = con.execute("SELECT count(*) FROM typed_prompts").fetchone()[0]
     if rows:
-        con.executemany(
-            "INSERT OR IGNORE INTO typed_prompts (ts, project, session_id, text, pasted, full_text) "
-            "VALUES (?, ?, ?, ?, ?, ?)", rows,
-        )
-        con.executemany(
-            "UPDATE typed_prompts SET full_text = ? WHERE session_id = ? AND ts = ? AND text = ?",
-            [(full, sid, ts, text) for ts, _project, sid, text, _pasted, full in rows],
-        )
+        known = set(con.execute("SELECT session_id, ts, text FROM typed_prompts").fetchall())
+        fresh = [row for row in rows if (row[2], row[0], row[3]) not in known]
+        if fresh:
+            bulk_insert_history_rows(con, fresh)
+        expanded = [(full, sid, ts, text) for ts, _project, sid, text, _pasted, full, _source in rows if full != text]
+        if expanded:
+            con.executemany(
+                "UPDATE typed_prompts SET full_text = ? WHERE session_id = ? AND ts = ? AND text = ?", expanded,
+            )
     after = con.execute("SELECT count(*) FROM typed_prompts").fetchone()[0]
     return after - before, bad
 
@@ -638,6 +678,14 @@ def recompute_sent_by(con):
     if found:
         con.executemany("UPDATE typed_prompts SET sent_by = ? WHERE coalesce(full_text, text) = ?", found)
 
+def adopt_session_projects(con):
+    con.execute(
+        "UPDATE typed_prompts SET project = s.project FROM "
+        "(SELECT session_id, min(project) AS project FROM sessions "
+        "WHERE agent_id = '' AND project <> '' GROUP BY session_id) s "
+        "WHERE typed_prompts.project = '' AND typed_prompts.session_id = s.session_id"
+    )
+
 def ingest(con, root, codex_root=None):
     root = Path(root).expanduser()
     files_read = skipped = bad_total = 0
@@ -664,10 +712,18 @@ def ingest(con, root, codex_root=None):
         added, bad = ingest_history(con, history)
         counts["typed_prompts"] += added
         bad_total += bad
+    if codex_root is not None:
+        codex_history = Path(codex_root).expanduser() / "history.jsonl"
+        if codex_history.exists():
+            added, bad = ingest_history(con, codex_history, read_codex_history)
+            counts["typed_prompts"] += added
+            bad_total += bad
+    con.execute("UPDATE typed_prompts SET source = 'claude-code' WHERE source IS NULL")
     from bkf_store import store_dir
 
     bad_total += ingest_sent_log(con, store_dir() / SENT_LOG_NAME)
     renormalize_projects(con)
+    adopt_session_projects(con)
     recompute_sent_by(con)
     rows = ", ".join(f"{table} {n}" for table, n in counts.items())
     print(f"files read {files_read}, skipped {skipped}, rows added: {rows}, bad lines {bad_total}")

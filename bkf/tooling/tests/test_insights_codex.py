@@ -120,6 +120,75 @@ class CodexIngestTests(unittest.TestCase):
         self.ingest()
         self.assertEqual(self.q("SELECT DISTINCT project FROM sessions"), [("/Users/x/care_app",)])
 
+    def history(self, *lines):
+        self.codex.mkdir(exist_ok=True)
+        (self.codex / "history.jsonl").write_text(jl(*lines))
+
+    def test_codex_history_becomes_codex_typed_prompts_with_the_session_project(self):
+        self.write(SID, meta(cwd="/Users/x/repo"))
+        self.history({"session_id": SID, "ts": 1767225600, "text": "known"},
+                     {"session_id": "other", "ts": 1767225601, "text": "unknown"},
+                     "not json", {"session_id": "s", "text": "no ts"})
+        out = self.ingest()
+        self.assertIn("bad lines 2", out)
+        self.assertEqual(
+            self.q("SELECT ts, project, session_id, text, full_text, pasted, source FROM typed_prompts ORDER BY ts"),
+            [("2026-01-01T00:00:00+00:00", "/Users/x/repo", SID, "known", "known", False, "codex"),
+             ("2026-01-01T00:00:01+00:00", "", "other", "unknown", "unknown", False, "codex")])
+        self.ingest()
+        self.assertEqual(self.q("SELECT count(*) FROM typed_prompts"), [(2,)])
+
+    def test_history_rows_without_pastes_are_not_rewritten(self):
+        rows = [("t1", "", "s", "plain", False, "plain", "codex"),
+                ("t2", "", "s", "see [Pasted text #1]", True, "see pasted body", "claude-code")]
+        updates = []
+
+        class Spy:
+            def __init__(self, con):
+                self.con = con
+
+            def execute(self, sql, *args):
+                return self.con.execute(sql, *args)
+
+            def executemany(self, sql, params):
+                if sql.startswith("UPDATE typed_prompts SET full_text"):
+                    updates.extend(params)
+                return self.con.executemany(sql, params)
+
+        insights_store.ingest_history(Spy(self.con), Path("unused"), lambda _path: (rows, 0))
+        self.assertEqual(updates, [("see pasted body", "s", "t2", "see [Pasted text #1]")])
+
+    def test_prompt_without_project_gets_it_when_its_session_is_ingested_later(self):
+        self.history({"session_id": SID, "ts": 1767225600, "text": "early"})
+        self.ingest()
+        self.assertEqual(self.q("SELECT project FROM typed_prompts"), [("",)])
+        self.write(SID, meta(cwd="/Users/x/repo"))
+        self.ingest()
+        self.assertEqual(self.q("SELECT project FROM typed_prompts"), [("/Users/x/repo",)])
+
+    def test_claude_history_rows_are_claude_code_and_old_rows_gain_the_source(self):
+        path = Path(tempfile.mkdtemp()) / "old.duckdb"
+        old = duckdb.connect(str(path))
+        columns = [c for c in insights_store.COLUMNS["typed_prompts"] if c[0] != "source"]
+        old.execute("CREATE TABLE typed_prompts (%s)" % ", ".join(f"{n} {k}" for n, k in columns))
+        old.execute("INSERT INTO typed_prompts (ts, project, session_id, text) VALUES ('t', 'p', 's', 'old')")
+        old.close()
+        con = insights_store.connect(path)
+        self.addCleanup(con.close)
+        (self.claude / "history.jsonl").write_text(jl(
+            {"display": "new", "pastedContents": {}, "timestamp": 1767225600000, "project": "/p", "sessionId": "c"}))
+        with contextlib.redirect_stdout(io.StringIO()):
+            insights_store.ingest(con, self.claude)
+        self.assertEqual(con.execute("SELECT text, source FROM typed_prompts ORDER BY text").fetchall(),
+                         [("new", "claude-code"), ("old", "claude-code")])
+
+    def test_delegate_run_worktree_is_named_by_its_run(self):
+        self.assertEqual(
+            insights_store.normalize_project("/Users/x/.delegate-runs/software-factory-api/run1/worktree/app"),
+            "/Users/x/.delegate-runs/software-factory-api")
+        self.assertEqual(insights_store.normalize_project("/Users/x/.delegate-runs/software-factory-api"),
+                         "/Users/x/.delegate-runs/software-factory-api")
+
     def test_unrelated_paths_keep_their_project(self):
         self.assertEqual(insights_store.normalize_project("/Users/x/.plan-runs/care_app"),
                          "/Users/x/.plan-runs/care_app")

@@ -16,6 +16,7 @@ HUMAN_SIGNALS = ("go_aheads", "corrections", "not_understood", "interrupts", "us
 AGENT_SIGNALS = ("guard_denials", "error_loops", "rereads", "compactions")
 OTHER = "(other)"
 UNKNOWN = "(unknown)"
+UNKNOWN_PROJECT = "(unknown project)"
 SLASH_COMMAND = re.compile(r"^/[\w:.-]+$")
 
 
@@ -83,18 +84,20 @@ class _Data:
             self.scores.setdefault(sid, {})[name] = value
         self.prompts = []
         self.sent_count = 0
-        for ts, project, session_id, text, sent_by in con.execute(
-            "SELECT ts, project, session_id, text, sent_by FROM typed_prompts ORDER BY ts, session_id, text"
+        self.source_counts = Counter()
+        for ts, project, session_id, text, sent_by, source in con.execute(
+            "SELECT ts, project, session_id, text, sent_by, source FROM typed_prompts ORDER BY ts, session_id, text"
         ).fetchall():
             project = self.project_of(session_id, project)
             if ts < cutoff or _excluded(project, exclude):
                 continue
             if sent_by is None:
                 self.prompts.append((ts, project, session_id, text))
+                self.source_counts[source or "claude-code"] += 1
             else:
                 self.sent_count += 1
         per_project = Counter(s[1] for s in self.sessions)
-        known = set(per_project) | {p[1] for p in self.prompts}
+        known = (set(per_project) | {p[1] for p in self.prompts}) - {""}
         self.folded = {p for p in known if per_project[p] < min_sessions}
         self.names = _short_names(sorted(known - self.folded))
 
@@ -117,7 +120,10 @@ def _project_rows(data):
     groups = {}
 
     def group(project, period):
-        key = (OTHER, period) if project in data.folded else (data.label(project), period)
+        if not project:
+            key = (UNKNOWN_PROJECT, period)
+        else:
+            key = (OTHER, period) if project in data.folded else (data.label(project), period)
         return groups.setdefault(key, {"sessions": [], "prompts": 0})
 
     for sid, project, started, _ended in data.sessions:
@@ -297,6 +303,8 @@ def _header(con, db_path, data, days, split, exclude, now):
         f"- Period: last {days} days, from {(now - timedelta(days=days)).date().isoformat()}",
         f"- Sessions in the period: {_span(starts, ends or starts)}",
         f"- Typed prompts in the period: {_span(stamps, stamps)}",
+        "- Typed prompts per source in the period: "
+        + (", ".join(f"{k} {n}" for k, n in sorted(data.source_counts.items())) or "none"),
         f"- Prompts sent by bkf in the period: {data.sent_count}, not counted as typed",
         f"- Rows in the database: {counts}",
         "- Files with bad lines: " + ("; ".join(f"{p} ({n})" for p, n in bad) if bad else "none"),

@@ -303,7 +303,7 @@ class InsightsStoreTests(unittest.TestCase):
         con = insights_store.connect(db)
         self.addCleanup(con.close)
         columns = [r[0] for r in con.execute("SELECT name FROM pragma_table_info('typed_prompts')").fetchall()]
-        self.assertEqual(columns, ["ts", "project", "session_id", "text", "pasted", "full_text", "sent_by"])
+        self.assertEqual(columns, ["ts", "project", "session_id", "text", "pasted", "full_text", "sent_by", "source"])
         self.assertEqual(con.execute("SELECT count(*) FROM sent_prompts").fetchone(), (0,))
         self.sent_log(self.entry("old prompt"))
         insights_store.ingest_sent_log(con, self.state / "sent-prompts.jsonl")

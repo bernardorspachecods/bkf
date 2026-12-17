@@ -217,6 +217,17 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(names, {"alpha", "beta", "a/shared", "b/shared"})
         self.assertNotIn("/w/", self.build(exclude=["probe"]).split("\n## ", 1)[1])
 
+    def test_unknown_project_is_its_own_row_and_header_counts_sources(self):
+        self.add_projects("/x/one")
+        self.con.execute("INSERT INTO typed_prompts (ts, project, session_id, text, pasted, source) "
+                         "VALUES ('2026-06-12T10:00:00+00:00', '', 'zz', 'lost', false, 'codex')")
+        text = self.build(exclude=["probe"], min_sessions=3)
+        rows = {r["project"]: r for r in rows_of(text, "Projects")}
+        self.assertEqual(rows["(unknown project)"]["prompts"], "1")
+        self.assertFalse([n for n in rows if n.startswith("(other") and "unknown" in n])
+        head = text.split("\n## ")[0]
+        self.assertRegex(head, r"Typed prompts per source in the period: claude-code \d+, codex 1")
+
     def test_small_projects_fold_into_one_row_with_their_count(self):
         self.add_projects("/x/one", "/x/two", "/x/three")
         text = self.build(exclude=["probe"], min_sessions=3)
