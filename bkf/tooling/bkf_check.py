@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import Any
 
 import bkf_security
 import bkf_store
@@ -37,7 +38,20 @@ SECURITY_TIMEOUT = 1200
 NOTE = "Note: "
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 CHANGED_VARIABLE = "BKF_CHANGED"
+CORES_VARIABLE = "BKF_CORES"
 CHANGED_FILE = "changed.txt"
+
+
+@dataclasses.dataclass
+class Claim:
+    lock: int | None
+    slots: list[int]
+
+
+@dataclasses.dataclass(frozen=True)
+class Wait:
+    for_what: str
+    holds_place: bool
 
 
 @dataclasses.dataclass
@@ -45,8 +59,9 @@ class Running:
     step: Step
     process: subprocess.Popen[bytes]
     log: Path
-    slot: int
+    claim: Claim
     started: float
+    waited: float
 
 
 @dataclasses.dataclass(frozen=True)
@@ -56,6 +71,8 @@ class Result:
     seconds: float
     log: Path
     edited: tuple[str, ...] = ()
+    waited: float = 0
+    cores: int = 1
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -125,24 +142,69 @@ def choose(plan: Plan, store: Store, args: argparse.Namespace) -> tuple[list[Ste
     return chosen, notes, skipped
 
 
-def _start(root: Path, step: Step, log: Path, slot: int, changed: Path | None) -> Running:
+def _release(store: Store, claim: Claim) -> None:
+    store.free_slots(claim.slots)
+    if claim.lock is not None:
+        store.free_slot(claim.lock)
+
+
+def _claim(root: Path, step: Step, store: Store) -> Claim | Wait:
+    lock = None
+    if step.lock is not None:
+        lock = store.take_lock(root, step.lock)
+        if lock is None:
+            return Wait(f"the lock {step.lock}", holds_place=False)
+    slots = store.take_cores(*step.cores)
+    if slots is None:
+        if lock is not None:
+            store.free_slot(lock)
+        return Wait(f"{min(step.cores[0], store.core_count)} cores", holds_place=True)
+    return Claim(lock, slots)
+
+
+def _start(root: Path, step: Step, log: Path, claim: Claim, changed: Path | None, waited: float) -> Running:
     environ = {name: value for name, value in os.environ.items() if name != CHANGED_VARIABLE}
     if changed is not None:
         environ[CHANGED_VARIABLE] = str(changed)
+    environ[CORES_VARIABLE] = str(len(claim.slots))
     with open(log, "wb") as output:
         process = subprocess.Popen(
             ["bash", "-c", step.run], cwd=root, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
             start_new_session=True, env=environ,
         )
-    return Running(step, process, log, slot, time.monotonic())
+    return Running(step, process, log, claim, time.monotonic(), waited)
 
 
 def _finish(store: Store, item: Running, timed_out: bool) -> Result:
     stop_group(item.process, item.process.pid)
-    store.free_slot(item.slot)
+    _release(store, item.claim)
     passed = item.process.returncode == 0 and not timed_out
     status = PASSED if passed else "timed out" if timed_out else f"exit {item.process.returncode}"
-    return Result(item.step, status, time.monotonic() - item.started, item.log)
+    return Result(item.step, status, time.monotonic() - item.started, item.log, waited=item.waited,
+                  cores=len(item.claim.slots))
+
+
+def _begin(plan: Plan, store: Store, waiting: list[Step], running: list[Running], jobs: int, turns: dict[str, float],
+           told: dict[str, str], logs: Path, changed: Path | None) -> None:
+    for step in list(waiting):
+        if len(running) >= jobs:
+            return
+        turns.setdefault(step.name, time.monotonic())
+        claim = _claim(plan.root, step, store)
+        if isinstance(claim, Wait):
+            if told.get(step.name) != claim.for_what:
+                print(f"Waiting: {step.name} waits for {claim.for_what}.", flush=True)
+                told[step.name] = claim.for_what
+            if claim.holds_place:
+                return
+            continue
+        try:
+            running.append(_start(plan.root, step, logs / f"{step.name.replace('/', '-')}.log", claim, changed,
+                                  time.monotonic() - turns[step.name]))
+        except BaseException:
+            _release(store, claim)
+            raise
+        waiting.remove(step)
 
 
 def run_steps(plan: Plan, steps: list[Step], store: Store, jobs: int) -> list[Result]:
@@ -154,18 +216,11 @@ def run_steps(plan: Plan, steps: list[Step], store: Store, jobs: int) -> list[Re
     waiting = sorted(steps, key=lambda step: not step.slow)
     running: list[Running] = []
     results: list[Result] = []
-    told = False
+    turns: dict[str, float] = {}
+    told: dict[str, str] = {}
     try:
         while waiting or running:
-            while waiting:
-                slot = store.take_slot(jobs)
-                if slot is None:
-                    if not running and not told:
-                        print(f"Waiting: other sessions are running {jobs} steps, the most this machine runs at once.", flush=True)
-                        told = True
-                    break
-                step = waiting.pop(0)
-                running.append(_start(plan.root, step, logs / f"{step.name.replace('/', '-')}.log", slot, changed))
+            _begin(plan, store, waiting, running, jobs, turns, told, logs, changed)
             for item in list(running):
                 timed_out = time.monotonic() - item.started > item.step.timeout
                 if item.process.poll() is None and not timed_out:
@@ -201,8 +256,9 @@ def _settle(plan: Plan, store: Store, result: Result) -> Result:
     elif result.status != PASSED:
         store.forget(check_plan.key_of(plan, result.step, fast=plan.fast))
     store.record({"at": int(time.time()), "step": result.step.name, "seconds": round(result.seconds, 1),
-                  "status": result.status})
-    print(f"{'ok' if result.status == PASSED else 'FAILED':<10} {result.step.name} ({result.seconds:.0f}s)", flush=True)
+                  "status": result.status, "waited": round(result.waited, 1), "cores": result.cores})
+    print(f"{'ok' if result.status == PASSED else 'FAILED':<10} {result.step.name} "
+          f"({result.seconds:.0f}s, waited {result.waited:.0f}s, {result.cores} cores)", flush=True)
     if result.step.name.startswith(check_plan.OWN_PREFIX):
         for note in _notes(result.log):
             print(f"           {note}", flush=True)
@@ -286,18 +342,24 @@ def refresh_prepared(root: Path, args: argparse.Namespace) -> int | None:
     return None
 
 
+def _median(entries: list[dict[str, Any]], key: str, unit: str) -> str:
+    values = [entry[key] for entry in entries if key in entry]
+    return f"{statistics.median(values):.0f}{unit}" if values else "-"
+
+
 def show_times(store: Store) -> int:
-    by_step: dict[str, list[float]] = {}
+    by_step: dict[str, list[dict[str, Any]]] = {}
     for entry in store.past():
-        by_step.setdefault(entry["step"], []).append(entry["seconds"])
+        by_step.setdefault(entry["step"], []).append(entry)
     if not by_step:
         print("No step has run here yet.")
         return EXIT_OK
     width = max(len(name) for name in by_step)
-    print(f"{'step'.ljust(width)}  runs  median  slowest   total")
-    for name, seconds in sorted(by_step.items(), key=lambda item: -sum(item[1])):
+    print(f"{'step'.ljust(width)}  runs  median  slowest   total  waited  cores")
+    for name, entries in sorted(by_step.items(), key=lambda item: -sum(entry["seconds"] for entry in item[1])):
+        seconds = [entry["seconds"] for entry in entries]
         print(f"{name.ljust(width)}  {len(seconds):4}  {statistics.median(seconds):5.0f}s  {max(seconds):6.0f}s  "
-              f"{sum(seconds) / 60:4.0f} min")
+              f"{sum(seconds) / 60:4.0f} min  {_median(entries, 'waited', 's'):>6}  {_median(entries, 'cores', ''):>5}")
     return EXIT_OK
 
 
@@ -314,7 +376,7 @@ def _open_store(root: Path) -> Store:
             tempfile.TemporaryFile(dir=folder).close()
     except OSError as error:
         print(f"The bkf state folder cannot be written ({error}), so what passes here is not remembered.")
-        return Store(repo, {"BKF_STATE_DIR": tempfile.mkdtemp(prefix="bkf-check.")})
+        return Store(repo, {"BKF_STATE_DIR": tempfile.mkdtemp(prefix="bkf-check.")}, shared=False)
     return store
 
 

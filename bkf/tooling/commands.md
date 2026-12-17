@@ -146,6 +146,23 @@ step, nothing can tell, and the `--all` run in CI is what catches it, except for
 step CI skips because its `requires` program is not there. A repository with
 submodules cannot be checked because changes inside a submodule are not seen.
 
+**Weight and order.** Each step may declare `cores`, `memory_gib` and `lock` (see
+[the keys](/bkf/tooling/bkf-json.md#check-step-weight)), because a step that runs 18 workers and a lint step
+should not weigh the same. Steps start in this order: slow first, then the declared
+order. For each step `bkf check` takes its lock, then its cores, then starts the process
+and its timer, so waiting never counts against `timeout`. A step whose lock is held, by
+this check or another, is passed over and the next startable step goes. A step that
+finds fewer than its `min` cores free keeps its place: later steps do not take cores
+before it. The waiting line names what the step waits for. Cores are one slot per core of
+the machine, shared by every check on it; a step takes as many free slots as there are up
+to its `max`, counted and taken under one machine-wide lock so two checks never each hold
+part of what they need. A check still runs at most as many steps at once as
+`default_jobs()` allows. Each step gets `BKF_CORES`, the number of cores it took.
+
+**History.** Each step's result line shows `waited` (seconds from its turn until its
+process started) and the cores it took, as in `ok         db (95s, waited 12s, 8 cores)`;
+`bkf check --times` shows the medians.
+
 **Preparation.** When the tree's `worktree` section declares `inputs` and the tree has a record from its last
 [bkf prepare](#bkf-prepare), `bkf check` first runs the `worktree.prepare` commands again if an input changed or the
 last preparation did not finish. If preparation fails, resolve it with `bkf

@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import concurrent.futures
 import contextlib
+import fcntl
 import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -396,6 +399,179 @@ class ModeTests(CheckFixture):
         self.assertEqual(self.check("backend", "style")[0], 0)
 
 
+class WeightTests(CheckFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        cores = patch.object(os, "cpu_count", return_value=4)
+        cores.start()
+        self.addCleanup(cores.stop)
+        self.order = self.root / "order"
+        self.store = check_store.Store(bkf_store.repo_identity(self.work))
+
+    def weigh(self, name: str, body: str = "true", **keys: object) -> None:
+        self.steps[name] = {"run": f"echo {name} >> '{self.order}'; {body}", "inputs": ["app"], **keys}
+
+    def started(self) -> list[str]:
+        return self.order.read_text().split() if self.order.exists() else []
+
+    def recorded(self, name: str) -> dict[str, object]:
+        return [entry for entry in self.store.past() if entry["step"] == name][-1]
+
+    def test_steps_with_the_same_lock_never_overlap(self) -> None:
+        body = f"mkdir '{self.root}/in' || exit 1; sleep 0.4; rmdir '{self.root}/in'"
+        for name in ("a", "b", "c"):
+            self.weigh(name, body, lock="db")
+        self.declare(self.work)
+        self.assertEqual(self.check("a", "b", "c")[0], 0)
+
+    def test_a_lock_is_held_across_two_checks_of_the_same_checkout(self) -> None:
+        self.weigh("a", f"mkdir '{self.root}/in' || exit 1; sleep 1; rmdir '{self.root}/in'", lock="db")
+        self.declare(self.work)
+        command = [sys.executable, str(Path(bkf_check.__file__).with_name("bkf_cli.py")), "check", "a"]
+        environ = {**os.environ, "PYTHONPATH": str(Path(bkf_check.__file__).parent)}
+        checks = [subprocess.Popen(command, cwd=self.work, env=environ, stdout=subprocess.DEVNULL) for _ in range(2)]
+        self.assertEqual([check.wait(60) for check in checks], [0, 0])
+
+    def test_a_busy_lock_does_not_block_a_later_step_without_one(self) -> None:
+        self.weigh("a", "sleep 1", lock="db", slow=True)
+        self.weigh("b", lock="db", slow=True)
+        self.weigh("c")
+        self.declare(self.work)
+        code, _, output = self.check("a", "b", "c")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.started(), ["a", "c", "b"])
+        self.assertIn("b waits for the lock db", output)
+
+    def test_a_step_that_needs_more_cores_than_are_free_waits_and_keeps_its_place(self) -> None:
+        self.weigh("a", "sleep 1.2", cores=[3, 3], slow=True)
+        self.weigh("b", cores=[3, 3], slow=True)
+        self.weigh("c")
+        self.declare(self.work)
+        code, _, output = self.check("a", "b", "c")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.started(), ["a", "b", "c"])
+        self.assertIn("b waits for 3 cores", output)
+        self.assertGreater(self.recorded("b")["waited"], 0.5)
+        self.assertRegex(output, r"ok +b \(\d+s, waited [1-9]\d*s, 3 cores\)")
+        self.assertEqual((self.recorded("a")["waited"], self.recorded("a")["cores"]), (0, 3))
+
+    def test_a_step_takes_as_many_cores_as_are_free_up_to_its_maximum(self) -> None:
+        for name, cores in (("a", [2, 6]), ("b", [1, 3])):
+            self.weigh(name, f"echo $BKF_CORES > '{self.root}/{name}.cores'", cores=cores, slow=name == "a")
+        self.declare(self.work)
+        self.assertEqual(self.check("a")[0], 0)
+        self.assertEqual((self.root / "a.cores").read_text().strip(), "4")
+        self.assertEqual(self.check("b")[0], 0)
+        self.assertEqual((self.root / "b.cores").read_text().strip(), "3")
+
+    def test_a_state_folder_that_cannot_be_written_gives_each_step_exactly_its_minimum(self) -> None:
+        (self.root / "file").write_text("x")
+        self.weigh("a", f"echo $BKF_CORES > '{self.root}/a.cores'", cores=[2, 6])
+        self.declare(self.work)
+        with patch.dict(os.environ, {"BKF_STATE_DIR": str(self.root / "file" / "state")}):
+            code, _, output = self.check("a")
+        self.assertEqual(code, 0)
+        self.assertIn("cannot be written", output)
+        self.assertEqual((self.root / "a.cores").read_text().strip(), "2")
+
+    def test_the_timeout_counts_from_the_start_of_the_process(self) -> None:
+        self.weigh("a", "sleep 1.2", lock="db", slow=True)
+        self.weigh("b", "sleep 0.3", lock="db", timeout=0.8)
+        self.declare(self.work)
+        code, _, output = self.check("a", "b")
+        self.assertEqual(code, 0, output)
+        self.assertGreater(self.recorded("b")["waited"], 0.8)
+
+    def test_history_keeps_what_a_step_waited_and_took(self) -> None:
+        self.weigh("a", cores=[2, 2])
+        self.declare(self.work)
+        self.check("a")
+        entry = self.recorded("a")
+        self.assertEqual((entry["cores"], entry["waited"]), (2, 0))
+        self.assertRegex(self.check("--times")[2], r"a +1 +\d+s +\d+s +\d+ min +0s +2")
+
+    def test_everything_is_freed_when_a_step_times_out_or_fails(self) -> None:
+        self.weigh("a", "sleep 30", cores=[2, 2], lock="db", timeout=0.3, slow=True)
+        self.weigh("b", "exit 1", cores=[2, 2], lock="db", slow=True)
+        self.weigh("c", cores=[4, 4], lock="db")
+        self.declare(self.work)
+        code, ran, output = self.check("a", "b", "c")
+        self.assertEqual(code, 1)
+        self.assertEqual(self.started(), ["a", "b", "c"])
+        self.assertRegex(output, r"ok +c ")
+        self.assertIsNotNone(self.store.take_lock(self.work, "db"))
+        self.assertEqual(len(self.store.take_cores(4, 4) or []), 4)
+
+    def test_everything_is_freed_when_the_run_is_interrupted(self) -> None:
+        self.weigh("a", f"trap '' TERM; echo $$ > '{self.root}/pid'; sleep 30", cores=[4, 4], lock="db")
+        self.declare(self.work)
+        process = subprocess.Popen(
+            [sys.executable, str(Path(bkf_check.__file__).with_name("bkf_cli.py")), "check", "a"], cwd=self.work,
+            stdout=subprocess.PIPE, text=True,
+            env={**os.environ, "PYTHONPATH": str(Path(bkf_check.__file__).parent)},
+        )
+        self.addCleanup(process.stdout.close)
+        while not (self.root / "pid").exists():
+            time.sleep(0.05)
+        self.assertIsNone(self.store.take_lock(self.work, "db"))
+        process.terminate()
+        time.sleep(0.3)
+        process.terminate()
+        process.wait(20)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int((self.root / "pid").read_text()), 0)
+        self.assertIsNotNone(self.store.take_lock(self.work, "db"))
+        self.assertEqual(len(self.store.take_cores(4, 4) or []), 4)
+
+    def test_slots_are_counted_and_taken_under_the_machine_mutex(self) -> None:
+        self.store.slots.mkdir(parents=True, exist_ok=True)
+        mutex = os.open(self.store.slots / "mutex", os.O_RDWR | os.O_CREAT)
+        self.addCleanup(lambda: os.close(mutex) if mutex >= 0 else None)
+        fcntl.flock(mutex, fcntl.LOCK_EX)
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            taking = pool.submit(self.store.take_cores, 1, 1)
+            time.sleep(0.3)
+            self.assertFalse(taking.done())
+            fcntl.flock(mutex, fcntl.LOCK_UN)
+            self.assertEqual(len(taking.result(10)), 1)
+
+    def test_competing_takers_neither_deadlock_nor_starve_nor_oversubscribe(self) -> None:
+        held = 0
+        most = 0
+        guard = threading.Lock()
+
+        def work(wants: tuple[int, int]) -> None:
+            nonlocal held, most
+            store = check_store.Store(bkf_store.repo_identity(self.work))
+            for _ in range(15):
+                slots = None
+                while slots is None:
+                    slots = store.take_cores(*wants)
+                    time.sleep(0.001)
+                with guard:
+                    held += len(slots)
+                    most = max(most, held)
+                time.sleep(0.003)
+                with guard:
+                    held -= len(slots)
+                store.free_slots(slots)
+
+        wants = [(3, 4), (3, 3), (2, 4), (4, 4), (1, 2), (3, 3)]
+        with concurrent.futures.ThreadPoolExecutor(len(wants)) as pool:
+            for future in [pool.submit(work, want) for want in wants]:
+                future.result(60)
+        self.assertLessEqual(most, 4)
+
+    def test_old_slot_files_do_not_hold_the_new_slots(self) -> None:
+        old = self.store.slots.parent
+        old.mkdir(parents=True, exist_ok=True)
+        handles = [os.open(old / str(number), os.O_RDWR | os.O_CREAT) for number in range(6)]
+        self.addCleanup(lambda: [os.close(handle) for handle in handles])
+        for handle in handles:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        self.assertEqual(len(self.store.take_cores(4, 4) or []), 4)
+
+
 class DeclarationTests(CheckFixture):
     def refused(self, *words: str) -> None:
         self.declare(self.work)
@@ -430,6 +606,23 @@ class DeclarationTests(CheckFixture):
     def test_a_misspelled_key_is_refused(self) -> None:
         self.steps["app"]["slwo"] = True
         self.refused("slwo")
+
+    def test_malformed_weights_are_refused_with_the_step_and_the_key(self) -> None:
+        wrong = {
+            "cores": [[0, 1], [3, 2], [1], [1, 2, 3], "2", 2, [1.5, 2], [True, 2], [1, None]],
+            "memory_gib": [-1, 1.5, True, "8"],
+            "lock": ["", "  ", 3, ["db"]],
+        }
+        for key, values in wrong.items():
+            for value in values:
+                with self.subTest(key=key, value=value):
+                    self.steps["app"][key] = value
+                    self.refused(f"steps.app.{key}")
+                    del self.steps["app"][key]
+        self.steps["app"].update({"cores": [2, 8], "memory_gib": 4, "lock": "db"})
+        self.declare(self.work)
+        step = check_plan.declared(self.work).steps[0]
+        self.assertEqual((step.cores, step.memory_gib, step.lock), ((2, 8), 4, "db"))
 
     def test_another_version_is_refused(self) -> None:
         self.section["version"] = 2

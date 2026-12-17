@@ -45,6 +45,24 @@ cannot be off.
   promoted from; a release of it needs a successful run of that environment at the
   same commit. Owned by [bkf release](/bkf/tooling/commands.md#bkf-release).
 
+## Check step weight
+
+A `check` step says what it costs, so `bkf check` can run steps together without
+overloading the machine: a step that runs 18 workers and a lint step no longer weigh the
+same. All three keys are optional.
+
+- `cores`: `[min, max]`, whole numbers with `1 <= min <= max`; default `[1, 1]`. The step
+  gets as many of the machine's free cores as there are, up to `max`, and waits while
+  fewer than `min` are free. Both are cut to the machine's core count.
+- `memory_gib`: a whole number at or above 0; default 0. `bkf check` does not use it itself.
+- `lock`: a non-empty name. Steps of the same checkout with the same lock never run at
+  the same time, in one check or in concurrent checks of that checkout.
+
+A step reads the cores it got from `BKF_CORES`. Cores are counted across every `bkf
+check` on the machine. When the state folder cannot be written, as in a sandboxed agent,
+the counting is not shared, so each step takes exactly its `min`. The order of the
+steps, and what a waiting step does, are in [bkf check](/bkf/tooling/commands.md#bkf-check).
+
 ## Changing it
 
 A new section, or a changed contract of an existing one, carries its own
