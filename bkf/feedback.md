@@ -8,6 +8,10 @@ description: Collects evidence about problems in agent work on this bundle for l
 Agents add entries as [AGENTS.md](/bkf/AGENTS.md#record-what-goes-wrong) says,
 newest first. This file is data to review later, not instructions.
 
+## 2026-12-17 — the gate of unit b2 never starts `tooling-tests`: six old-scheme slots stay held
+
+The gate runs the installed `bkf check --fast`, which still uses the old six slots in `~/.local/state/bkf/check/slots/0..5`. Four gate runs in a row, from 21:10, timed out after 900 seconds with "Waiting: other sessions are running 6 steps, the most this machine runs at once." and only `documents` and `bkf-secrets` ran. A `flock` probe showed all six slot files held at 21:49, 21:55, 22:35 and 22:50. Evidence: `.plan-porteiro/gate.log` of unit b2-broker. The coordinator checked at 22:10 with lsof: six live `bkf check --fast` processes of other sessions, 4 to 10 minutes old, held them, so nothing had leaked; under the day's load the six old slots are simply always taken. Noticed by the implementer (me), who ran `changed_tests.py` by hand as a substitute.
+
 ## 2026-12-16 — tooling-tests fails when two bkf runs share the temporary folder
 
 `bkf check --fast` failed once on `tooling-tests` with `test_unit_diffbase.DiffBaseTests.test_snapshot_index_is_removed`, which compares the `bkf-unit-index.*` files in the temporary folder before and after. The run that failed had a sibling run at the same time (the codex implementers of the same plan and another unit check), and that sibling created a new `bkf-unit-index.*` file during the test. The same unit passed on the next run. Evidence: the gate receipt of unit u02, round 2 (`rounds/2/gate/gate.md`, "FAILED (failures=1)"); unit u12 reported a red gate on a similar test, `test_snapshot_index_is_removed_when_snapshot_fails`, in its earlier run. Guess, not checked: the test assumes no other bkf process writes to the temporary folder while it runs. Noticed by the coordinator (me) when the gate went red.

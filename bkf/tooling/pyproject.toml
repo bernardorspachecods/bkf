@@ -51,6 +51,7 @@ py-modules = [
     "bkf_upgrade",
     "bkf_unit",
     "context_hook",
+    "check_broker",
     "check_plan",
     "check_store",
     "comments_hook",

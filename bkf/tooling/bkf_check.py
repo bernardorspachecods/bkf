@@ -15,6 +15,7 @@ from typing import Any
 
 import bkf_security
 import bkf_store
+import check_broker
 import check_plan
 import merge_git
 import prepare_record
@@ -23,7 +24,7 @@ import unit_checkout
 from check_plan import CheckError, Declaration, Plan, Step
 from check_store import Store
 from unit_errors import RunError
-from unit_gate import stop_group, tail_of
+from unit_gate import DELEGATED_VARIABLE, stop_group, tail_of
 
 EXIT_OK = 0
 EXIT_RED = 1
@@ -46,12 +47,17 @@ CHANGED_FILE = "changed.txt"
 class Claim:
     lock: int | None
     slots: list[int]
+    cores: int
+    env: dict[str, str] = dataclasses.field(default_factory=dict)
+    hold: check_broker.Hold | None = None
 
 
-@dataclasses.dataclass(frozen=True)
-class Wait:
-    for_what: str
-    holds_place: bool
+@dataclasses.dataclass
+class Asked:
+    step: Step
+    hold: check_broker.Hold
+    lock: int | None
+    told: bool = False
 
 
 @dataclasses.dataclass
@@ -146,27 +152,16 @@ def _release(store: Store, claim: Claim) -> None:
     store.free_slots(claim.slots)
     if claim.lock is not None:
         store.free_slot(claim.lock)
-
-
-def _claim(root: Path, step: Step, store: Store) -> Claim | Wait:
-    lock = None
-    if step.lock is not None:
-        lock = store.take_lock(root, step.lock)
-        if lock is None:
-            return Wait(f"the lock {step.lock}", holds_place=False)
-    slots = store.take_cores(*step.cores)
-    if slots is None:
-        if lock is not None:
-            store.free_slot(lock)
-        return Wait(f"{min(step.cores[0], store.core_count)} cores", holds_place=True)
-    return Claim(lock, slots)
+    if claim.hold is not None:
+        claim.hold.release()
 
 
 def _start(root: Path, step: Step, log: Path, claim: Claim, changed: Path | None, waited: float) -> Running:
     environ = {name: value for name, value in os.environ.items() if name != CHANGED_VARIABLE}
     if changed is not None:
         environ[CHANGED_VARIABLE] = str(changed)
-    environ[CORES_VARIABLE] = str(len(claim.slots))
+    environ.update(claim.env)
+    environ[CORES_VARIABLE] = str(claim.cores)
     with open(log, "wb") as output:
         process = subprocess.Popen(
             ["bash", "-c", step.run], cwd=root, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
@@ -181,30 +176,126 @@ def _finish(store: Store, item: Running, timed_out: bool) -> Result:
     passed = item.process.returncode == 0 and not timed_out
     status = PASSED if passed else "timed out" if timed_out else f"exit {item.process.returncode}"
     return Result(item.step, status, time.monotonic() - item.started, item.log, waited=item.waited,
-                  cores=len(item.claim.slots))
+                  cores=item.claim.cores)
 
 
-def _begin(plan: Plan, store: Store, waiting: list[Step], running: list[Running], jobs: int, turns: dict[str, float],
-           told: dict[str, str], logs: Path, changed: Path | None) -> None:
-    for step in list(waiting):
-        if len(running) >= jobs:
-            return
-        turns.setdefault(step.name, time.monotonic())
-        claim = _claim(plan.root, step, store)
-        if isinstance(claim, Wait):
-            if told.get(step.name) != claim.for_what:
-                print(f"Waiting: {step.name} waits for {claim.for_what}.", flush=True)
-                told[step.name] = claim.for_what
-            if claim.holds_place:
-                return
-            continue
+class Schedule:
+    def __init__(self, plan: Plan, steps: list[Step], store: Store, jobs: int, logs: Path, changed: Path | None) -> None:
+        self.plan = plan
+        self.store = store
+        self.jobs = jobs
+        self.logs = logs
+        self.changed = changed
+        self.waiting = sorted(steps, key=lambda step: not step.slow)
+        self.rank = {step.name: number for number, step in enumerate(self.waiting)}
+        self.asked: list[Asked] = []
+        self.running: list[Running] = []
+        self.results: list[Result] = []
+        self.turns: dict[str, float] = {}
+        self.told: dict[str, str] = {}
+        self.broker = check_broker.discover(os.environ)
+        self.delegated = bool(os.environ.get(DELEGATED_VARIABLE))
+
+    def run(self) -> list[Result]:
         try:
-            running.append(_start(plan.root, step, logs / f"{step.name.replace('/', '-')}.log", claim, changed,
-                                  time.monotonic() - turns[step.name]))
+            while self.waiting or self.asked or self.running:
+                self._collect()
+                self._begin()
+                self._reap()
+                time.sleep(POLL_SECONDS)
+        finally:
+            self._stop_all()
+        return self.results
+
+    def _tell(self, step: Step, for_what: str) -> None:
+        if self.told.get(step.name) != for_what:
+            print(f"Waiting: {step.name} waits for {for_what}.", flush=True)
+            self.told[step.name] = for_what
+
+    def _begin(self) -> None:
+        for step in list(self.waiting):
+            if len(self.running) + len(self.asked) >= self.jobs:
+                return
+            self.turns.setdefault(step.name, time.monotonic())
+            lock = None
+            if step.lock is not None:
+                lock = self.store.take_lock(self.plan.root, step.lock)
+                if lock is None:
+                    self._tell(step, f"the lock {step.lock}")
+                    continue
+            if self.broker is not None:
+                self.waiting.remove(step)
+                hold = check_broker.ask(self.broker, step.cores, step.memory_gib, self.delegated, self.plan.root,
+                                        f"{self.store.name}/{step.name}")
+                self.asked.append(Asked(step, hold, lock))
+                continue
+            slots = self.store.take_cores(*step.cores)
+            if slots is None:
+                if lock is not None:
+                    self.store.free_slot(lock)
+                self._tell(step, f"{min(step.cores[0], self.store.core_count)} cores")
+                return
+            self.waiting.remove(step)
+            self._launch(step, Claim(lock, slots, len(slots)))
+
+    def _launch(self, step: Step, claim: Claim) -> None:
+        try:
+            self.running.append(_start(self.plan.root, step, self.logs / f"{step.name.replace('/', '-')}.log", claim,
+                                       self.changed, time.monotonic() - self.turns[step.name]))
         except BaseException:
-            _release(store, claim)
+            _release(self.store, claim)
             raise
-        waiting.remove(step)
+
+    def _collect(self) -> None:
+        failures: list[check_broker.Failure] = []
+        for asked in list(self.asked):
+            outcome = asked.hold.outcome
+            if outcome is None:
+                if not asked.told:
+                    print(f"Waiting: {asked.step.name} is waiting for the machine.", flush=True)
+                    asked.told = True
+            elif isinstance(outcome, check_broker.Failure):
+                failures.append(outcome)
+            else:
+                self.asked.remove(asked)
+                self._launch(asked.step, Claim(asked.lock, [], outcome.cores, outcome.env, asked.hold))
+        if failures and self.broker is not None:
+            print(failures[0].note(self.broker), flush=True)
+            self.broker = None
+            self._drop_asked()
+
+    def _drop_asked(self) -> None:
+        for asked in self.asked:
+            asked.hold.release()
+            if asked.lock is not None:
+                self.store.free_slot(asked.lock)
+            self.waiting.append(asked.step)
+        self.asked.clear()
+        self.waiting.sort(key=lambda step: self.rank[step.name])
+
+    def _reap(self) -> None:
+        for item in list(self.running):
+            timed_out = time.monotonic() - item.started > item.step.timeout
+            if item.process.poll() is None and not timed_out:
+                continue
+            ended = _finish(self.store, item, timed_out)
+            self.running.remove(item)
+            self.results.append(_settle(self.plan, self.store, ended))
+
+    def _stop_all(self) -> None:
+        if not self.running and not self.asked:
+            return
+        handlers = {number: signal.signal(number, signal.SIG_IGN) for number in (signal.SIGINT, *STOP_SIGNALS)}
+        try:
+            for item in self.running:
+                _finish(self.store, item, False)
+            for asked in self.asked:
+                asked.hold.release()
+                if asked.lock is not None:
+                    self.store.free_slot(asked.lock)
+        finally:
+            for number, handler in handlers.items():
+                signal.signal(number, handler)
 
 
 def run_steps(plan: Plan, steps: list[Step], store: Store, jobs: int) -> list[Result]:
@@ -213,37 +304,7 @@ def run_steps(plan: Plan, steps: list[Step], store: Store, jobs: int) -> list[Re
     if plan.fast:
         changed = logs / CHANGED_FILE
         changed.write_text("".join(f"{path}\n" for path in plan.changed), encoding="utf-8", errors="surrogateescape")
-    waiting = sorted(steps, key=lambda step: not step.slow)
-    running: list[Running] = []
-    results: list[Result] = []
-    turns: dict[str, float] = {}
-    told: dict[str, str] = {}
-    try:
-        while waiting or running:
-            _begin(plan, store, waiting, running, jobs, turns, told, logs, changed)
-            for item in list(running):
-                timed_out = time.monotonic() - item.started > item.step.timeout
-                if item.process.poll() is None and not timed_out:
-                    continue
-                ended = _finish(store, item, timed_out)
-                running.remove(item)
-                results.append(_settle(plan, store, ended))
-            time.sleep(POLL_SECONDS)
-    finally:
-        _stop_all(store, running)
-    return results
-
-
-def _stop_all(store: Store, running: list[Running]) -> None:
-    if not running:
-        return
-    handlers = {number: signal.signal(number, signal.SIG_IGN) for number in (signal.SIGINT, *STOP_SIGNALS)}
-    try:
-        for item in running:
-            _finish(store, item, False)
-    finally:
-        for number, handler in handlers.items():
-            signal.signal(number, handler)
+    return Schedule(plan, steps, store, jobs, logs, changed).run()
 
 
 def _settle(plan: Plan, store: Store, result: Result) -> Result:

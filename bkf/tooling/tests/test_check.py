@@ -6,6 +6,7 @@ import fcntl
 import io
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,7 @@ from unittest.mock import patch
 
 import bkf_check
 import bkf_store
+import check_broker
 import prepare_record
 import security_tools
 import check_plan
@@ -36,9 +38,11 @@ class CheckFixture(unittest.TestCase):
         self.ran = self.root / "ran"
         self.version = self.root / "version"
         self.version.write_text("1\n")
-        environ = patch.dict(os.environ, {"BKF_STATE_DIR": str(self.root / "state")})
+        environ = patch.dict(os.environ, {"BKF_STATE_DIR": str(self.root / "state"),
+                                          "XDG_CONFIG_HOME": str(self.root / "config"), "BKF_BROKER": ""})
         environ.start()
         self.addCleanup(environ.stop)
+        os.environ.pop("BKF_DELEGATED", None)
         own = patch.object(bkf_check, "own_steps", lambda *_: ())
         own.start()
         self.addCleanup(own.stop)
@@ -570,6 +574,248 @@ class WeightTests(CheckFixture):
         for handle in handles:
             fcntl.flock(handle, fcntl.LOCK_EX)
         self.assertEqual(len(self.store.take_cores(4, 4) or []), 4)
+
+
+FAKE_BROKER = """
+import json, os, select, sys
+state = os.environ["FAKE_STATE"]
+name = sys.argv[-1].replace("/", "_")
+def mark(kind, text=""):
+    with open(f"{state}/{name}.{kind}", "w") as handle:
+        handle.write(text)
+mark("args", json.dumps(sys.argv[1:]))
+mode = os.environ.get("FAKE_MODE", "grant")
+if mode == "die":
+    print("first line", file=sys.stderr, flush=True)
+    print("queue is read-only", file=sys.stderr, flush=True)
+    sys.exit(3)
+if select.select([sys.stdin], [], [], float(os.environ.get("FAKE_DELAY", "0")))[0]:
+    mark("cancelled")
+    sys.exit(0)
+if mode == "garbage":
+    print("hello", flush=True)
+    sys.stdin.read()
+    mark("released")
+    sys.exit(0)
+print(json.dumps({"cores": int(os.environ.get("FAKE_CORES", "2")), "memory_gib": 0, "inherited": False,
+                  "env": {"FAKE_LEASE": "lease-" + name}}), flush=True)
+if mode == "exit-after":
+    sys.exit(0)
+sys.stdin.read()
+mark("released")
+"""
+
+
+class BrokerTests(CheckFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        cores = patch.object(os, "cpu_count", return_value=4)
+        cores.start()
+        self.addCleanup(cores.stop)
+        self.state = self.root / "broker state"
+        self.state.mkdir()
+        self.script = self.state / "fake broker.py"
+        self.script.write_text(FAKE_BROKER, encoding="utf-8")
+        self.store = check_store.Store(bkf_store.repo_identity(self.work))
+        self.use_broker()
+
+    def use_broker(self, **fake: str) -> None:
+        command = f"{shlex.quote(sys.executable)} {shlex.quote(str(self.script))}"
+        environ = patch.dict(os.environ, {"BKF_BROKER": command, "FAKE_STATE": str(self.state),
+                                          **{f"FAKE_{key.upper()}": value for key, value in fake.items()}})
+        environ.start()
+        self.addCleanup(environ.stop)
+
+    def add(self, name: str, body: str = "true", **keys: object) -> None:
+        self.steps[name] = {"run": body, "inputs": ["app"], **keys}
+        self.declare(self.work)
+
+    def request(self, name: str) -> list[str]:
+        return json.loads((self.state / f"repo_{name}.args").read_text())
+
+    def released(self, name: str) -> bool:
+        return (self.state / f"repo_{name}.released").exists()
+
+    def recorded(self, name: str) -> dict[str, object]:
+        return [entry for entry in self.store.past() if entry["step"] == name][-1]
+
+    def cli(self, *arguments: str) -> subprocess.Popen[str]:
+        return subprocess.Popen(
+            [sys.executable, str(Path(bkf_check.__file__).with_name("bkf_cli.py")), "check", *arguments], cwd=self.work,
+            stdout=subprocess.PIPE, text=True, env={**os.environ, "PYTHONPATH": str(Path(bkf_check.__file__).parent)},
+        )
+
+    def test_the_request_names_cores_memory_class_session_and_step(self) -> None:
+        self.add("a", cores=[2, 4], memory_gib=3)
+        self.assertEqual(self.check("a")[0], 0)
+        self.assertEqual(self.request("a"), ["--cores", "2:4", "--memory", "3", "--class", "interactive",
+                                             "--session", str(self.work), "--name", "repo/a"])
+
+    def test_a_delegated_session_asks_as_a_unit(self) -> None:
+        self.add("a")
+        with patch.dict(os.environ, {"BKF_DELEGATED": "1"}):
+            self.assertEqual(self.check("a")[0], 0)
+        self.assertEqual(self.request("a")[self.request("a").index("--class") + 1], "unit")
+
+    def test_the_grant_reaches_the_step_and_the_broker_is_released_after_it(self) -> None:
+        self.add("a", f"echo $FAKE_LEASE $BKF_CORES > '{self.root}/seen'; test ! -e '{self.state}/repo_a.released'")
+        code, _, output = self.check("a")
+        self.assertEqual(code, 0, output)
+        self.assertEqual((self.root / "seen").read_text().split(), ["lease-repo_a", "2"])
+        self.assertTrue(self.released("a"))
+        self.assertEqual(self.recorded("a")["cores"], 2)
+
+    def test_the_broker_is_released_when_the_step_fails(self) -> None:
+        self.add("a", "exit 1")
+        self.assertEqual(self.check("a")[0], 1)
+        self.assertTrue(self.released("a"))
+
+    def test_the_broker_is_released_when_the_step_times_out(self) -> None:
+        self.add("a", "sleep 30", timeout=0.3)
+        code, _, output = self.check("a")
+        self.assertEqual(code, 1)
+        self.assertIn("timed out", output)
+        self.assertTrue(self.released("a"))
+
+    def test_the_broker_is_released_when_the_run_is_interrupted(self) -> None:
+        self.add("a", f"trap '' TERM; echo $$ > '{self.root}/pid'; sleep 30")
+        process = self.cli("a")
+        self.addCleanup(process.stdout.close)
+        while not (self.root / "pid").exists():
+            time.sleep(0.05)
+        self.assertFalse(self.released("a"))
+        process.terminate()
+        time.sleep(0.3)
+        process.terminate()
+        process.wait(20)
+        self.assertTrue(self.released("a"))
+
+    def test_a_step_still_waiting_for_the_broker_leaves_its_place_when_the_run_is_interrupted(self) -> None:
+        self.use_broker(delay="30")
+        self.add("a", lock="db")
+        process = self.cli("a")
+        self.addCleanup(process.stdout.close)
+        while not (self.state / "repo_a.args").exists():
+            time.sleep(0.05)
+        process.terminate()
+        process.wait(20)
+        self.assertTrue((self.state / "repo_a.cancelled").exists())
+        self.assertIsNotNone(self.store.take_lock(self.work, "db"))
+
+    def test_the_wait_is_announced_recorded_and_not_timed(self) -> None:
+        self.use_broker(delay="1")
+        self.add("a", "sleep 0.1", timeout=0.6)
+        code, _, output = self.check("a")
+        self.assertEqual(code, 0, output)
+        self.assertIn("a is waiting for the machine", output)
+        self.assertGreater(self.recorded("a")["waited"], 0.8)
+
+    def test_a_step_is_asked_for_only_once_it_holds_its_lock(self) -> None:
+        self.use_broker(delay="0.3")
+        self.add("a", f"sleep 0.6; test ! -e '{self.state}/repo_c.args'", lock="db")
+        self.add("c", lock="db")
+        code, _, output = self.check("a", "c")
+        self.assertEqual(code, 0, output)
+        self.assertTrue((self.state / "repo_c.args").exists())
+
+    def test_no_more_requests_than_jobs_are_in_flight(self) -> None:
+        self.use_broker(delay="0.3")
+        self.add("a", f"sleep 0.6; test ! -e '{self.state}/repo_c.args'", slow=True)
+        self.add("b", "sleep 1", slow=True)
+        self.add("c")
+        code, _, output = self.check("a", "b", "c")
+        self.assertEqual(code, 0, output)
+        self.assertTrue((self.state / "repo_c.args").exists())
+
+    def test_a_broker_that_exits_after_granting_does_not_affect_the_step(self) -> None:
+        self.use_broker(mode="exit-after")
+        self.add("a", "sleep 0.3; echo $FAKE_LEASE > '{}'".format(self.root / "seen"))
+        code, _, output = self.check("a")
+        self.assertEqual(code, 0, output)
+        self.assertEqual((self.root / "seen").read_text().strip(), "lease-repo_a")
+
+    def test_a_missing_broker_falls_back_to_the_slots_with_one_note(self) -> None:
+        with patch.dict(os.environ, {"BKF_BROKER": str(self.root / "no such broker")}):
+            self.add("a", f"echo $BKF_CORES > '{self.root}/a.cores'", cores=[1, 3])
+            self.add("b", f"echo $BKF_CORES > '{self.root}/b.cores'")
+            code, _, output = self.check("a", "b")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(output.count("the broker"), 1)
+        self.assertIn("no such broker", output)
+        self.assertEqual([(self.root / f"{name}.cores").read_text().strip() for name in "ab"], ["3", "1"])
+
+    def test_a_broker_that_dies_before_its_line_falls_back_with_one_note_naming_it(self) -> None:
+        self.use_broker(mode="die")
+        self.add("a", f"echo $BKF_CORES > '{self.root}/a.cores'")
+        self.add("b", f"echo $BKF_CORES > '{self.root}/b.cores'")
+        code, _, output = self.check("a", "b")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(output.count("the broker"), 1)
+        self.assertIn("fake broker.py", output)
+        self.assertIn("exited with code 3", output)
+        self.assertRegex(output, r"it said: queue is read-only\.")
+        self.assertNotIn("it said: first line", output)
+        self.assertEqual([(self.root / f"{name}.cores").read_text().strip() for name in "ab"], ["1", "1"])
+
+    def test_a_broker_that_prints_something_else_falls_back(self) -> None:
+        self.use_broker(mode="garbage")
+        self.add("a", f"echo $BKF_CORES > '{self.root}/a.cores'")
+        code, _, output = self.check("a")
+        self.assertEqual(code, 0, output)
+        self.assertIn("not a grant", output)
+        self.assertEqual((self.root / "a.cores").read_text().strip(), "1")
+        self.assertTrue(self.released("a"))
+
+    def test_the_failure_of_one_request_sends_the_steps_still_waiting_to_the_slots(self) -> None:
+        self.use_broker(mode="die")
+        for name in "abc":
+            self.add(name, f"echo $BKF_CORES > '{self.root}/{name}.cores'")
+        code, ran, output = self.check("a", "b", "c")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(output.count("the broker"), 1)
+        self.assertEqual(sorted(path.name for path in self.root.glob("?.cores")), ["a.cores", "b.cores", "c.cores"])
+
+    def test_the_broker_comes_from_the_environment_before_the_config_file(self) -> None:
+        config = self.root / "config" / "bkf"
+        config.mkdir(parents=True)
+        (config / "broker").write_text(f"\n  {sys.executable} /nonexistent/other-broker\n second line\n")
+        self.add("a")
+        self.assertEqual(self.check("a")[0], 0)
+        self.assertTrue((self.state / "repo_a.args").exists())
+
+    def test_the_first_non_empty_line_of_the_config_file_is_the_broker(self) -> None:
+        config = self.root / "config" / "bkf"
+        config.mkdir(parents=True)
+        command = f"{shlex.quote(sys.executable)} {shlex.quote(str(self.script))}"
+        (config / "broker").write_text(f"\n  {command}  \nsecond line\n")
+        with patch.dict(os.environ, {"BKF_BROKER": ""}):
+            self.add("a")
+            code, _, output = self.check("a")
+        self.assertEqual(code, 0, output)
+        self.assertTrue((self.state / "repo_a.args").exists())
+        self.assertEqual(self.recorded("a")["cores"], 2)
+
+    def test_without_a_broker_the_slots_apply_and_nothing_is_said(self) -> None:
+        with patch.dict(os.environ, {"BKF_BROKER": ""}):
+            self.add("a", f"echo $BKF_CORES > '{self.root}/a.cores'", cores=[1, 3])
+            code, _, output = self.check("a")
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("broker", output)
+        self.assertEqual((self.root / "a.cores").read_text().strip(), "3")
+        self.assertFalse((self.state / "repo_a.args").exists())
+
+
+class GrantTests(unittest.TestCase):
+    def test_a_grant_needs_every_key_with_its_type(self) -> None:
+        good = {"cores": 2, "memory_gib": 0, "inherited": False, "env": {"A": "1"}}
+        self.assertEqual(check_broker.parse_grant(json.dumps(good)), check_broker.Grant(2, 0, False, {"A": "1"}))
+        for change in ({"cores": 0}, {"cores": True}, {"cores": "2"}, {"memory_gib": -1}, {"inherited": 1},
+                       {"env": []}, {"env": {"A": 1}}, {"env": None}):
+            with self.subTest(change=change), self.assertRaises(check_broker.GrantError):
+                check_broker.parse_grant(json.dumps({**good, **change}))
+        for line in ("hello", "[]", json.dumps({"cores": 1})):
+            with self.subTest(line=line), self.assertRaises(check_broker.GrantError):
+                check_broker.parse_grant(line)
 
 
 class DeclarationTests(CheckFixture):

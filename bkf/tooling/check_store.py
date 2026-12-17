@@ -24,6 +24,7 @@ class Store:
         base = bkf_store.store_dir(environ) / "check"
         digest = hashlib.sha256(repo.encode()).hexdigest()[:12]
         self.shared = shared
+        self.name = Path(repo).name
         self.core_count = os.cpu_count() or 1
         self.slots = base / "slots" / "weighted"
         self.locks = base / "locks"
