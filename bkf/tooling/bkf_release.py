@@ -34,7 +34,16 @@ class Plan:
     subject: str
     previous: str | None
     run: str
+    after: str | None
     tag: str
+
+
+@dataclasses.dataclass(frozen=True)
+class Declaration:
+    run: str | None = None
+    after: str | None = None
+    off: str | None = None
+    problem: str | None = None
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -78,32 +87,45 @@ def _short(sha: str | None) -> str:
     return sha[:12] if sha else "(none)"
 
 
-def _declared_run(root: Path, environment: str) -> tuple[str | None, str | None]:
+def _declared_run(root: Path, environment: str) -> Declaration:
     shown = _git(root, "show", "HEAD:bkf.json")
     if shown.returncode != 0:
-        return None, None
+        return Declaration()
     try:
         data = json.loads(shown.stdout)
     except ValueError:
-        return None, None
+        return Declaration()
     if not isinstance(data, dict):
-        return None, None
+        return Declaration()
     try:
         reason = bkf_common.off_reason(data, "release")
     except ValueError as exc:
         raise ReleaseError(str(exc)) from None
     if reason is not None:
-        return None, reason
+        return Declaration(off=reason)
     release = data.get("release")
-    if not isinstance(release, dict) or type(release.get("version")) is not int or release["version"] != 1:
-        return None, None
+    if not isinstance(release, dict) or type(release.get("version")) is not int or release["version"] not in (1, 2):
+        return Declaration()
     environments = release.get("environments")
     entry = environments.get(environment) if isinstance(environments, dict) else None
     run = entry.get("run") if isinstance(entry, dict) else None
-    return (run if isinstance(run, str) and run.strip() else None), None
+    run = run if isinstance(run, str) and run.strip() else None
+    if not isinstance(entry, dict) or "after" not in entry:
+        return Declaration(run=run)
+    if release["version"] == 1:
+        return Declaration(run=run, problem=(
+            f"bkf.json declares environments.{environment}.after, which needs release.version 2: set release.version to 2, "
+            f"commit it on {TARGET}, push it and run this again"))
+    target = entry["after"]
+    names = environments if isinstance(environments, dict) else {}
+    if not isinstance(target, str) or target == environment or target not in names:
+        return Declaration(run=run, problem=(
+            f"environments.{environment}.after must name another environment of release.environments: fix it in bkf.json, "
+            f"commit it on {TARGET}, push it and run this again"))
+    return Declaration(run=run, after=target)
 
 
-def _refusals(root: Path, environment: str) -> tuple[list[str], str | None]:
+def _refusals(root: Path, environment: str) -> tuple[list[str], str | None, str | None]:
     problems: list[str] = []
     branch = merge_git.branch_of(root)
     if branch != TARGET:
@@ -119,19 +141,21 @@ def _refusals(root: Path, environment: str) -> tuple[list[str], str | None]:
         if head is None or head != remote:
             problems.append(f"HEAD {_short(head)} is not origin/{TARGET} {_short(remote)}: push with `git push origin {TARGET}`, "
                             f"or update with `git pull --ff-only origin {TARGET}`, then run this again")
-    run, off = _declared_run(root, environment)
-    if off is not None:
-        problems.append(f"the repository turned the release off ({off}): there is nothing to release")
-    elif run is None:
+    declaration = _declared_run(root, environment)
+    if declaration.off is not None:
+        problems.append(f"the repository turned the release off ({declaration.off}): there is nothing to release")
+    elif declaration.run is None:
         problems.append(f"bkf.json at HEAD does not declare this release: add {RELEASE_EXAMPLE} with "
                         f"environments.{environment}, commit it on {TARGET}, push it and run this again")
+    if declaration.problem is not None:
+        problems.append(declaration.problem)
     if _config(root, "gpg.format") != "ssh" or not _config(root, "user.signingkey"):
         problems.append("git does not sign with an SSH key: run `git config gpg.format ssh` and "
                         "`git config user.signingkey <path to your private key>`, then run this again")
-    return problems, run
+    return problems, declaration.run, declaration.after
 
 
-def _plan(root: Path, environment: str, run: str) -> Plan:
+def _plan(root: Path, environment: str, run: str, after: str | None) -> Plan:
     tags = _output(root, "tag", "--list", f"release/{environment}/*", "--sort=-refname").splitlines()
     return Plan(
         environment=environment,
@@ -140,6 +164,7 @@ def _plan(root: Path, environment: str, run: str) -> Plan:
         subject=_output(root, "log", "-1", "--format=%s"),
         previous=tags[0] if tags else None,
         run=run,
+        after=after,
         tag=f"release/{environment}/{stamp()}",
     )
 
@@ -207,12 +232,12 @@ def main(argv: list[str] | None = None, directory: str | Path | None = None) -> 
         if top is None:
             return _refuse("run it inside a git repository")
         root = Path(top).resolve()
-        problems, run = _refusals(root, environment)
+        problems, run, after = _refusals(root, environment)
         if problems or run is None:
             for problem in problems:
                 print(f"bkf release: {problem}", file=sys.stderr)
             return EXIT_REFUSED
-        plan = _plan(root, environment, run)
+        plan = _plan(root, environment, run, after)
         _show(root, plan)
         if not _confirmed():
             print("Cancelled: nothing was created.")

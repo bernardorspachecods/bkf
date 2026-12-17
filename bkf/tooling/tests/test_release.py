@@ -83,6 +83,14 @@ class ReleaseFixture(unittest.TestCase):
         return subprocess.run(["git", "-C", str(self.origin), "tag", "--list", "release/*"], capture_output=True,
                               text=True, check=True).stdout.strip()
 
+    def assert_refused(self, reason: str, environment: str = "prod") -> None:
+        code, output = self.run_command(environment)
+        self.assertEqual(code, 2, output)
+        self.assertIn("bkf release:", output)
+        self.assertIn(reason, output)
+        self.assertEqual(self.local_tags(), "")
+        self.assertEqual(self.remote_tags(), "")
+
     def run_command(self, environment: str = "prod", answer: str = "y\n", terminal: bool = True) -> tuple[int, str]:
         output = io.StringIO()
         with patch.object(sys, "stdin", Terminal(answer, terminal)), contextlib.redirect_stdout(output), \
@@ -92,14 +100,6 @@ class ReleaseFixture(unittest.TestCase):
 
 
 class RefusalTests(ReleaseFixture):
-    def assert_refused(self, reason: str, environment: str = "prod") -> None:
-        code, output = self.run_command(environment)
-        self.assertEqual(code, 2, output)
-        self.assertIn("bkf release:", output)
-        self.assertIn(reason, output)
-        self.assertEqual(self.local_tags(), "")
-        self.assertEqual(self.remote_tags(), "")
-
     def test_refuses_a_branch_other_than_main(self) -> None:
         self.git("switch", "-q", "-c", "feature")
         self.assert_refused("not main")
@@ -116,7 +116,6 @@ class RefusalTests(ReleaseFixture):
     def test_refuses_a_bkf_json_that_does_not_declare_the_release(self) -> None:
         declarations = {
             "no release section": {},
-            "version 2": {"release": {"version": 2, "environments": {"prod": {"run": "make deploy"}}}},
             "version true": {"release": {"version": True, "environments": {"prod": {"run": "make deploy"}}}},
             "another environment": {"release": {"version": 1, "environments": {"staging": {"run": "make deploy"}}}},
             "empty run": {"release": {"version": 1, "environments": {"prod": {"run": " "}}}},
@@ -149,6 +148,65 @@ class RefusalTests(ReleaseFixture):
 
     def test_refuses_an_environment_that_bkf_json_does_not_declare(self) -> None:
         self.assert_refused("does not declare this release", environment="staging")
+
+
+class VersionTwoTests(ReleaseFixture):
+    def declare(self, release: dict) -> None:
+        self.write("bkf.json", json.dumps({"release": release}))
+        self.publish_commit("declare")
+
+    def assert_created(self, code: int, output: str) -> None:
+        self.assertEqual(code, 0, output)
+        self.assertRegex(self.local_tags(), TAG)
+        self.assertEqual(self.local_tags(), self.remote_tags())
+
+    def test_version_2_without_after_releases_like_version_1(self) -> None:
+        self.declare({"version": 2, "environments": {"prod": {"run": "make deploy"}}})
+        code, output = self.run_command()
+        self.assert_created(code, output)
+        self.assertIn("CI runs: make deploy", output)
+
+    def test_version_2_with_a_valid_after_gets_past_the_refusals(self) -> None:
+        self.declare({"version": 2, "environments": {
+            "prod": {"run": "make deploy", "after": "staging"},
+            "staging": {"run": "make stage"},
+        }})
+        code, output = self.run_command()
+        self.assert_created(code, output)
+        self.assertIn("CI runs: make deploy", output)
+
+    def test_refuses_a_release_version_that_is_not_1_or_2(self) -> None:
+        self.declare({"version": 3, "environments": {"prod": {"run": "make deploy"}}})
+        self.assert_refused("does not declare this release")
+
+    def test_refuses_after_with_release_version_1(self) -> None:
+        self.declare({"version": 1, "environments": {
+            "prod": {"run": "make deploy", "after": "staging"},
+            "staging": {"run": "make stage"},
+        }})
+        self.assert_refused("which needs release.version 2: set release.version to 2, commit it on main")
+
+    def test_refuses_an_after_that_is_not_another_declared_environment(self) -> None:
+        staging = {"staging": {"run": "make stage"}}
+        cases = {
+            "names itself": {"prod": {"run": "make deploy", "after": "prod"}, **staging},
+            "names an undeclared environment": {"prod": {"run": "make deploy", "after": "qa"}, **staging},
+            "is a number": {"prod": {"run": "make deploy", "after": 5}, **staging},
+            "is null": {"prod": {"run": "make deploy", "after": None}, **staging},
+            "is a list": {"prod": {"run": "make deploy", "after": ["staging"]}, **staging},
+        }
+        for name, environments in cases.items():
+            with self.subTest(after=name):
+                self.declare({"version": 2, "environments": environments})
+                self.assert_refused("must name another environment of release.environments: fix it in bkf.json")
+
+    def test_an_invalid_after_in_another_environment_does_not_block_the_requested_one(self) -> None:
+        self.declare({"version": 2, "environments": {
+            "prod": {"run": "make deploy"},
+            "staging": {"run": "make stage", "after": "staging"},
+        }})
+        code, output = self.run_command()
+        self.assert_created(code, output)
 
 
 class ConfirmationTests(ReleaseFixture):
