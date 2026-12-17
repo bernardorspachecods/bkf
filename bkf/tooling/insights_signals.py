@@ -158,9 +158,16 @@ def compute(con):
         rows.append((session_id, agent_id, "compactions", compactions, "signal", SIGNALS_VERSION, "", created))
     con.execute("BEGIN TRANSACTION")
     try:
-        con.execute("DELETE FROM scores WHERE source = 'signal' AND version = ?", [SIGNALS_VERSION])
+        # ext: DuckDB cannot delete and re-insert a key of a persisted unique index in one transaction
+        con.execute("CREATE TEMP TABLE new_scores AS SELECT * FROM scores LIMIT 0")
         if rows:
-            con.executemany("INSERT INTO scores VALUES (?, ?, ?, ?, ?, ?, ?, ?)", rows)
+            con.executemany("INSERT INTO new_scores VALUES (?, ?, ?, ?, ?, ?, ?, ?)", rows)
+        con.execute("INSERT OR REPLACE INTO scores SELECT * FROM new_scores")
+        con.execute(
+            "DELETE FROM scores WHERE source = 'signal' AND version = ? AND (session_id, agent_id, name) "
+            "NOT IN (SELECT session_id, agent_id, name FROM new_scores)", [SIGNALS_VERSION],
+        )
+        con.execute("DROP TABLE new_scores")
         con.execute("COMMIT")
     except BaseException:
         con.execute("ROLLBACK")

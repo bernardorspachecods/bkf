@@ -1,5 +1,7 @@
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 import insights_signals
@@ -195,6 +197,28 @@ class SignalsTests(unittest.TestCase):
         self.assertEqual([r["session_id"] for r in insights_signals.flagged(self.con, top=1)], ["b"])
         line = insights_signals.format_flagged(rows[1])
         self.assertIn("corrections=1 user_rejections=1", line)
+
+
+class SignalsOnDiskTests(unittest.TestCase):
+    def test_rerun_on_saved_file(self):
+        path = Path(tempfile.mkdtemp()) / "insights.duckdb"
+        con = insights_store.connect(str(path))
+        con.execute("INSERT INTO sessions (session_id, agent_id, compactions) VALUES ('s1', '', 2), ('s2', '', 1)")
+        insights_signals.compute(con)
+        con.execute("INSERT INTO scores VALUES ('s1', '', 'quality', 4, 'human', 1, '', 't')")
+        first = con.execute("SELECT * FROM scores WHERE source = 'signal' ORDER BY 1, 3").fetchall()
+        con.close()
+
+        con = insights_store.connect(str(path))
+        self.addCleanup(con.close)
+        insights_signals.compute(con)
+        again = con.execute("SELECT session_id, name, value FROM scores WHERE source = 'signal' ORDER BY 1, 2").fetchall()
+        self.assertEqual(again, [("s1", "compactions", 2), ("s2", "compactions", 1)])
+        self.assertEqual(len(first), 2)
+        con.execute("UPDATE sessions SET compactions = 0 WHERE session_id = 's2'")
+        insights_signals.compute(con)
+        names = con.execute("SELECT session_id, name, source FROM scores ORDER BY 1, 2, 3").fetchall()
+        self.assertEqual(names, [("s1", "compactions", "signal"), ("s1", "quality", "human")])
 
 
 if __name__ == "__main__":
