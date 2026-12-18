@@ -651,6 +651,16 @@ class BrokerTests(CheckFixture):
         self.assertEqual(self.request("a"), ["--cores", "2:4", "--memory", "3", "--class", "interactive",
                                              "--session", str(self.work), "--name", "repo/a"])
 
+    def test_a_plan_unit_worktree_asks_in_its_plan_session(self) -> None:
+        plan = self.root / "plan"
+        unit = plan / "units" / "u1"
+        (unit / "worktree").mkdir(parents=True)
+        (unit / "worktree-checkout").write_text("/somewhere\n", encoding="utf-8")
+        self.assertEqual(check_broker.session_of(unit / "worktree"), plan)
+        self.assertEqual(check_broker.session_of(self.work), self.work)
+        (unit / "worktree-checkout").unlink()
+        self.assertEqual(check_broker.session_of(unit / "worktree"), unit / "worktree")
+
     def test_a_delegated_session_asks_as_a_unit(self) -> None:
         self.add("a")
         with patch.dict(os.environ, {"BKF_DELEGATED": "1"}):

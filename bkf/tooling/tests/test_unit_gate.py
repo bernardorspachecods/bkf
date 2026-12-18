@@ -10,7 +10,8 @@ import time
 import unittest
 from unittest import mock
 
-from unit_gate import gate_commands, run_gate
+import unit_gate
+from unit_gate import gate_commands, is_bkf_check_command, run_gate
 
 
 TOOLING_DIR = Path(__file__).resolve().parents[1]
@@ -84,6 +85,7 @@ class GateCliTests(unittest.TestCase):
                 "exit_code": 0,
                 "timed_out": False,
                 "log": "gate-1.log",
+                "timeout": 5.0,
             },
         )
         seconds = data["commands"][0]["seconds"]
@@ -368,6 +370,85 @@ class GateCommandsTests(unittest.TestCase):
 
     def test_brief_without_fences_gives_an_empty_list(self):
         self.assertEqual(gate_commands([self.brief("none.md", "no fences here\n")]), [])
+
+
+class IsBkfCheckCommandTests(unittest.TestCase):
+    def test_bkf_check_alone_is_matched(self):
+        self.assertTrue(is_bkf_check_command("bkf check"))
+
+    def test_bkf_check_with_flags_is_matched(self):
+        self.assertTrue(is_bkf_check_command("bkf check --fast"))
+        self.assertTrue(is_bkf_check_command("bkf check --step=foo"))
+        self.assertTrue(is_bkf_check_command("bkf check --fast --verbose"))
+
+    def test_shell_operators_are_rejected(self):
+        self.assertFalse(is_bkf_check_command("bkf check --fast && true"))
+        self.assertFalse(is_bkf_check_command("bkf check; x"))
+        self.assertFalse(is_bkf_check_command("bkf check | cat"))
+        self.assertFalse(is_bkf_check_command("bkf check $(x)"))
+        self.assertFalse(is_bkf_check_command("bkf check `x`"))
+        self.assertFalse(is_bkf_check_command("bkf check > out"))
+        self.assertFalse(is_bkf_check_command("bkf check < in"))
+        self.assertFalse(is_bkf_check_command("bkf check --fast\nsleep 1"))
+
+    def test_different_command_is_rejected(self):
+        self.assertFalse(is_bkf_check_command("bkf run"))
+        self.assertFalse(is_bkf_check_command("echo check"))
+        self.assertFalse(is_bkf_check_command("env X=1 bkf check"))
+
+    def test_empty_and_single_word_are_rejected(self):
+        self.assertFalse(is_bkf_check_command(""))
+        self.assertFalse(is_bkf_check_command("bkf"))
+
+
+class GateCeilingTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.cwd = self.root / "work"
+        self.cwd.mkdir()
+
+    def test_bkf_check_command_runs_longer_than_gate_limit_under_ceiling(self):
+        out = self.root / "ceiling-pass"
+        with mock.patch.object(unit_gate, "_BKF_CHECK_CEILING", 1.0), \
+             mock.patch.object(unit_gate, "is_bkf_check_command", return_value=True):
+            data = run_gate(str(self.cwd), 0.1, str(out), ["sleep 0.5"])
+        entry = data["commands"][0]
+        self.assertEqual(entry["exit_code"], 0)
+        self.assertFalse(entry["timed_out"])
+        self.assertEqual(entry["timeout"], 1.0)
+
+    def test_bkf_check_command_times_out_at_ceiling_not_gate_limit(self):
+        out = self.root / "ceiling-timeout"
+        with mock.patch.object(unit_gate, "_BKF_CHECK_CEILING", 0.3), \
+             mock.patch.object(unit_gate, "is_bkf_check_command", return_value=True):
+            data = run_gate(str(self.cwd), 0.1, str(out), ["sleep 2"])
+        entry = data["commands"][0]
+        self.assertEqual(entry["exit_code"], 124)
+        self.assertTrue(entry["timed_out"])
+        self.assertEqual(entry["timeout"], 0.3)
+        md = (out / "gate.md").read_text()
+        self.assertIn("timed out after 0.3 seconds", md)
+
+    def test_non_bkf_check_command_uses_gate_limit(self):
+        out = self.root / "not-check"
+        with mock.patch.object(unit_gate, "_BKF_CHECK_CEILING", 1.0):
+            data = run_gate(str(self.cwd), 0.1, str(out), ["sleep 2"])
+        entry = data["commands"][0]
+        self.assertEqual(entry["exit_code"], 124)
+        self.assertTrue(entry["timed_out"])
+        self.assertEqual(entry["timeout"], 0.1)
+
+    def test_gate_limit_larger_than_ceiling_is_used_for_bkf_check(self):
+        out = self.root / "ceiling-gt"
+        with mock.patch.object(unit_gate, "_BKF_CHECK_CEILING", 0.1), \
+             mock.patch.object(unit_gate, "is_bkf_check_command", return_value=True):
+            data = run_gate(str(self.cwd), 0.5, str(out), ["sleep 0.3"])
+        entry = data["commands"][0]
+        self.assertEqual(entry["exit_code"], 0)
+        self.assertFalse(entry["timed_out"])
+        self.assertEqual(entry["timeout"], 0.5)
 
 
 if __name__ == "__main__":

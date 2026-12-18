@@ -14,7 +14,7 @@ import time
 import bkf_common
 from bkf_common import DECLARATION_NAME
 from unit_errors import RunError
-from unit_gate import delegated_environ
+from unit_gate import command_timeout, delegated_environ, _timeout_text
 from unit_receipt import receipt_gate_file, receipt_path, write_receipt
 
 
@@ -32,7 +32,7 @@ id=$(date +%s)-$$-$RANDOM
 mkdir -p "$d/req" "$d/res"
 printf '%s\\0' "$@" >"$d/req/.$id.tmp"
 mv "$d/req/.$id.tmp" "$d/req/$id"
-limit=$(( ${PORTEIRO_WAIT:-1800} * 2 )); n=0
+limit=$(( ${PORTEIRO_WAIT:-15000} * 2 )); n=0
 while [ ! -e "$d/res/$id.done" ]; do
   sleep 0.5; n=$((n + 1))
   [ "$n" -lt "$limit" ] || { echo "ponte: no answer from the runner" >&2; exit 124; }
@@ -305,9 +305,11 @@ def porteiro_handle(checkout, unit, base_file, gate_commands, request_file, log_
         elapsed = int(time.time() - started)
         _log(log_path, unit, "ALLOWED exit={0} {1}s".format(exit_code, elapsed), argv)
     else:
-        timeout, timeout_text = _timeout_value()
+        base_timeout, _ = _timeout_value()
+        command_line = " ".join(argv)
+        effective_timeout = command_timeout(command_line, base_timeout)
         started = time.time()
-        command = ["bash", "-c", " ".join(argv)] if mode == "shell" else argv
+        command = ["bash", "-c", command_line] if mode == "shell" else argv
         with output_path.open("wb") as output:
             try:
                 process = subprocess.Popen(
@@ -325,12 +327,14 @@ def porteiro_handle(checkout, unit, base_file, gate_commands, request_file, log_
                 output.write(diagnostic.encode("utf-8", errors="replace"))
             else:
                 try:
-                    exit_code = process.wait(timeout=timeout)
+                    exit_code = process.wait(timeout=effective_timeout)
                 except subprocess.TimeoutExpired:
                     _stop_group(process, process.pid)
                     exit_code = 142
                     with output_path.open("ab") as output:
-                        output.write("ponte: timed out after {0}s\n".format(timeout_text).encode("utf-8"))
+                        output.write(
+                            "ponte: timed out after {0}s\n".format(_timeout_text(effective_timeout)).encode("utf-8")
+                        )
                 else:
                     _stop_group(process, process.pid)
         elapsed = int(time.time() - started)

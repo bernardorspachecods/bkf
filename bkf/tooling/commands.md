@@ -171,7 +171,8 @@ shell line), else the first non-empty line of `$XDG_CONFIG_HOME/bkf/broker` (def
 ```
 
 with stdin and stdout pipes and the broker's stderr passed on to the check's output. `C` is
-`unit` when `BKF_DELEGATED` is set, else `interactive`; `ROOT` is the checkout root; `REPO`
+`unit` when `BKF_DELEGATED` is set, else `interactive`; `ROOT` is the checkout root, or the plan folder for a plan unit's worktree, so the units of a
+plan take their turns as one session; `REPO`
 is the repository's folder name; `MIN:MAX` and `GIB` are the step's `cores` and `memory_gib`.
 The broker waits until the machine has room, then prints one JSON line,
 `{"cores": N, "memory_gib": N, "inherited": bool, "env": {...}}`, and keeps the place until

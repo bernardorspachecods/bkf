@@ -2,6 +2,7 @@ import errno
 import json
 import os
 import pathlib
+import re
 import subprocess
 import tempfile
 import time
@@ -9,6 +10,7 @@ import unittest
 from unittest import mock
 
 import unit_bridge as bridge
+import unit_gate
 from unit_receipt import receipt_path, receipt_passes
 
 
@@ -421,6 +423,43 @@ class BridgeTests(unittest.TestCase):
             self.assertIn(b"exit code 124", result.stdout)
             receipt = json.loads(receipt_path(unit).read_text(encoding="utf-8"))
             self.assertEqual(receipt["red"], 1)
+
+    def test_shell_mode_bkf_check_command_uses_ceiling_not_porteiro_limit(self):
+        gate = "sleep 0.5"
+        with mock.patch.dict(os.environ, {"PLAN_PORTEIRO_TIMEOUT": "0.1"}), \
+             mock.patch.object(unit_gate, "_BKF_CHECK_CEILING", 1.0), \
+             mock.patch.object(unit_gate, "is_bkf_check_command", return_value=True), \
+             bridge.porteiro(self.checkout, "01-unit", self.base_file, [gate], self.log):
+            result = subprocess.run(
+                [str(self.checkout / ".plan-porteiro" / "ponte"), "sleep", "0.5"],
+                capture_output=True,
+            )
+        self.assertEqual(result.returncode, 0)
+        self.assertNotIn(b"timed out", result.stdout)
+
+    def test_shell_mode_bkf_check_command_times_out_at_ceiling(self):
+        gate = "sleep 2"
+        with mock.patch.dict(os.environ, {"PLAN_PORTEIRO_TIMEOUT": "0.1"}), \
+             mock.patch.object(unit_gate, "_BKF_CHECK_CEILING", 0.3), \
+             mock.patch.object(unit_gate, "is_bkf_check_command", return_value=True), \
+             bridge.porteiro(self.checkout, "01-unit", self.base_file, [gate], self.log):
+            result = subprocess.run(
+                [str(self.checkout / ".plan-porteiro" / "ponte"), "sleep", "2"],
+                capture_output=True,
+            )
+        self.assertEqual(result.returncode, 142)
+        self.assertTrue(result.stdout.endswith(b"ponte: timed out after 0.3s\n"))
+
+    def test_porteiro_ponte_default_wait_outlasts_ceiling(self):
+        script = bridge.porteiro_ponte_script()
+        m = re.search(r"\$\{PORTEIRO_WAIT:-(\d+)\}", script)
+        self.assertIsNotNone(m, "PORTEIRO_WAIT default not found in ponte script")
+        default_wait = int(m.group(1))
+        self.assertGreaterEqual(
+            default_wait,
+            unit_gate._BKF_CHECK_CEILING + 300,
+            "ponte default PORTEIRO_WAIT must be at least ceiling + 300s margin",
+        )
 
 
 if __name__ == "__main__":

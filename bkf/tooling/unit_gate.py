@@ -10,6 +10,9 @@ import time
 _TERM_GRACE_SECONDS = 2.0
 _POLL_SECONDS = 0.05
 
+_BKF_CHECK_CEILING = 4 * 3600.0
+_SHELL_METACHAR_RE = re.compile(r'[|&;()<>`${}!\\\'"\n\r]')
+
 
 def gate_commands(brief_paths):
     commands = []
@@ -34,6 +37,19 @@ def gate_commands(brief_paths):
 
 
 DECLARED_CHECK_GATE = "bkf check --fast"
+
+
+def is_bkf_check_command(command):
+    if _SHELL_METACHAR_RE.search(command):
+        return False
+    parts = command.split()
+    return len(parts) >= 2 and parts[0] == "bkf" and parts[1] == "check"
+
+
+def command_timeout(command, base_timeout):
+    if is_bkf_check_command(command):
+        return max(base_timeout, _BKF_CHECK_CEILING)
+    return base_timeout
 
 
 def _declares_check(checkout, base_file):
@@ -134,6 +150,7 @@ def _run_command(command, cwd, timeout, log_path):
         "exit_code": exit_code,
         "timed_out": timed_out,
         "seconds": time.monotonic() - started,
+        "timeout": timeout,
         "log": os.path.basename(log_path),
     }
 
@@ -148,29 +165,29 @@ def _timeout_text(timeout):
     return "{0:g}".format(timeout)
 
 
-def _write_markdown(path, cwd, timeout, commands, red):
+def _write_markdown(path, cwd, results, red):
     with open(path, "w", encoding="utf-8", newline="") as output:
         output.write("# Gate\n\n")
         output.write("bkf ran these commands in {0}, outside any agent.\n".format(cwd))
-        if not commands:
+        if not results:
             output.write("No gate commands were given, so no checks were run. This is a gap, not a pass.\n")
             return
         output.write("\n")
         if red:
             output.write(
                 "Result: RED, {0} of {1} commands failed. A reviewer cannot override a red result.\n\n".format(
-                    red, len(commands)
+                    red, len(results)
                 )
             )
         else:
-            output.write("Result: all green ({0} commands).\n\n".format(len(commands)))
-        for index, item in enumerate(commands):
+            output.write("Result: all green ({0} commands).\n\n".format(len(results)))
+        for index, item in enumerate(results):
             if index:
                 output.write("\n")
             output.write("### `{0}`\n\n".format(item["command"]))
             if item["timed_out"]:
                 output.write(
-                    "exit code: 124 (timed out after {0} seconds)\n\n".format(_timeout_text(timeout))
+                    "exit code: 124 (timed out after {0} seconds)\n\n".format(_timeout_text(item["timeout"]))
                 )
             else:
                 output.write("exit code: {0}\n\n".format(item["exit_code"]))
@@ -194,9 +211,10 @@ def run_gate(cwd, timeout, out, commands, before_command=None):
         if before_command is not None:
             before_command(command)
         log_name = "gate-{0}.log".format(index)
-        results.append(_run_command(command, cwd, timeout, os.path.join(out, log_name)))
+        cmd_timeout = command_timeout(command, timeout)
+        results.append(_run_command(command, cwd, cmd_timeout, os.path.join(out, log_name)))
     red = sum(1 for item in results if item["exit_code"] != 0)
-    _write_markdown(os.path.join(out, "gate.md"), cwd, timeout, results, red)
+    _write_markdown(os.path.join(out, "gate.md"), cwd, results, red)
     data = {"cwd": cwd, "timeout": timeout, "commands": results, "red": red}
     with open(os.path.join(out, "gate.json"), "w", encoding="utf-8", newline="") as output:
         json.dump(data, output, ensure_ascii=False)

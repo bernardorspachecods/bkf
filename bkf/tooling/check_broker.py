@@ -153,7 +153,14 @@ class Hold:
         self.process = None
 
 
+def session_of(root: Path) -> Path:
+    unit = root.parent
+    if root.name == "worktree" and unit.parent.name == "units" and (unit / "worktree-checkout").is_file():
+        return unit.parent.parent
+    return root
+
+
 def ask(command: str, cores: tuple[int, int], memory_gib: int, delegated: bool, session: Path, name: str) -> Hold:
     arguments = ["--cores", f"{cores[0]}:{cores[1]}", "--memory", str(memory_gib),
-                 "--class", UNIT if delegated else INTERACTIVE, "--session", str(session), "--name", name]
+                 "--class", UNIT if delegated else INTERACTIVE, "--session", str(session_of(session)), "--name", name]
     return Hold(command, arguments)
