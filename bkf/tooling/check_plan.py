@@ -28,7 +28,7 @@ WHOLE_REPOSITORY = "."
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 FAST = "fast"
 SECTION_KEYS = {"version", "tools", "ignore", "steps"}
-STEP_KEYS = {"run", "inputs", "slow", "commit", "requires", "timeout"}
+STEP_KEYS = {"run", "inputs", "slow", "commit", "requires", "timeout", "cores", "memory_gib", "lock"}
 
 
 class CheckError(Exception):
@@ -45,6 +45,9 @@ class Step:
     requires: str | None = None
     timeout: float = DEFAULT_TIMEOUT
     always: bool = False
+    cores: tuple[int, int] = (1, 1)
+    memory_gib: int = 0
+    lock: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -109,6 +112,17 @@ def _known(entry: dict[str, Any], allowed: set[str], where: str) -> None:
         raise CheckError(f"{DECLARATION_NAME}: {where} has unknown keys: {', '.join(unknown)}")
 
 
+def _whole(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _cores(entry: dict[str, Any], where: str) -> tuple[int, int]:
+    value = entry.get("cores", [1, 1])
+    if not isinstance(value, list) or len(value) != 2 or not all(_whole(item) for item in value) or not 1 <= value[0] <= value[1]:
+        raise CheckError(f"{DECLARATION_NAME}: {where}.cores must be [min, max], whole numbers with 1 <= min <= max")
+    return value[0], value[1]
+
+
 def _step(name: str, entry: Any) -> Step:
     where = f"{SECTION}.steps.{name}"
     if not isinstance(entry, dict):
@@ -128,7 +142,15 @@ def _step(name: str, entry: Any) -> Step:
     timeout = entry.get("timeout", DEFAULT_TIMEOUT)
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout < float("inf"):
         raise CheckError(f"{DECLARATION_NAME}: {where}.timeout must be a number of seconds")
-    return Step(name, run, inputs, _flag(entry, "slow", where), _flag(entry, "commit", where), requires, timeout)
+    cores = _cores(entry, where)
+    memory_gib = entry.get("memory_gib", 0)
+    if not _whole(memory_gib) or memory_gib < 0:
+        raise CheckError(f"{DECLARATION_NAME}: {where}.memory_gib must be a whole number at or above 0")
+    lock = entry.get("lock")
+    if lock is not None and (not isinstance(lock, str) or not lock.strip()):
+        raise CheckError(f"{DECLARATION_NAME}: {where}.lock must be a non-empty name")
+    return Step(name, run, inputs, _flag(entry, "slow", where), _flag(entry, "commit", where), requires, timeout,
+                cores=cores, memory_gib=memory_gib, lock=lock)
 
 
 def parse(text: str) -> Declaration | None:

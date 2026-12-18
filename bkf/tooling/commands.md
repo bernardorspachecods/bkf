@@ -148,6 +148,51 @@ step, nothing can tell, and the `--all` run in CI is what catches it, except for
 step CI skips because its `requires` program is not there. A repository with
 submodules cannot be checked because changes inside a submodule are not seen.
 
+**Weight and order.** Each step may declare `cores`, `memory_gib` and `lock` (see
+[the keys](/bkf/tooling/bkf-json.md#check-step-weight)), because a step that runs 18 workers and a lint step
+should not weigh the same. Steps start in this order: slow first, then the declared
+order. For each step `bkf check` takes its lock, then its cores, then starts the process
+and its timer, so waiting never counts against `timeout`. A step whose lock is held, by
+this check or another, is passed over and the next startable step goes. A step that
+finds fewer than its `min` cores free keeps its place: later steps do not take cores
+before it. The waiting line names what the step waits for. Cores are one slot per core of
+the machine, shared by every check on it; a step takes as many free slots as there are up
+to its `max`, counted and taken under one machine-wide lock so two checks never each hold
+part of what they need. A check still runs at most as many steps at once as
+`default_jobs()` allows. Each step gets `BKF_CORES`, the number of cores it took.
+
+**Machine broker.** When a broker is configured, it decides each step's cores instead of
+the slots above. bkf names no broker: it runs the command in `BKF_BROKER` (split like a
+shell line), else the first non-empty line of `$XDG_CONFIG_HOME/bkf/broker` (default
+`~/.config/bkf/broker`); with neither, the slots apply. After a step has its lock, bkf runs
+
+```
+<broker> --cores MIN:MAX --memory GIB --class C --session ROOT --name REPO/STEP
+```
+
+with stdin and stdout pipes and the broker's stderr passed on to the check's output. `C` is
+`unit` when `BKF_DELEGATED` is set, else `interactive`; `ROOT` is the checkout root; `REPO`
+is the repository's folder name; `MIN:MAX` and `GIB` are the step's `cores` and `memory_gib`.
+The broker waits until the machine has room, then prints one JSON line,
+`{"cores": N, "memory_gib": N, "inherited": bool, "env": {...}}`, and keeps the place until
+its stdin ends. bkf starts the step with `env` added to its environment and `BKF_CORES=N`;
+the step's `timeout` counts from then. However the step ends (it passes, fails, times out
+or the check is interrupted), bkf closes the broker's stdin and waits a few seconds for it
+to exit, then kills it. A check has at most `default_jobs()` requests in flight, waiting or
+granted, each for a step whose lock it holds; a granted step starts as its line arrives,
+and a step waiting for the broker is announced as waiting for the machine. `waited` in the
+history includes that wait.
+
+If the broker cannot start, or exits or prints something else before its line, bkf prints
+one note with the broker, the reason and the broker's last line on stderr, and runs the
+remaining steps of this check on its own slots. The usual cause is a sandbox that cannot write the
+broker's queue. A broker that exits after granting does not affect its step. The gate commands of
+`bkf unit` run with `BKF_DELEGATED=1`, so their steps ask as units.
+
+**History.** Each step's result line shows `waited` (seconds from its turn until its
+process started) and the cores it took, as in `ok         db (95s, waited 12s, 8 cores)`;
+`bkf check --times` shows the medians.
+
 **Preparation.** When the tree's `worktree` section declares `inputs` and the tree has a record from its last
 [bkf prepare](#bkf-prepare), `bkf check` first runs the `worktree.prepare` commands again if an input changed or the
 last preparation did not finish. If preparation fails, resolve it with `bkf

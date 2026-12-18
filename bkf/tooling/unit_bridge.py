@@ -14,6 +14,7 @@ import time
 import bkf_common
 from bkf_common import DECLARATION_NAME
 from unit_errors import RunError
+from unit_gate import delegated_environ
 from unit_receipt import receipt_gate_file, receipt_path, write_receipt
 
 
@@ -316,6 +317,7 @@ def porteiro_handle(checkout, unit, base_file, gate_commands, request_file, log_
                     stdout=output,
                     stderr=subprocess.STDOUT,
                     start_new_session=True,
+                    env=delegated_environ(),
                 )
             except OSError as error:
                 exit_code = 127 if error.errno == errno.ENOENT else 126

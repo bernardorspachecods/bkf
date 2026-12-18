@@ -11,9 +11,11 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import Any
 
 import bkf_security
 import bkf_store
+import check_broker
 import check_plan
 import merge_git
 import prepare_record
@@ -22,7 +24,7 @@ import unit_checkout
 from check_plan import CheckError, Declaration, Plan, Step
 from check_store import Store
 from unit_errors import RunError
-from unit_gate import stop_group, tail_of
+from unit_gate import DELEGATED_VARIABLE, stop_group, tail_of
 
 EXIT_OK = 0
 EXIT_RED = 1
@@ -37,7 +39,25 @@ SECURITY_TIMEOUT = 1200
 NOTE = "Note: "
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 CHANGED_VARIABLE = "BKF_CHANGED"
+CORES_VARIABLE = "BKF_CORES"
 CHANGED_FILE = "changed.txt"
+
+
+@dataclasses.dataclass
+class Claim:
+    lock: int | None
+    slots: list[int]
+    cores: int
+    env: dict[str, str] = dataclasses.field(default_factory=dict)
+    hold: check_broker.Hold | None = None
+
+
+@dataclasses.dataclass
+class Asked:
+    step: Step
+    hold: check_broker.Hold
+    lock: int | None
+    told: bool = False
 
 
 @dataclasses.dataclass
@@ -45,8 +65,9 @@ class Running:
     step: Step
     process: subprocess.Popen[bytes]
     log: Path
-    slot: int
+    claim: Claim
     started: float
+    waited: float
 
 
 @dataclasses.dataclass(frozen=True)
@@ -56,6 +77,8 @@ class Result:
     seconds: float
     log: Path
     edited: tuple[str, ...] = ()
+    waited: float = 0
+    cores: int = 1
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -125,24 +148,154 @@ def choose(plan: Plan, store: Store, args: argparse.Namespace) -> tuple[list[Ste
     return chosen, notes, skipped
 
 
-def _start(root: Path, step: Step, log: Path, slot: int, changed: Path | None) -> Running:
+def _release(store: Store, claim: Claim) -> None:
+    store.free_slots(claim.slots)
+    if claim.lock is not None:
+        store.free_slot(claim.lock)
+    if claim.hold is not None:
+        claim.hold.release()
+
+
+def _start(root: Path, step: Step, log: Path, claim: Claim, changed: Path | None, waited: float) -> Running:
     environ = {name: value for name, value in os.environ.items() if name != CHANGED_VARIABLE}
     if changed is not None:
         environ[CHANGED_VARIABLE] = str(changed)
+    environ.update(claim.env)
+    environ[CORES_VARIABLE] = str(claim.cores)
     with open(log, "wb") as output:
         process = subprocess.Popen(
             ["bash", "-c", step.run], cwd=root, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
             start_new_session=True, env=environ,
         )
-    return Running(step, process, log, slot, time.monotonic())
+    return Running(step, process, log, claim, time.monotonic(), waited)
 
 
 def _finish(store: Store, item: Running, timed_out: bool) -> Result:
     stop_group(item.process, item.process.pid)
-    store.free_slot(item.slot)
+    _release(store, item.claim)
     passed = item.process.returncode == 0 and not timed_out
     status = PASSED if passed else "timed out" if timed_out else f"exit {item.process.returncode}"
-    return Result(item.step, status, time.monotonic() - item.started, item.log)
+    return Result(item.step, status, time.monotonic() - item.started, item.log, waited=item.waited,
+                  cores=item.claim.cores)
+
+
+class Schedule:
+    def __init__(self, plan: Plan, steps: list[Step], store: Store, jobs: int, logs: Path, changed: Path | None) -> None:
+        self.plan = plan
+        self.store = store
+        self.jobs = jobs
+        self.logs = logs
+        self.changed = changed
+        self.waiting = sorted(steps, key=lambda step: not step.slow)
+        self.rank = {step.name: number for number, step in enumerate(self.waiting)}
+        self.asked: list[Asked] = []
+        self.running: list[Running] = []
+        self.results: list[Result] = []
+        self.turns: dict[str, float] = {}
+        self.told: dict[str, str] = {}
+        self.broker = check_broker.discover(os.environ)
+        self.delegated = bool(os.environ.get(DELEGATED_VARIABLE))
+
+    def run(self) -> list[Result]:
+        try:
+            while self.waiting or self.asked or self.running:
+                self._collect()
+                self._begin()
+                self._reap()
+                time.sleep(POLL_SECONDS)
+        finally:
+            self._stop_all()
+        return self.results
+
+    def _tell(self, step: Step, for_what: str) -> None:
+        if self.told.get(step.name) != for_what:
+            print(f"Waiting: {step.name} waits for {for_what}.", flush=True)
+            self.told[step.name] = for_what
+
+    def _begin(self) -> None:
+        for step in list(self.waiting):
+            if len(self.running) + len(self.asked) >= self.jobs:
+                return
+            self.turns.setdefault(step.name, time.monotonic())
+            lock = None
+            if step.lock is not None:
+                lock = self.store.take_lock(self.plan.root, step.lock)
+                if lock is None:
+                    self._tell(step, f"the lock {step.lock}")
+                    continue
+            if self.broker is not None:
+                self.waiting.remove(step)
+                hold = check_broker.ask(self.broker, step.cores, step.memory_gib, self.delegated, self.plan.root,
+                                        f"{self.store.name}/{step.name}")
+                self.asked.append(Asked(step, hold, lock))
+                continue
+            slots = self.store.take_cores(*step.cores)
+            if slots is None:
+                if lock is not None:
+                    self.store.free_slot(lock)
+                self._tell(step, f"{min(step.cores[0], self.store.core_count)} cores")
+                return
+            self.waiting.remove(step)
+            self._launch(step, Claim(lock, slots, len(slots)))
+
+    def _launch(self, step: Step, claim: Claim) -> None:
+        try:
+            self.running.append(_start(self.plan.root, step, self.logs / f"{step.name.replace('/', '-')}.log", claim,
+                                       self.changed, time.monotonic() - self.turns[step.name]))
+        except BaseException:
+            _release(self.store, claim)
+            raise
+
+    def _collect(self) -> None:
+        failures: list[check_broker.Failure] = []
+        for asked in list(self.asked):
+            outcome = asked.hold.outcome
+            if outcome is None:
+                if not asked.told:
+                    print(f"Waiting: {asked.step.name} is waiting for the machine.", flush=True)
+                    asked.told = True
+            elif isinstance(outcome, check_broker.Failure):
+                failures.append(outcome)
+            else:
+                self.asked.remove(asked)
+                self._launch(asked.step, Claim(asked.lock, [], outcome.cores, outcome.env, asked.hold))
+        if failures and self.broker is not None:
+            print(failures[0].note(self.broker), flush=True)
+            self.broker = None
+            self._drop_asked()
+
+    def _drop_asked(self) -> None:
+        for asked in self.asked:
+            asked.hold.release()
+            if asked.lock is not None:
+                self.store.free_slot(asked.lock)
+            self.waiting.append(asked.step)
+        self.asked.clear()
+        self.waiting.sort(key=lambda step: self.rank[step.name])
+
+    def _reap(self) -> None:
+        for item in list(self.running):
+            timed_out = time.monotonic() - item.started > item.step.timeout
+            if item.process.poll() is None and not timed_out:
+                continue
+            ended = _finish(self.store, item, timed_out)
+            self.running.remove(item)
+            self.results.append(_settle(self.plan, self.store, ended))
+
+    def _stop_all(self) -> None:
+        if not self.running and not self.asked:
+            return
+        handlers = {number: signal.signal(number, signal.SIG_IGN) for number in (signal.SIGINT, *STOP_SIGNALS)}
+        try:
+            for item in self.running:
+                _finish(self.store, item, False)
+            for asked in self.asked:
+                asked.hold.release()
+                if asked.lock is not None:
+                    self.store.free_slot(asked.lock)
+        finally:
+            for number, handler in handlers.items():
+                signal.signal(number, handler)
 
 
 def run_steps(plan: Plan, steps: list[Step], store: Store, jobs: int) -> list[Result]:
@@ -151,44 +304,7 @@ def run_steps(plan: Plan, steps: list[Step], store: Store, jobs: int) -> list[Re
     if plan.fast:
         changed = logs / CHANGED_FILE
         changed.write_text("".join(f"{path}\n" for path in plan.changed), encoding="utf-8", errors="surrogateescape")
-    waiting = sorted(steps, key=lambda step: not step.slow)
-    running: list[Running] = []
-    results: list[Result] = []
-    told = False
-    try:
-        while waiting or running:
-            while waiting:
-                slot = store.take_slot(jobs)
-                if slot is None:
-                    if not running and not told:
-                        print(f"Waiting: other sessions are running {jobs} steps, the most this machine runs at once.", flush=True)
-                        told = True
-                    break
-                step = waiting.pop(0)
-                running.append(_start(plan.root, step, logs / f"{step.name.replace('/', '-')}.log", slot, changed))
-            for item in list(running):
-                timed_out = time.monotonic() - item.started > item.step.timeout
-                if item.process.poll() is None and not timed_out:
-                    continue
-                ended = _finish(store, item, timed_out)
-                running.remove(item)
-                results.append(_settle(plan, store, ended))
-            time.sleep(POLL_SECONDS)
-    finally:
-        _stop_all(store, running)
-    return results
-
-
-def _stop_all(store: Store, running: list[Running]) -> None:
-    if not running:
-        return
-    handlers = {number: signal.signal(number, signal.SIG_IGN) for number in (signal.SIGINT, *STOP_SIGNALS)}
-    try:
-        for item in running:
-            _finish(store, item, False)
-    finally:
-        for number, handler in handlers.items():
-            signal.signal(number, handler)
+    return Schedule(plan, steps, store, jobs, logs, changed).run()
 
 
 def _settle(plan: Plan, store: Store, result: Result) -> Result:
@@ -201,8 +317,9 @@ def _settle(plan: Plan, store: Store, result: Result) -> Result:
     elif result.status != PASSED:
         store.forget(check_plan.key_of(plan, result.step, fast=plan.fast))
     store.record({"at": int(time.time()), "step": result.step.name, "seconds": round(result.seconds, 1),
-                  "status": result.status})
-    print(f"{'ok' if result.status == PASSED else 'FAILED':<10} {result.step.name} ({result.seconds:.0f}s)", flush=True)
+                  "status": result.status, "waited": round(result.waited, 1), "cores": result.cores})
+    print(f"{'ok' if result.status == PASSED else 'FAILED':<10} {result.step.name} "
+          f"({result.seconds:.0f}s, waited {result.waited:.0f}s, {result.cores} cores)", flush=True)
     if result.step.name.startswith(check_plan.OWN_PREFIX):
         for note in _notes(result.log):
             print(f"           {note}", flush=True)
@@ -286,18 +403,24 @@ def refresh_prepared(root: Path, args: argparse.Namespace) -> int | None:
     return None
 
 
+def _median(entries: list[dict[str, Any]], key: str, unit: str) -> str:
+    values = [entry[key] for entry in entries if key in entry]
+    return f"{statistics.median(values):.0f}{unit}" if values else "-"
+
+
 def show_times(store: Store) -> int:
-    by_step: dict[str, list[float]] = {}
+    by_step: dict[str, list[dict[str, Any]]] = {}
     for entry in store.past():
-        by_step.setdefault(entry["step"], []).append(entry["seconds"])
+        by_step.setdefault(entry["step"], []).append(entry)
     if not by_step:
         print("No step has run here yet.")
         return EXIT_OK
     width = max(len(name) for name in by_step)
-    print(f"{'step'.ljust(width)}  runs  median  slowest   total")
-    for name, seconds in sorted(by_step.items(), key=lambda item: -sum(item[1])):
+    print(f"{'step'.ljust(width)}  runs  median  slowest   total  waited  cores")
+    for name, entries in sorted(by_step.items(), key=lambda item: -sum(entry["seconds"] for entry in item[1])):
+        seconds = [entry["seconds"] for entry in entries]
         print(f"{name.ljust(width)}  {len(seconds):4}  {statistics.median(seconds):5.0f}s  {max(seconds):6.0f}s  "
-              f"{sum(seconds) / 60:4.0f} min")
+              f"{sum(seconds) / 60:4.0f} min  {_median(entries, 'waited', 's'):>6}  {_median(entries, 'cores', ''):>5}")
     return EXIT_OK
 
 
@@ -314,7 +437,7 @@ def _open_store(root: Path) -> Store:
             tempfile.TemporaryFile(dir=folder).close()
     except OSError as error:
         print(f"The bkf state folder cannot be written ({error}), so what passes here is not remembered.")
-        return Store(repo, {"BKF_STATE_DIR": tempfile.mkdtemp(prefix="bkf-check.")})
+        return Store(repo, {"BKF_STATE_DIR": tempfile.mkdtemp(prefix="bkf-check.")}, shared=False)
     return store
 
 

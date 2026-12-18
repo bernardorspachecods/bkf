@@ -47,6 +47,13 @@ class GateCliTests(unittest.TestCase):
             capture_output=True,
         )
 
+    def test_gate_commands_run_with_the_delegated_variable(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("BKF_DELEGATED", None)
+            data = run_gate(self.cwd, 5, self.root / "out", ["printenv BKF_DELEGATED"])
+        self.assertEqual(data["red"], 0)
+        self.assertEqual((self.root / "out" / "gate-1.log").read_text(), "1\n")
+
     def test_green_exact_markdown_json_working_directory_and_closed_stdin(self):
         out = self.root / "output"
         command = "pwd; if read -r value; then echo stdin-open; else echo stdin-closed; fi"

@@ -265,6 +265,17 @@ class BridgeTests(unittest.TestCase):
         line = self.log.read_text(encoding="utf-8").splitlines()[0]
         self.assertRegex(line, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\t01-unit\tALLOWED exit=0 \d+s\tprintf protocol-ok$")
 
+    def test_a_command_run_for_the_agent_sees_the_delegated_variable(self):
+        command = "printenv BKF_DELEGATED"
+        with mock.patch.dict(os.environ):
+            os.environ.pop("BKF_DELEGATED", None)
+            with bridge.porteiro(self.checkout, "01-unit", self.base_file, [command], self.log):
+                result = subprocess.run(
+                    [str(self.checkout / ".plan-porteiro" / "ponte"), "printenv", "BKF_DELEGATED"],
+                    capture_output=True,
+                )
+        self.assertEqual((result.returncode, result.stdout), (0, b"1\n"))
+
     def test_output_is_limited_to_last_200000_bytes(self):
         command = "python3 -c 'import sys; sys.stdout.write(\"x\" * 210000)'"
         with bridge.porteiro(self.checkout, "01-unit", self.base_file, [command], self.log):

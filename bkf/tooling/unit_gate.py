@@ -97,6 +97,15 @@ def stop_group(process, process_group):
         time.sleep(_POLL_SECONDS)
 
 
+DELEGATED_VARIABLE = "BKF_DELEGATED"
+
+
+def delegated_environ():
+    environ = dict(os.environ)
+    environ[DELEGATED_VARIABLE] = "1"
+    return environ
+
+
 def _run_command(command, cwd, timeout, log_path):
     started = time.monotonic()
     timed_out = False
@@ -108,6 +117,7 @@ def _run_command(command, cwd, timeout, log_path):
             stdout=log_file,
             stderr=subprocess.STDOUT,
             start_new_session=True,
+            env=delegated_environ(),
         )
         try:
             try:

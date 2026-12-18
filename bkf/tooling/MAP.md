@@ -47,6 +47,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [bkf_git.py](/bkf/tooling/bkf_git.py) — Open it when changing `bkf prune` behavior.
 - [bkf_mv.py](/bkf/tooling/bkf_mv.py) — Open it when changing `bkf mv` behavior.
 - [bkf_check.py](/bkf/tooling/bkf_check.py) — Open it when changing `bkf check` behavior.
+- [check_broker.py](/bkf/tooling/check_broker.py) — Asks the machine broker, if one is configured, for a step's cores and memory; open it when changing how `bkf check` finds, talks to, or releases a broker.
 - [check_plan.py](/bkf/tooling/check_plan.py) — Reads the `check` section and decides what changed; open it when a step runs, or is skipped, and should not be.
 - [check_store.py](/bkf/tooling/check_store.py) — Open it when changing `bkf check` pass records or concurrency limits.
 - [bkf_security.py](/bkf/tooling/bkf_security.py) — Open it when changing `bkf security` behavior.

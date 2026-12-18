@@ -20,10 +20,14 @@ KEPT_HISTORY = 5000
 
 
 class Store:
-    def __init__(self, repo: str, environ: Mapping[str, str] = os.environ) -> None:
+    def __init__(self, repo: str, environ: Mapping[str, str] = os.environ, shared: bool = True) -> None:
         base = bkf_store.store_dir(environ) / "check"
         digest = hashlib.sha256(repo.encode()).hexdigest()[:12]
-        self.slots = base / "slots"
+        self.shared = shared
+        self.name = Path(repo).name
+        self.core_count = os.cpu_count() or 1
+        self.slots = base / "slots" / "weighted"
+        self.locks = base / "locks"
         self.home = base / f"{Path(repo).name}-{digest}"
         self.proofs = self.home / "proofs"
         self.runs = self.home / "runs"
@@ -70,18 +74,51 @@ class Store:
     def past(self) -> list[dict[str, Any]]:
         return [json.loads(line) for line in self._history_lines()]
 
-    def take_slot(self, count: int) -> int | None:
+    def take_cores(self, low: int, high: int) -> list[int] | None:
+        low = min(low, self.core_count)
+        high = min(high, self.core_count)
+        if not self.shared:
+            high = low
         self.slots.mkdir(parents=True, exist_ok=True)
-        for number in range(count):
-            handle = os.open(self.slots / str(number), os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
-            try:
-                flock(handle, LOCK_EX | LOCK_NB)
-                return handle
-            except BlockingIOError:
-                os.close(handle)
-        return None
+        mutex = os.open(self.slots / "mutex", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
+        taken: list[int] = []
+        try:
+            flock(mutex, LOCK_EX)
+            for number in range(self.core_count):
+                if len(taken) == high:
+                    break
+                handle = os.open(self.slots / str(number), os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
+                try:
+                    flock(handle, LOCK_EX | LOCK_NB)
+                    taken.append(handle)
+                except BlockingIOError:
+                    os.close(handle)
+            if len(taken) < low:
+                self.free_slots(taken)
+                return None
+            return taken
+        except BaseException:
+            self.free_slots(taken)
+            raise
+        finally:
+            os.close(mutex)
+
+    def take_lock(self, root: Path, name: str) -> int | None:
+        self.locks.mkdir(parents=True, exist_ok=True)
+        key = hashlib.sha256(f"{root}\0{name}".encode()).hexdigest()
+        handle = os.open(self.locks / key, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
+        try:
+            flock(handle, LOCK_EX | LOCK_NB)
+            return handle
+        except BlockingIOError:
+            os.close(handle)
+            return None
 
     @staticmethod
     def free_slot(handle: int) -> None:
         with contextlib.suppress(OSError):
             os.close(handle)
+
+    def free_slots(self, handles: list[int]) -> None:
+        for handle in handles:
+            self.free_slot(handle)

@@ -51,6 +51,28 @@ cannot be off.
   checkouts never share a fixed port; bkf never picks, frees or kills anything on a
   port. Read from the working copy, like `check`. Owned by [the commands](/bkf/tooling/commands.md#bkf-open).
 
+## Check step weight
+
+A `check` step says what it costs, so `bkf check` can run steps together without
+overloading the machine: a step that runs 18 workers and a lint step no longer weigh the
+same. All three keys are optional.
+
+- `cores`: `[min, max]`, whole numbers with `1 <= min <= max`; default `[1, 1]`. The step
+  gets as many of the machine's free cores as there are, up to `max`, and waits while
+  fewer than `min` are free. Both are cut to the machine's core count.
+- `memory_gib`: a whole number at or above 0; default 0. `bkf check` does not use it itself; it passes it to the
+  machine broker, when one is configured, as the memory the step asks for.
+- `lock`: a non-empty name. Steps of the same checkout with the same lock never run at
+  the same time, in one check or in concurrent checks of that checkout.
+
+A step reads the cores it got from `BKF_CORES`. Cores are counted across every `bkf
+check` on the machine. When the state folder cannot be written, as in a sandboxed agent,
+the counting is not shared, so each step takes exactly its `min`. The order of the
+steps, and what a waiting step does, are in [bkf check](/bkf/tooling/commands.md#bkf-check).
+With a machine broker configured, it decides the cores: `BKF_CORES` is what it grants, and a step's `cores`
+and `memory_gib` are what bkf asks it for. The protocol, how the broker is found and the fallback to the
+slots are in [Machine broker](/bkf/tooling/commands.md#bkf-check).
+
 ## Changing it
 
 A new section, or a changed contract of an existing one, carries its own
