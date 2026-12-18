@@ -29,4 +29,9 @@ These are the rules for every change to code. **When you decide the shape of cod
 - Explain a number before acting on it. Before measuring, write down the result that would change the decision; after, rule out what else the number could be measuring.
 - Verify on your own, in an isolated environment: start the product, sign in and exercise it with the repository's commands, headless. Never the user's browser, nor a window that takes their focus.
 
+## Processes and credentials
+
+- Stop only what you started: by its task, or by the pid your own command printed. Never `pkill -f`, `killall`, `docker rm -f` chosen by image, or delete a shared VM: other sessions run the same commands on this machine.
+- To know whether a CLI is signed in, run its own status command (`gh auth status`, `railway whoami`) or ask the user; never open, list or search for credential files or keys.
+
 Exempt: prototypes, exploration, documentation, visual experiments, trivial config.

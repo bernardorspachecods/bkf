@@ -17,6 +17,7 @@ tags: [bkf, tooling, installation, validation, map-inventory]
 | Fix links after files were moved by hand | [bkf relink](#bkf-relink) |
 | Find code comments that must be deleted or replaced by code | [bkf comments](#bkf-comments) |
 | Show a visible change as a before and after report | [bkf visual](#bkf-visual) |
+| Open, show or install the app the user asks to see | [bkf open](#bkf-open) |
 | Check or write the skill catalog | [bkf skills](#bkf-skills) |
 | Configure attached-text search | [search.yaml](#searchyaml) |
 | Record an idea or feedback entry | [bkf log](#bkf-log) |
@@ -190,6 +191,17 @@ refuses them instead of misreading them.
 There is no anti-aliasing exclusion because captures from the same renderer
 rarely differ on glyph edges.
 
+## bkf open
+
+`bkf open` exists because agents guessed among several ways to show the app in
+each repository, such as a dev script, a session tool, a test server or a copied
+install script, and often chose a dead one or one that showed another checkout.
+The repository therefore declares one way per target.
+A server is reused per checkout, because a second instance took a port or showed
+the wrong checkout. bkf stops only the servers it started. The browser opens once,
+in the background, because the user asked not to have tabs or windows thrown in
+front of them.
+
 ## bkf skills
 
 `bkf skills` keeps the skill catalog and injected module text current. After changing a skill or a module it injects, run `bkf skills --write`,
@@ -285,6 +297,7 @@ The declared preparation commands must be safe to run again, because `bkf prepar
 ## bkf plan
 
 Unit state is read from the unit folders rather than copied into `plan.md`, so the two never disagree.
+There are two views of a plan because they serve different readers: the agent needs each unit's state and the Resume section to act, so `status` gives those; the user needs how far the plan is and what runs for how long, so `progress` gives that. Each view leaves out what the other needs.
 Approval hands the plan to a new coordinator session rather than keeping the planning context: a coordinator that kept it reached its first wave with a median of 138k tokens of context, against about 40k for a fresh one. `--stay` keeps the planning session open instead.
 
 

@@ -60,6 +60,27 @@ def checkout_root(path: str | os.PathLike[str]) -> str | None:
     return str(Path(result.stdout.strip()).resolve())
 
 
+def checkout_layout(path: str | os.PathLike[str]) -> tuple[str, str] | None:
+    start = Path(path).resolve()
+    for folder in (start, *start.parents):
+        entry = folder / ".git"
+        try:
+            if entry.is_dir():
+                return str(folder), str(entry.resolve().parent)
+            if entry.is_file():
+                text = entry.read_text(encoding="utf-8").strip()
+                if not text.startswith("gitdir:"):
+                    return None
+                git_dir = (folder / text[len("gitdir:"):].strip()).resolve()
+                pointer = git_dir / "commondir"
+                common = (git_dir / pointer.read_text(encoding="utf-8").strip()).resolve() if pointer.is_file() \
+                    else git_dir
+                return str(folder), str(common.parent)
+        except (OSError, ValueError):
+            return None
+    return None
+
+
 def write_atomic(path: Path, text: str) -> None:
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".", suffix=".tmp")
     try:

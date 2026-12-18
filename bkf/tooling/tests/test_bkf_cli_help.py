@@ -96,6 +96,7 @@ class HelpTests(unittest.TestCase):
                 "comments": "comments",
                 "visual": "visual",
                 "release": "release",
+                "open": "open",
                 "prepare": "worktree",
                 "unit": "bridge",
             },

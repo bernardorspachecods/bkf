@@ -44,5 +44,8 @@
   },
   "release": {
     "off": "nothing is released from this repository"
+  },
+  "open": {
+    "off": "bkf has no app to open"
   }
 }

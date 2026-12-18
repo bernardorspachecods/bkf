@@ -11,6 +11,9 @@ from pathlib import Path
 
 
 OUTPUT_LIMIT = 6000
+OPEN_LINE_LIMIT = 400
+OPEN_LEAD = "open: when the user asks to open, see or install the app, run bkf open <target>: "
+OPEN_END = "; bkf open lists them"
 SEARCH_HINT = 'To find where something is documented: bkf search "<keywords>" (ranked passages; bkf search --help).'
 
 
@@ -44,6 +47,35 @@ def landing_line(cwd: Path) -> str | None:
     if _git(cwd, "rev-parse", "--show-toplevel") is None:
         return None
     return Path(__file__).with_name("landing_rule.txt").read_text(encoding="utf-8").strip()
+
+
+def open_line(cwd: Path) -> str | None:
+    if os.environ.get("BKF_DELEGATED"):
+        return None
+    root = _git(cwd, "rev-parse", "--show-toplevel")
+    if root is None:
+        return None
+    import bkf_open
+
+    try:
+        targets = list(bkf_open.declared(Path(root)).values())
+    except bkf_open.OpenError:
+        return None
+
+    shows = [" ".join(target.shows.split()) for target in targets]
+    entries = [f"{target.name} ({text})" for target, text in zip(targets, shows)]
+    line = OPEN_LEAD + ", ".join(entries) + OPEN_END
+    if len(line) <= OPEN_LINE_LIMIT:
+        return line
+    fixed = len(OPEN_LEAD + OPEN_END + ", ".join(f"{target.name} ()" for target in targets))
+    width = (OPEN_LINE_LIMIT - fixed) // len(targets)
+    if width < 2:
+        return OPEN_LEAD + ", ".join(target.name for target in targets) + OPEN_END
+    entries = [
+        f"{target.name} ({text if len(text) <= width else text[: width - 1] + '…'})"
+        for target, text in zip(targets, shows)
+    ]
+    return OPEN_LEAD + ", ".join(entries) + OPEN_END
 
 
 def _git(cwd: Path, *arguments: str) -> str | None:
@@ -100,6 +132,7 @@ def _render(
     entries_by_map: list[list[object]],
     worktree_line: str | None = None,
     landing: str | None = None,
+    opening: str | None = None,
 ) -> str:
     relative_cwd = cwd.relative_to(root).as_posix() or "."
     checks = check_rule(root)
@@ -111,6 +144,8 @@ def _render(
             lines.append(worktree_line)
         if landing:
             lines.append(landing)
+        if opening:
+            lines.append(opening)
         lines.append(document_rule())
         if checks:
             lines.append(checks)
@@ -151,12 +186,13 @@ def main(argv: list[str] | None = None) -> int:
         cwd = (args.cwd or Path.cwd()).resolve()
         worktree_line = _linked_worktree_line(cwd)
         landing = landing_line(cwd)
+        opening = open_line(cwd)
         reconfigure = getattr(sys.stdout, "reconfigure", None)
         if reconfigure is not None:
             reconfigure(encoding="utf-8")
         root = find_bundle_root(cwd)
         if root is None:
-            lines = [line for line in (worktree_line, landing) if line]
+            lines = [line for line in (worktree_line, landing, opening) if line]
             if lines:
                 sys.stdout.write("\n".join(lines) + "\n")
             return 0
@@ -166,7 +202,7 @@ def main(argv: list[str] | None = None) -> int:
             directories.append(cwd)
         map_paths = [directory / MAP_NAME for directory in directories if (directory / MAP_NAME).is_file()]
         entries_by_map = [inventory_entries(root, map_path) for map_path in map_paths]
-        sys.stdout.write(_render(root, cwd, map_paths, entries_by_map, worktree_line, landing))
+        sys.stdout.write(_render(root, cwd, map_paths, entries_by_map, worktree_line, landing, opening))
         return 0
     except Exception as exc:
         if args.debug:

@@ -383,5 +383,63 @@ class LinkedWorktreeTests(unittest.TestCase):
         self.assertEqual(result.stdout, "")
 
 
+OPEN_SECTION = {
+    "version": 1,
+    "targets": {
+        "web": {"run": "pnpm dev", "shows": "this checkout's Hub", "kind": "server", "ready": "(?P<url>http://\\S+)"},
+        "install": {"run": "scripts/install.sh", "shows": "the release build", "kind": "task"},
+    },
+}
+OPEN_LINE = (
+    "open: when the user asks to open, see or install the app, run bkf open <target>: "
+    "web (this checkout's Hub), install (the release build); bkf open lists them"
+)
+
+
+class OpenLineTests(unittest.TestCase):
+    def orient(self, declaration: dict | None, *, delegated: bool = False) -> list[str]:
+        with tempfile.TemporaryDirectory() as directory:
+            files = {"MAP.md": map_text(root=True)}
+            if declaration is not None:
+                files["bkf.json"] = json.dumps(declaration)
+            checkout = make_repository(Path(directory), files)
+            result = run("--cwd", checkout, delegated=delegated)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("systemMessage", result.stdout)
+        return result.stdout.splitlines()
+
+    def test_a_declared_section_names_its_targets_after_the_landing_line(self) -> None:
+        lines = self.orient({"open": OPEN_SECTION})
+        self.assertEqual(lines[1], LANDING_LINE)
+        self.assertEqual(lines[2], OPEN_LINE)
+
+    def test_an_absent_off_or_broken_section_or_a_delegated_agent_gets_no_line(self) -> None:
+        broken = {"version": 1, "targets": {"web": {"run": "x", "shows": "y", "kind": "server"}}}
+        cases = {
+            "no bkf.json": (None, False),
+            "absent": ({"check": {"off": "none"}}, False),
+            "off": ({"open": {"off": "no app"}}, False),
+            "broken": ({"open": broken}, False),
+            "wrong version": ({"open": {"version": 2}}, False),
+            "delegated": ({"open": OPEN_SECTION}, True),
+        }
+        for label, (declaration, delegated) in cases.items():
+            with self.subTest(label):
+                lines = self.orient(declaration, delegated=delegated)
+                self.assertFalse([line for line in lines if line.startswith("open: ")], lines)
+
+    def test_long_shows_are_cut_to_keep_the_line_short_and_every_name(self) -> None:
+        names = [f"target-{index}" for index in range(8)]
+        section = {
+            "version": 1,
+            "targets": {name: {"run": "x", "shows": "word " * 40, "kind": "task"} for name in names},
+        }
+        [line] = [line for line in self.orient({"open": section}) if line.startswith("open: ")]
+        self.assertLessEqual(len(line), orient.OPEN_LINE_LIMIT)
+        self.assertTrue(all(f"{name} (" in line for name in names), line)
+        self.assertIn("…", line)
+        self.assertTrue(line.endswith("; bkf open lists them"))
+
+
 if __name__ == "__main__":
     unittest.main()

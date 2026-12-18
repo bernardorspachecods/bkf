@@ -4,8 +4,10 @@ from bkf_common import SECTIONS, off_reason, section
 
 
 class SectionsTests(unittest.TestCase):
-    def test_the_sections_are_the_seven_named_ones(self):
-        self.assertEqual(SECTIONS, ("worktree", "bridge", "check", "comments", "security", "visual", "release"))
+    def test_the_sections_are_the_eight_named_ones(self):
+        self.assertEqual(
+            SECTIONS, ("worktree", "bridge", "check", "comments", "security", "visual", "release", "open")
+        )
 
     def test_an_absent_section_is_none(self):
         self.assertIsNone(section({}, "check"))

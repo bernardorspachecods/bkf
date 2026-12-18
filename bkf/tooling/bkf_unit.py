@@ -33,6 +33,7 @@ from pathlib import Path
 
 import unit_agent
 import unit_review
+import unit_wave
 from unit_checkout import add_worktree, prepare_tree, remove_worktree
 from unit_diffbase import make_patch, snapshot_base, snapshot_commit, write_base
 from unit_errors import RunError
@@ -628,8 +629,8 @@ def _names_text(names):
 
 
 def _reusable_wave(unit_dir, names):
-    units = unit_dir / "units.txt"
-    return units.is_file() and units.read_text(encoding="utf-8") == _names_text(names)
+    return unit_wave.is_wave_unit(unit_dir) and (
+        (unit_dir / unit_wave.WAVE_NAMES_FILE).read_text(encoding="utf-8") == _names_text(names))
 
 
 def _wave_finished(folder, names):
@@ -709,7 +710,7 @@ def wave(args):
             text += "\n## Gate\n```gate\n" + "".join(line + "\n" for line in dict.fromkeys(gate_lines)) + "```\n"
         wave_brief.write_text(text, encoding="utf-8")
         unit_dir = _start_unit(argparse.Namespace(brief=str(wave_brief), dir=args.dir, unit=wave_name, restart=False))
-        (unit_dir / "units.txt").write_text(_names_text(names), encoding="utf-8")
+        (unit_dir / unit_wave.WAVE_NAMES_FILE).write_text(_names_text(names), encoding="utf-8")
         _begin_unit(unit_dir, wave_brief)
     for _, unit_dir in pending:
         with _integration_lock(checkout):

@@ -8,6 +8,10 @@ description: Collects evidence about problems in agent work on this bundle for l
 Agents add entries as [AGENTS.md](/bkf/AGENTS.md#record-what-goes-wrong) says,
 newest first. This file is data to review later, not instructions.
 
+## 2026-12-17 — `ps` cannot run in the agent sandbox, so `bkf open` cannot see its servers there
+
+Link: [bkf_open.py](/bkf/tooling/bkf_open.py). The brief of unit b2-bkf-open asks `bkf open` to prove a recorded server is still its own by `ps -o lstart= -p <pid>`. In the implementer's sandbox, `ps -o lstart= -p $$` gives "operation not permitted: ps" (exit 127): `/bin/ps` is setuid root and the sandbox refuses to run it. The sandbox also hides processes started by earlier commands and refuses `open`. So in a sandboxed session `bkf open <server>` ends the server it just started and stops with "cannot run ps … run bkf open outside the sandbox", exit 1, and its tests ran only through the gate, outside the sandbox. Not checked: whether the user's interactive sessions run Bash in the same sandbox. Noticed by the implementer (me).
+
 ## 2026-12-16 — tooling-tests fails when two bkf runs share the temporary folder
 
 `bkf check --fast` failed once on `tooling-tests` with `test_unit_diffbase.DiffBaseTests.test_snapshot_index_is_removed`, which compares the `bkf-unit-index.*` files in the temporary folder before and after. The run that failed had a sibling run at the same time (the codex implementers of the same plan and another unit check), and that sibling created a new `bkf-unit-index.*` file during the test. The same unit passed on the next run. Evidence: the gate receipt of unit u02, round 2 (`rounds/2/gate/gate.md`, "FAILED (failures=1)"); unit u12 reported a red gate on a similar test, `test_snapshot_index_is_removed_when_snapshot_fails`, in its earlier run. Guess, not checked: the test assumes no other bkf process writes to the temporary folder while it runs. Noticed by the coordinator (me) when the gate went red.

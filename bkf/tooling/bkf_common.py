@@ -13,7 +13,7 @@ README_NAME = "readme.md"
 TAG_VOCABULARY_NAME = "tag-vocabulary.yaml"
 SEARCH_CONFIG_NAME = "search.yaml"
 DECLARATION_NAME = "bkf.json"
-SECTIONS = ("worktree", "bridge", "check", "comments", "security", "visual", "release")
+SECTIONS = ("worktree", "bridge", "check", "comments", "security", "visual", "release", "open")
 OFF_KEY = "off"
 
 

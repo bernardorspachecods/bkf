@@ -7,6 +7,7 @@ import sys
 HELP_GROUPS = (
     "after editing documents",
     "after editing code",
+    "show the user",
     "close the work",
     "talk to other sessions",
     "delegated work",
@@ -20,6 +21,7 @@ OFF_SECTIONS = {
     "comments": "comments",
     "visual": "visual",
     "release": "release",
+    "open": "open",
     "prepare": "worktree",
     "unit": "bridge",
 }
@@ -92,6 +94,12 @@ COMMANDS = {
         "Capture before and after screenshots and write the visual-change report",
         "to show a visible change: capture antes before the first edit, depois after, then report",
         "after editing code",
+    ),
+    "open": (
+        "bkf_open",
+        "Start or reuse this checkout's server and show it in the browser, or run an install task",
+        "when the user asks to open, see or install the app: 'bkf open <target>'; 'bkf open' lists the targets",
+        "show the user",
     ),
     "orient": (
         "orient",

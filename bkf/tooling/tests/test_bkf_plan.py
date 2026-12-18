@@ -815,3 +815,223 @@ class DecideResumeTests(PlanTests):
         status, _, error = self.run_plan("resume", "x", "--plan", "alpha")
         self.assertEqual(status, 1)
         self.assertEqual(error, "bkf plan: plan alpha has no plan.md\n")
+
+
+NOW = 1_800_000_000.0
+
+
+class ProgressTests(PlanTests):
+    def setUp(self) -> None:
+        super().setUp()
+        clock = mock.patch("bkf_plan._now", return_value=NOW)
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def planned(self, plan: Path, name: str) -> Path:
+        (plan / "briefs").mkdir(parents=True, exist_ok=True)
+        (plan / "briefs" / f"{name}.md").write_text("## Result\n", encoding="utf-8")
+        return plan / "units" / name
+
+    def begun(self, plan: Path, name: str, minutes_ago: int | None = None) -> Path:
+        folder = self.unit(plan, name)
+        base = folder / "base"
+        base.write_text("", encoding="utf-8")
+        if minutes_ago is not None:
+            os.utime(base, (NOW - minutes_ago * 60 - 30, NOW - minutes_ago * 60 - 30))
+        return folder
+
+    def verdict(self, folder: Path, text: str) -> None:
+        (folder / "rounds" / "1").mkdir(parents=True, exist_ok=True)
+        (folder / "rounds" / "1" / "verdict").write_text(text + "\n", encoding="utf-8")
+
+    def coordinate(self, plan: Path, checkout: Path | None = None) -> None:
+        plan.mkdir(parents=True, exist_ok=True)
+        (plan / "coordinator").write_text(f"{checkout or self.repo.resolve()}\n", encoding="utf-8")
+
+    def busy_plan(self) -> Path:
+        plan = self.running_plan("alpha")
+        self.coordinate(plan)
+        self.planned(plan, "a-integrated")
+        (self.begun(plan, "a-integrated") / "pre-integration").write_text("", encoding="utf-8")
+        self.planned(plan, "b-sequential")
+        self.verdict(self.begun(plan, "b-sequential"), "pass")
+        self.planned(plan, "c-waiting")
+        waiting = self.begun(plan, "c-waiting")
+        (waiting / "worktree-checkout").write_text("/somewhere\n", encoding="utf-8")
+        self.verdict(waiting, "pass")
+        self.planned(plan, "d-running")
+        self.begun(plan, "d-running", 12)
+        self.planned(plan, "e-back")
+        self.verdict(self.begun(plan, "e-back", 65), "back")
+        self.planned(plan, "f-not-started")
+        self.planned(plan, "wave-1")
+        wave = self.begun(plan, "wave-1", 5)
+        (wave / "units.txt").write_text("c-waiting\n", encoding="utf-8")
+        return plan
+
+    def test_full_form_counts_done_and_lists_what_runs_with_its_duration(self) -> None:
+        self.busy_plan()
+        status, output, error = self.run_plan("progress")
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(output, "alpha: 33% (2 of 6 units)\n"
+                                 "running: d-running 12 min, e-back 1 h 05 min\n")
+
+    def test_every_unit_done_prints_one_line(self) -> None:
+        plan = self.running_plan("alpha")
+        self.coordinate(plan)
+        for name in ("u1", "u2"):
+            self.planned(plan, name)
+            self.verdict(self.begun(plan, name), "pass")
+        self.assertEqual(self.run_plan("progress"), (0, "alpha: 100% (2 of 2 units)\n", ""))
+
+    def test_a_unit_begun_in_the_checkout_and_one_in_a_worktree_differ_after_pass(self) -> None:
+        plan = self.running_plan("alpha")
+        self.coordinate(plan)
+        self.planned(plan, "in-checkout")
+        self.verdict(self.begun(plan, "in-checkout"), "pass")
+        self.planned(plan, "in-worktree")
+        folder = self.begun(plan, "in-worktree")
+        (folder / "worktree-checkout").write_text("/x\n", encoding="utf-8")
+        self.verdict(folder, "pass")
+        self.assertEqual(self.run_plan("progress"), (0, "alpha: 50% (1 of 2 units)\n", ""))
+
+    def test_wave_units_are_not_planned_units(self) -> None:
+        plan = self.busy_plan()
+        (plan / "units" / "wave-1" / "units.txt").unlink()
+        status, output, _ = self.run_plan("progress")
+        self.assertIn("(2 of 7 units)", output)
+
+    def test_wave_rule_is_shared_with_bkf_unit(self) -> None:
+        import bkf_unit
+        import unit_wave
+        folder = self.unit(self.running_plan("alpha"), "wave-1")
+        (folder / "units.txt").write_text("a\n", encoding="utf-8")
+        self.assertTrue(unit_wave.is_wave_unit(folder))
+        self.assertTrue(bkf_unit._reusable_wave(folder, ["a"]))
+        self.assertFalse(unit_wave.is_wave_unit(folder.parent))
+
+    def test_line_names_the_first_running_unit_and_counts_the_others(self) -> None:
+        self.busy_plan()
+        status, output, error = self.run_plan("progress", "--line")
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(output, "alpha 33% · d-running 12m +1\n")
+
+    def test_line_without_running_units_and_with_one_unit(self) -> None:
+        plan = self.running_plan("alpha")
+        self.coordinate(plan)
+        self.planned(plan, "u1")
+        self.assertEqual(self.run_plan("progress", "--line"), (0, "alpha 0%\n", ""))
+        self.begun(plan, "u1", 3)
+        self.assertEqual(self.run_plan("progress", "--line"), (0, "alpha 0% · u1 3m\n", ""))
+
+    def test_line_is_at_most_sixty_characters(self) -> None:
+        plan = self.running_plan("a-very-long-plan-name-that-goes-on")
+        self.coordinate(plan)
+        self.planned(plan, "a-unit-with-a-name-that-is-also-very-long-indeed")
+        self.begun(plan, "a-unit-with-a-name-that-is-also-very-long-indeed", 125)
+        self.planned(plan, "other")
+        self.begun(plan, "other", 1)
+        _, output, _ = self.run_plan("progress", "--line")
+        self.assertEqual(len(output.rstrip("\n")), 60)
+        self.assertEqual(output, "a-very-long-plan-name-that-goes-on 0% · a-unit-wit… 2h05m +1\n")
+
+    def test_checkout_match_takes_the_newest_of_this_checkouts_plans(self) -> None:
+        old = self.running_plan("old")
+        new = self.pending_plan("new")
+        elsewhere = self.running_plan("elsewhere")
+        self.coordinate(old)
+        self.coordinate(new)
+        self.coordinate(elsewhere, self.plain)
+        for plan, when in ((old, 1000), (new, 2000), (elsewhere, 3000)):
+            (plan / "plan.md").write_text("# Plan\n", encoding="utf-8")
+            os.utime(plan / "plan.md", (when, when))
+        self.assertEqual(self.run_plan("progress")[1], "new: 0% (0 of 0 units)\n")
+        self.verdict(self.begun(old, "u"), "pass")
+        os.utime(old / "units" / "u" / "rounds" / "1" / "verdict", (4000, 4000))
+        self.assertEqual(self.run_plan("progress")[1], "old: 0% (0 of 0 units)\n")
+
+    def test_a_name_overrides_the_checkout_match(self) -> None:
+        self.coordinate(self.running_plan("mine"))
+        self.coordinate(self.running_plan("theirs"), self.plain)
+        self.assertEqual(self.run_plan("progress", "theirs")[1], "theirs: 0% (0 of 0 units)\n")
+
+    def test_full_form_without_a_coordinated_plan_fails(self) -> None:
+        plan = self.running_plan("alpha")
+        plan.mkdir(parents=True)
+        status, output, error = self.run_plan("progress")
+        self.assertEqual((status, output), (1, ""))
+        self.assertEqual(error, f"bkf plan: no plan is coordinated from {self.repo.resolve()}; name one\n")
+
+    def test_line_prints_nothing_and_succeeds_outside_a_plan(self) -> None:
+        self.assertEqual(self.run_plan("progress", "--line"), (0, "", ""))
+        self.assertEqual(self.run_plan("progress", "--line", cwd=self.plain), (0, "", ""))
+        self.assertEqual(self.run_plan("progress", "nope", "--line"), (0, "", ""))
+
+    def test_line_prints_nothing_and_succeeds_on_a_broken_folder(self) -> None:
+        plan = self.busy_plan()
+        briefs = plan / "briefs"
+        briefs.chmod(0)
+        try:
+            self.assertEqual(self.run_plan("progress", "--line"), (0, "", ""))
+            status, output, error = self.run_plan("progress")
+            self.assertEqual((status, output), (1, ""))
+        finally:
+            briefs.chmod(0o755)
+        self.assertEqual(self.run_plan("progress", "--line")[0], 0)
+
+    def test_line_prints_nothing_and_succeeds_when_a_unit_cannot_be_read(self) -> None:
+        self.busy_plan()
+        with mock.patch("bkf_plan.unit_report", side_effect=ValueError("broken")):
+            self.assertEqual(self.run_plan("progress", "--line"), (0, "", ""))
+
+    def test_line_does_not_run_git_or_any_subprocess(self) -> None:
+        self.busy_plan()
+        with mock.patch("subprocess.run", side_effect=AssertionError("subprocess")), \
+                mock.patch("subprocess.Popen", side_effect=AssertionError("subprocess")):
+            status, output, _ = self.run_plan("progress", "--line")
+        self.assertEqual(output, "alpha 33% · d-running 12m +1\n")
+
+    def test_new_and_approve_write_the_coordinator_checkout(self) -> None:
+        self.run_plan("new", "alpha")
+        self.assertEqual((self.pending_plan("alpha") / "coordinator").read_text(), f"{self.repo.resolve()}\n")
+        linked = self.plain / "linked"
+        git(self.repo, "worktree", "add", "-q", "-b", "side", str(linked))
+        self.run_plan("approve", "alpha", "--model", "m", cwd=linked)
+        self.assertEqual((self.running_plan("alpha") / "coordinator").read_text(), f"{linked.resolve()}\n")
+
+    def test_help_says_it_is_the_users_view_and_status_help_is_unchanged(self) -> None:
+        _, output, _ = self.run_plan("progress", "--help")
+        self.assertIn("user's view", " ".join(output.split()))
+        _, output, _ = self.run_plan("status", "--help")
+        self.assertIn("Report a plan: each unit's state, read from the unit folders, and the Resume section of "
+                      "plan.md. It never runs git or a gate.", " ".join(output.split()))
+
+    def test_status_output_is_what_it_was_before_progress_existed(self) -> None:
+        plan = self.busy_plan()
+        (plan / "plan.md").write_text("# Plan: alpha\n\n## Resume\n\nNext.\n", encoding="utf-8")
+        os.utime(plan / "plan.md", (NOW, NOW))
+        _, output, _ = self.run_plan("status", "alpha")
+        self.assertEqual(output, f"""plan alpha (running) {plan.resolve()}
+  a-integrated: no round, no receipt, integrated
+  b-sequential: round 1, verdict pass, no receipt
+  c-waiting: round 1, verdict pass, no receipt, worktree live
+  d-running: no round, no receipt
+  e-back: round 1, verdict back, no receipt
+  wave-1: no round, no receipt
+
+Resume:
+Next.
+""")
+
+
+class CheckoutLayoutTests(PlanTests):
+    def test_layout_without_git_matches_what_git_reports(self) -> None:
+        import bkf_store
+        linked = self.plain / "linked"
+        git(self.repo, "worktree", "add", "-q", "-b", "side", str(linked))
+        (self.repo / "sub" / "deeper").mkdir(parents=True)
+        for path in (self.repo, self.repo / "sub" / "deeper", linked):
+            with self.subTest(path=path):
+                self.assertEqual(bkf_store.checkout_layout(path),
+                                 (bkf_store.checkout_root(path), bkf_store.git_repo(path)))
+        self.assertIsNone(bkf_store.checkout_layout(self.plain))

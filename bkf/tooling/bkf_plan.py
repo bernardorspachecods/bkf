@@ -1,8 +1,8 @@
 """Create, approve, list and report the plan folders of agentic-work runs.
 
 A pending plan waits under the pending root and a running one under the runs root, each below its repository's
-folder name. The coordinator uses this command so it never builds these paths by hand. `status` reads the folders
-only: it never runs git or a gate. `decide` appends to the decision log, decisions.md, and sets or drops the rules
+folder name. The coordinator uses this command so it never builds these paths by hand. `status` and `progress` read
+the folders only: they never run git or a gate. `status` is the agent's view of a plan, `progress` the user's. `decide` appends to the decision log, decisions.md, and sets or drops the rules
 in force in the In force section of plan.md; `resume` writes the Resume section of plan.md.
 """
 
@@ -16,6 +16,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date
@@ -24,12 +25,15 @@ from typing import Any
 
 import bkf_launch
 import bkf_store
+from unit_wave import is_wave_unit
 
 
 PENDING_ENV = "BKF_PLAN_PENDING_DIR"
 RUNS_ENV = "BKF_PLAN_RUNS_DIR"
 NAME_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*")
 NUMBERED_PATTERN = re.compile(r"[0-9]+")
+COORDINATOR_FILE = "coordinator"
+LINE_WIDTH = 60
 PLAN_TEMPLATE = """# Plan: {name}
 
 ## Goal
@@ -98,6 +102,15 @@ def build_parser() -> argparse.ArgumentParser:
                     "plan.md. It never runs git or a gate.")
     status.add_argument("name", nargs="?")
     status.add_argument("--json", action="store_true", help="print the report as JSON")
+    progress = commands.add_parser(
+        "progress", help="show the user how far a plan is",
+        description="The user's view of a plan: the percent of its units done and what runs, for how long. "
+                    "Without a name it takes the plan coordinated from this checkout, the newest if several. "
+                    "bkf plan status is the agent's view. It never runs git or a gate.")
+    progress.add_argument("name", nargs="?")
+    progress.add_argument("--line", action="store_true",
+                          help="print one short line for a status line; it prints nothing, and exits 0, "
+                               "when there is no plan or it cannot be read")
     decide = commands.add_parser(
         "decide", help="log a decision, and set or drop a rule in force",
         description="Append the decision, dated, to decisions.md. --rule KEY also sets KEY's entry in the In force "
@@ -116,13 +129,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def scope_for(environ: Mapping[str, str], cwd: Path) -> Scope:
-    root = bkf_store.git_repo(cwd)
-    if root is None:
+    layout = bkf_store.checkout_layout(cwd)
+    if layout is None:
         raise PlanError("not inside a git repository")
+    checkout, root = layout
     pending = Path(environ.get(PENDING_ENV) or Path.home() / ".plan-runs-pending")
     runs = Path(environ.get(RUNS_ENV) or Path.home() / ".plan-runs")
-    checkout = Path(bkf_store.checkout_root(cwd) or root)
-    return Scope(pending=pending, runs=runs, repo=Path(root).name, checkout=checkout)
+    return Scope(pending=pending, runs=runs, repo=Path(root).name, checkout=Path(checkout))
 
 
 def check_name(name: str) -> None:
@@ -151,6 +164,10 @@ def unit_folders(plan: Path) -> list[Path]:
     return sorted(child for child in units.iterdir() if child.is_dir())
 
 
+def _write_coordinator(scope: Scope, plan: Path) -> None:
+    (plan / COORDINATOR_FILE).write_text(f"{scope.checkout}\n", encoding="utf-8")
+
+
 def cmd_new(scope: Scope, name: str) -> str:
     check_name(name)
     for state in ("pending", "running"):
@@ -160,6 +177,7 @@ def cmd_new(scope: Scope, name: str) -> str:
     (path / "briefs").mkdir(parents=True)
     (path / "units").mkdir()
     (path / "plan.md").write_text(PLAN_TEMPLATE.format(name=name), encoding="utf-8")
+    _write_coordinator(scope, path)
     return (f"{path.resolve()}\n"
             f"next: write plan.md and the briefs, ask the user to approve the start checkpoint, "
             f"then bkf plan approve {name} --model M\n")
@@ -171,6 +189,7 @@ def cmd_approve(scope: Scope, name: str) -> str:
     target = scope.folder("running", name)
     if not source.is_dir():
         if target.is_dir():
+            _write_coordinator(scope, target)
             return f"{target.resolve()}\n"
         raise PlanError(f"no pending plan {name} for {scope.repo}")
     if target.exists() or target.is_symlink():
@@ -180,6 +199,7 @@ def cmd_approve(scope: Scope, name: str) -> str:
             raise PlanError(f"unit {unit.name} has a worktree-checkout, so the plan cannot move")
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(source), str(target))
+    _write_coordinator(scope, target)
     return f"{target.resolve()}\n"
 
 
@@ -547,13 +567,118 @@ def cmd_status(scope: Scope, name: str | None, as_json: bool) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _now() -> float:
+    return time.time()
+
+
+def _coordinated_here(scope: Scope, plan: Path) -> bool:
+    try:
+        return (plan / COORDINATOR_FILE).read_text(encoding="utf-8").strip() == str(scope.checkout)
+    except OSError:
+        return False
+
+
+def _last_change(plan: Path) -> float:
+    times = [changed for unit in unit_folders(plan) for changed in _change_times(unit)]
+    plan_md = plan / "plan.md"
+    if plan_md.is_file():
+        times.append(plan_md.stat().st_mtime)
+    return max(times, default=0.0)
+
+
+def find_coordinated_plan(scope: Scope, name: str | None) -> tuple[str, Path]:
+    if name is not None:
+        found_name, _, path = find_plan(scope, name)
+        return found_name, path
+    mine = [(plan_name, path) for plan_name, _, path in plans(scope) if _coordinated_here(scope, path)]
+    if not mine:
+        raise PlanError(f"no plan is coordinated from {scope.checkout}; name one")
+    return max(mine, key=lambda item: _last_change(item[1]))
+
+
+def planned_units(plan: Path) -> list[str]:
+    briefs = plan / "briefs"
+    if not briefs.is_dir():
+        return []
+    names = sorted(child.stem for child in briefs.iterdir() if child.is_file() and child.suffix == ".md")
+    return [name for name in names if not is_wave_unit(plan / "units" / name)]
+
+
+def progress_of(plan: Path, now: float) -> dict[str, Any]:
+    done = 0
+    running: list[tuple[str, int]] = []
+    names = planned_units(plan)
+    for name in names:
+        unit = plan / "units" / name
+        report = unit_report(unit)
+        passed = report["verdict"] == "pass"
+        if report["integrated"] or (passed and not report["worktree"]):
+            done += 1
+        elif report["begun"] and not passed:
+            running.append((name, max(0, int((now - (unit / "base").stat().st_mtime) // 60))))
+    total = len(names)
+    return {"done": done, "total": total, "percent": done * 100 // total if total else 0, "running": running}
+
+
+def _long_duration(minutes: int) -> str:
+    return f"{minutes} min" if minutes < 60 else f"{minutes // 60} h {minutes % 60:02d} min"
+
+
+def _short_duration(minutes: int) -> str:
+    return f"{minutes}m" if minutes < 60 else f"{minutes // 60}h{minutes % 60:02d}m"
+
+
+def _clip(text: str, room: int) -> str:
+    return text if len(text) <= room else text[:max(room - 1, 0)] + "…"
+
+
+def progress_text(name: str, progress: dict[str, Any]) -> str:
+    lines = [f"{name}: {progress['percent']}% ({progress['done']} of {progress['total']} units)"]
+    if progress["running"]:
+        lines.append("running: " + ", ".join(f"{unit} {_long_duration(minutes)}"
+                                             for unit, minutes in progress["running"]))
+    return "\n".join(lines) + "\n"
+
+
+def progress_line(name: str, progress: dict[str, Any]) -> str:
+    head = f"{name} {progress['percent']}%"
+    if not progress["running"]:
+        return _clip(head, LINE_WIDTH)
+    (unit, minutes), others = progress["running"][0], len(progress["running"]) - 1
+    tail = f" {_short_duration(minutes)}" + (f" +{others}" if others else "")
+    separator = " · "
+    room = LINE_WIDTH - len(head) - len(separator) - len(tail)
+    if room < 1:
+        return _clip(head, LINE_WIDTH)
+    return head + separator + _clip(unit, room) + tail
+
+
+def cmd_progress(scope: Scope, name: str | None, line: bool) -> str:
+    plan_name, path = find_coordinated_plan(scope, name)
+    progress = progress_of(path, _now())
+    if line:
+        return progress_line(plan_name, progress) + "\n"
+    return progress_text(plan_name, progress)
+
+
+def progress_line_or_nothing(environ: Mapping[str, str], cwd: Path, name: str | None) -> str:
+    try:
+        return cmd_progress(scope_for(environ, cwd), name, True)
+    except Exception:
+        return ""
+
+
 def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None,
          cwd: Path | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     environ = os.environ if environ is None else environ
+    cwd = Path.cwd() if cwd is None else cwd
+    if args.command == "progress" and args.line:
+        sys.stdout.write(progress_line_or_nothing(environ, cwd, args.name))
+        return 0
     try:
-        scope = scope_for(environ, Path.cwd() if cwd is None else cwd)
+        scope = scope_for(environ, cwd)
         if args.command == "new":
             output = cmd_new(scope, args.name)
         elif args.command == "approve":
@@ -566,6 +691,8 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
             output = cmd_decide(scope, args.text, args.plan, args.rule, args.drop)
         elif args.command == "resume":
             output = cmd_resume(scope, args.text, args.plan)
+        elif args.command == "progress":
+            output = cmd_progress(scope, args.name, False)
         else:
             output = cmd_status(scope, args.name, args.json)
     except (PlanError, OSError) as error:
