@@ -13,7 +13,8 @@
         "inputs": [
           "bkf/tooling"
         ],
-        "cores": [2, 8]
+        "cores": [2, 8],
+        "changed": true
       },
       "documents": {
         "run": "PYTHONPATH=bkf/tooling \"$(uv tool dir)/bkf-tooling/bin/python3\" bkf/tooling/bkf_cli.py validate . && PYTHONPATH=bkf/tooling \"$(uv tool dir)/bkf-tooling/bin/python3\" bkf/tooling/bkf_cli.py skills --check",
