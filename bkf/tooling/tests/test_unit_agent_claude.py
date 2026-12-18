@@ -1,6 +1,7 @@
 import json
 import os
 import pathlib
+import subprocess
 import tempfile
 import time
 import unittest
@@ -10,8 +11,22 @@ import unit_agent as agent
 from unit_agent import AgentRequest
 
 
-def claude_request(sandbox, **options):
-    return AgentRequest("/d", "haiku", "high", sandbox, None, "/m", "", **options)
+def claude_request(sandbox, directory, **options):
+    return AgentRequest(str(directory), "haiku", "high", sandbox, None, "/m", "", **options)
+
+
+GIT_ENVIRONMENT = {
+    **os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_EDITOR": "true",
+    "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+}
+
+
+def git(*arguments, check=True):
+    return subprocess.run(["git", *arguments], check=check, capture_output=True, env=GIT_ENVIRONMENT)
+
+
+def denied_writes(argv):
+    return json.loads(argv[argv.index("--settings") + 1])["sandbox"]["filesystem"]["denyWrite"]
 
 
 class ClaudeBackendTests(unittest.TestCase):
@@ -22,6 +37,8 @@ class ClaudeBackendTests(unittest.TestCase):
         self.config.mkdir()
         self.saved_config = os.environ.get("CLAUDE_CONFIG_DIR")
         os.environ["CLAUDE_CONFIG_DIR"] = str(self.config)
+        self.checkout = self.root / "checkout"
+        git("init", "-q", str(self.checkout))
 
     def tearDown(self):
         if self.saved_config is None:
@@ -34,14 +51,14 @@ class ClaudeBackendTests(unittest.TestCase):
         (self.config / "settings.json").write_text(json.dumps({"enabledPlugins": {
             "vercel@official": True, "off@official": False,
         }}), encoding="utf-8")
-        arguments = agent.ClaudeBackend().command(claude_request("workspace-write"))[0][1:]
+        arguments = agent.ClaudeBackend().command(claude_request("workspace-write", self.checkout))[0][1:]
         self.assertIn("--strict-mcp-config", arguments)
         settings = json.loads(arguments[arguments.index("--settings") + 1])
         self.assertEqual(settings["enabledPlugins"], {"vercel@official": False})
 
     def test_unreadable_user_settings_disable_no_plugin(self):
         (self.config / "settings.json").write_text("{not json", encoding="utf-8")
-        arguments = agent.ClaudeBackend().command(claude_request("workspace-write"))[0][1:]
+        arguments = agent.ClaudeBackend().command(claude_request("workspace-write", self.checkout))[0][1:]
         settings = json.loads(arguments[arguments.index("--settings") + 1])
         self.assertNotIn("enabledPlugins", settings)
         self.assertIn("--strict-mcp-config", arguments)
@@ -49,13 +66,13 @@ class ClaudeBackendTests(unittest.TestCase):
     def test_the_launch_arguments_are_the_harness_arguments_plus_the_sandbox(self):
         import claude_harness
 
-        argv, uses_stdin = agent.ClaudeBackend().command(claude_request("workspace-write"))
+        argv, uses_stdin = agent.ClaudeBackend().command(claude_request("workspace-write", self.checkout))
         self.assertTrue(uses_stdin)
         self.assertEqual(argv[:5], ["claude", "-p", "--output-format", "stream-json", "--verbose"])
         self.assertEqual(argv[5:13], [
             "--model", "haiku", "--effort", "high", "--permission-mode", "dontAsk", "--allowedTools", "Bash,Read",
         ])
-        harness = claude_harness.arguments("/d", extra_settings=agent._CLAUDE_SANDBOX)
+        harness = claude_harness.arguments(str(self.checkout), extra_settings=agent.claude_sandbox(self.checkout))
         self.assertEqual(argv[13:], harness)
         self.assertIn("--system-prompt", harness)
         self.assertIn("--tools", harness)
@@ -67,8 +84,72 @@ class ClaudeBackendTests(unittest.TestCase):
         self.assertTrue(sandbox["autoAllowBashIfSandboxed"])
         self.assertFalse(sandbox["allowUnsandboxedCommands"])
 
+    def test_a_plain_checkout_denies_its_git_state_and_leaves_its_objects_writable(self):
+        argv, _ = agent.ClaudeBackend().command(claude_request("workspace-write", self.checkout))
+        denied = denied_writes(argv)
+        common = os.path.realpath(self.checkout / ".git")
+        for name in ("HEAD", "HEAD.lock", "index", "index.lock", "refs", "packed-refs", "logs", "config", "hooks"):
+            self.assertIn(os.path.join(common, name), denied)
+        self.assertNotIn(common, denied)
+        self.assertNotIn(os.path.join(common, "objects"), denied)
+
+    def test_a_worktree_checkout_denies_its_own_git_dir_and_the_common_state(self):
+        git("-C", str(self.checkout), "commit", "-q", "--allow-empty", "-m", "base")
+        tree = self.root / "unit" / "worktree"
+        git("-C", str(self.checkout), "worktree", "add", "-q", "--detach", str(tree))
+        argv, _ = agent.ClaudeBackend().command(claude_request("workspace-write", tree))
+        denied = denied_writes(argv)
+        common = os.path.realpath(self.checkout / ".git")
+        self.assertIn(os.path.join(common, "worktrees", "worktree"), denied)
+        for name in ("worktrees", "HEAD", "refs", "packed-refs", "logs", "config"):
+            self.assertIn(os.path.join(common, name), denied)
+        self.assertNotIn(common, denied)
+        self.assertNotIn(os.path.join(common, "objects"), denied)
+
+    def test_every_entry_git_creates_after_the_launch_is_denied_except_objects(self):
+        repo, folder = str(self.checkout), self.checkout / ".git"
+        denied = set(agent.git_state_paths(self.checkout))
+        found = set()
+
+        def run(*arguments, check=True):
+            git("-C", repo, *arguments, check=check)
+            found.update(os.listdir(folder))
+
+        (self.checkout / "f").write_text("base\n")
+        run("add", "f")
+        run("commit", "-q", "-m", "base")
+        run("tag", "-a", "-m", "t", "v1")
+        run("notes", "add", "-m", "n")
+        for branch in ("one", "two"):
+            run("checkout", "-q", "-b", branch, "v1")
+            (self.checkout / "f").write_text(branch + "\n")
+            run("commit", "-q", "-am", branch)
+        (self.checkout / "f").write_text("dirty\n")
+        run("stash", "-q")
+        run("merge", "one", check=False)
+        run("merge", "--abort")
+        run("cherry-pick", "one", check=False)
+        run("cherry-pick", "--abort")
+        run("rebase", "one", check=False)
+        run("rebase", "--abort")
+        run("bisect", "start", "two", "v1")
+        run("bisect", "reset")
+        run("worktree", "add", "-q", "--detach", str(self.root / "other"))
+        run("pack-refs", "--all")
+        run("gc", "-q")
+        happened = {"MERGE_HEAD", "CHERRY_PICK_HEAD", "rebase-merge", "REBASE_HEAD", "BISECT_LOG", "packed-refs",
+                    "worktrees", "ORIG_HEAD"}
+        self.assertLessEqual(happened, found)
+        common = os.path.realpath(folder)
+        missing = sorted(name for name in found - {"objects"} if os.path.join(common, name) not in denied)
+        self.assertEqual(missing, [], "add these names to unit_agent.GIT_STATE_NAMES")
+
+    def test_a_launch_outside_a_git_checkout_is_refused(self):
+        with self.assertRaisesRegex(agent.RunError, "git directories of"):
+            agent.ClaudeBackend().command(claude_request("workspace-write", self.root / "plain"))
+
     def test_a_resume_id_resumes_the_session_and_keeps_the_others(self):
-        argv, _ = agent.ClaudeBackend().command(claude_request("workspace-write", resume_id="sess-1"))
+        argv, _ = agent.ClaudeBackend().command(claude_request("workspace-write", self.checkout, resume_id="sess-1"))
         self.assertEqual(argv[argv.index("--resume") + 1], "sess-1")
         self.assertNotIn("--no-session-persistence", argv)
         self.assertEqual(argv[argv.index("--permission-mode") + 1], "dontAsk")

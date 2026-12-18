@@ -3,12 +3,14 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
 import claude_harness
+from unit_errors import RunError
 
 
 STALLED_EXIT = 124
@@ -327,7 +329,53 @@ _CODEX_REFUSAL = re.compile(
 )
 _CLAUDE_REFUSED_KINDS = ("permission-rule", "user-rejected")
 _CLAUDE_HOOK_ERROR = re.compile(r"PreToolUse:\S+ hook error:")
-_CLAUDE_SANDBOX = {"sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False}}
+
+
+# ext: git's own layout fixes these names (`git help gitrepository-layout` and the files of an operation in progress)
+GIT_STATE_NAMES = (
+    "HEAD", "index", "packed-refs", "config", "config.worktree", "shallow", "commondir", "description",
+    "refs", "logs", "hooks", "info", "branches", "remotes", "modules", "worktrees", "common", "reftable", "rr-cache",
+    "ORIG_HEAD", "FETCH_HEAD", "MERGE_HEAD", "AUTO_MERGE", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD",
+    "BISECT_HEAD", "MERGE_MSG", "MERGE_MODE", "MERGE_RR", "MERGE_AUTOSTASH", "SQUASH_MSG", "COMMIT_EDITMSG",
+    "TAG_EDITMSG", "BISECT_LOG", "BISECT_START", "BISECT_TERMS", "BISECT_NAMES", "BISECT_EXPECTED_REV",
+    "BISECT_ANCESTORS_OK", "BISECT_RUN", "NOTES_MERGE_REF", "NOTES_MERGE_PARTIAL", "NOTES_MERGE_WORKTREE",
+    "sequencer", "rebase-merge", "rebase-apply", "gc.pid", "gc.log",
+)
+GIT_OBJECTS = "objects"
+
+
+def git_dirs(checkout) -> tuple[str, str]:
+    result = subprocess.run(
+        ["git", "-C", os.fspath(checkout), "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"],
+        capture_output=True, text=True, check=False,
+    )
+    lines = result.stdout.splitlines()
+    if result.returncode != 0 or len(lines) != 2:
+        raise RunError(
+            f"cannot find the git directories of {checkout} (git rev-parse: {result.stderr.strip() or 'no answer'}): "
+            "a unit is launched in a git checkout, so start it in one"
+        )
+    return os.path.realpath(lines[0]), os.path.realpath(lines[1])
+
+
+def git_state_paths(checkout) -> list[str]:
+    git_dir, common = git_dirs(checkout)
+    names = set(GIT_STATE_NAMES) | set(os.listdir(common))
+    names |= {name + ".lock" for name in names}
+    names.discard(GIT_OBJECTS)
+    paths = [os.path.join(common, name) for name in sorted(names)]
+    if git_dir != common:
+        paths.append(git_dir)
+    return paths
+
+
+def claude_sandbox(checkout) -> dict:
+    return {"sandbox": {
+        "enabled": True,
+        "autoAllowBashIfSandboxed": True,
+        "allowUnsandboxedCommands": False,
+        "filesystem": {"denyWrite": git_state_paths(checkout)},
+    }}
 
 
 class ClaudeBackend(Backend):
@@ -346,7 +394,7 @@ class ClaudeBackend(Backend):
             "--permission-mode", "dontAsk",
             "--allowedTools", ",".join(claude_harness.TOOLS),
         ])
-        argv.extend(claude_harness.arguments(request.directory, extra_settings=_CLAUDE_SANDBOX))
+        argv.extend(claude_harness.arguments(request.directory, extra_settings=claude_sandbox(request.directory)))
         return argv, True
 
     def environment(self, base) -> dict:
