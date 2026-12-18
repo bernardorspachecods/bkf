@@ -134,9 +134,18 @@ def _begin_unit(unit_dir, brief):
     shutil.copyfile(brief, unit_dir / "brief.md")
 
 
+def _refuse_bad_gate(brief, checkout, unit_dir):
+    try:
+        _unit_commands(brief, checkout, unit_dir)
+    except (OSError, RunError):
+        shutil.rmtree(unit_dir)
+        raise
+
+
 def begin(args):
     unit_dir = _start_unit(args)
     _begin_unit(unit_dir, args.brief)
+    _refuse_bad_gate(args.brief, _checkout(), unit_dir)
     print("unit {0}: base saved in {1}".format(unit_dir.name, unit_dir))
     _next("implement the unit; a Claude implementer's last step is bkf unit gate {0}".format(
         Path(args.brief).resolve()))
@@ -165,13 +174,14 @@ def worktree(args):
         raise RunError("invalid PLAN_PREPARE_TIMEOUT") from error
     commit = snapshot_commit(checkout)
     base = _revision(checkout, commit + "^{tree}")
+    write_base(unit_dir, base)
+    _refuse_bad_gate(args.brief, checkout, unit_dir)
     tree = unit_dir / "worktree"
     owner = _worktree_owner(unit_dir)
     owner.write_text(str(checkout) + "\n", encoding="utf-8")
     try:
         add_worktree(checkout, tree, commit=commit)
         prepare_tree(unit_dir, checkout, tree, timeout)
-        write_base(unit_dir, base)
         shutil.copyfile(args.brief, unit_dir / "brief.md")
     except (OSError, RunError):
         if (tree / ".git").is_file():
@@ -541,13 +551,13 @@ def _check(args):
     checkout = _unit_checkout(unit_dir)
     if _worktree_owner(unit_dir).is_file():
         unit_dir = unit_dir.resolve()
+    commands = _unit_commands(args.brief, checkout, unit_dir)
 
     number, round_dir = _round_dir(unit_dir)
     notes = _Notes(unit_dir / "status.log")
     patch = round_dir / "diff.patch"
     make_patch(unit_dir, patch, checkout)
 
-    commands = _unit_commands(args.brief, checkout, unit_dir)
     gate_text = "none (no gate commands)"
     if commands and receipt_passes(unit_dir, checkout, commands):
         gate_text = "pass (receipt, {0} command(s))".format(len(commands))

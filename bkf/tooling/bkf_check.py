@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 import bkf_security
 import bkf_store
@@ -21,7 +21,7 @@ import merge_git
 import prepare_record
 import session_prepare
 import unit_checkout
-from check_plan import CheckError, Declaration, Plan, Step
+from check_plan import Budgets, CheckError, Declaration, Plan, Step
 from check_store import Store
 from unit_errors import RunError
 from unit_gate import DELEGATED_VARIABLE, stop_group, tail_of
@@ -41,6 +41,8 @@ STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 CHANGED_VARIABLE = "BKF_CHANGED"
 CORES_VARIABLE = "BKF_CORES"
 CHANGED_FILE = "changed.txt"
+MODES = ("fast", "full", "all", "steps", "commit")
+CHECKS_MEASURED = 50
 
 
 @dataclasses.dataclass
@@ -76,6 +78,7 @@ class Result:
     status: str
     seconds: float
     log: Path
+    started: float
     edited: tuple[str, ...] = ()
     waited: float = 0
     cores: int = 1
@@ -95,7 +98,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--commit", action="store_true", help="only the steps marked for the commit (the pre-commit hook runs it)")
     mode.add_argument("--all", action="store_true", help="every step, whatever changed or already passed (CI and releases)")
     parser.add_argument("--list", action="store_true", help="say what would run and why, and run nothing")
-    parser.add_argument("--times", action="store_true", help="show how long each step has taken in this repository")
+    parser.add_argument("--times", action="store_true", help="show how long steps and checks have taken in this repository, against its budgets")
     return parser
 
 
@@ -121,6 +124,12 @@ def ago(seconds: float) -> str:
     if seconds < 5400:
         return f"{seconds / 60:.0f} min ago"
     return f"{seconds / 3600:.0f} h ago"
+
+
+def mode_of(args: argparse.Namespace) -> str:
+    if args.steps:
+        return "steps"
+    return next((mode for mode in ("fast", "all", "commit") if getattr(args, mode)), "full")
 
 
 def choose(plan: Plan, store: Store, args: argparse.Namespace) -> tuple[list[Step], list[str], list[str]]:
@@ -179,13 +188,15 @@ def _finish(store: Store, item: Running, timed_out: bool) -> Result:
     _release(store, item.claim)
     passed = item.process.returncode == 0 and not timed_out
     status = PASSED if passed else "timed out" if timed_out else f"exit {item.process.returncode}"
-    return Result(item.step, status, time.monotonic() - item.started, item.log, waited=item.waited,
+    return Result(item.step, status, time.monotonic() - item.started, item.log, item.started, waited=item.waited,
                   cores=item.claim.cores)
 
 
 class Schedule:
-    def __init__(self, plan: Plan, steps: list[Step], store: Store, jobs: int, logs: Path, changed: Path | None) -> None:
+    def __init__(self, plan: Plan, steps: list[Step], store: Store, jobs: int, logs: Path, changed: Path | None,
+                 mode: str) -> None:
         self.plan = plan
+        self.mode = mode
         self.store = store
         self.jobs = jobs
         self.logs = logs
@@ -284,7 +295,7 @@ class Schedule:
                 continue
             ended = _finish(self.store, item, timed_out)
             self.running.remove(item)
-            self.results.append(_settle(self.plan, self.store, ended))
+            self.results.append(_settle(self.plan, self.store, self.mode, ended))
 
     def _stop_all(self) -> None:
         if not self.running and not self.asked:
@@ -302,16 +313,28 @@ class Schedule:
                 signal.signal(number, handler)
 
 
-def run_steps(plan: Plan, steps: list[Step], store: Store, jobs: int) -> list[Result]:
+def busy_seconds(intervals: Iterable[tuple[float, float]]) -> float:
+    total, reached = 0.0, float("-inf")
+    for start, end in sorted(intervals):
+        total += max(0.0, end - max(start, reached))
+        reached = max(reached, end)
+    return total
+
+
+def run_steps(plan: Plan, steps: list[Step], store: Store, jobs: int, mode: str) -> list[Result]:
     logs = store.new_run()
     changed = None
     if plan.fast:
         changed = logs / CHANGED_FILE
         changed.write_text("".join(f"{path}\n" for path in plan.changed), encoding="utf-8", errors="surrogateescape")
-    return Schedule(plan, steps, store, jobs, logs, changed).run()
+    results = Schedule(plan, steps, store, jobs, logs, changed, mode).run()
+    busy = busy_seconds((result.started, result.started + result.seconds) for result in results)
+    store.record({"at": int(time.time()), "check": mode, "run_seconds": round(busy, 1),
+                  "steps": [result.step.name for result in results]})
+    return results
 
 
-def _settle(plan: Plan, store: Store, result: Result) -> Result:
+def _settle(plan: Plan, store: Store, mode: str, result: Result) -> Result:
     if result.status == PASSED and not result.step.always:
         edited = check_plan.edited_since(plan, result.step)
         if edited:
@@ -322,7 +345,7 @@ def _settle(plan: Plan, store: Store, result: Result) -> Result:
         for fast in (False, True):
             store.forget(check_plan.key_of(plan, result.step, fast=fast))
     store.record({"at": int(time.time()), "step": result.step.name, "seconds": round(result.seconds, 1),
-                  "status": result.status, "waited": round(result.waited, 1), "cores": result.cores})
+                  "status": result.status, "waited": round(result.waited, 1), "cores": result.cores, "mode": mode})
     print(f"{'ok' if result.status == PASSED else 'FAILED':<10} {result.step.name} "
           f"({result.seconds:.0f}s, waited {result.waited:.0f}s, {result.cores} cores)", flush=True)
     if result.step.name.startswith(check_plan.OWN_PREFIX):
@@ -376,7 +399,7 @@ def check(root: Path, declaration: Declaration, args: argparse.Namespace, landin
         print("Nothing to run.")
         return EXIT_OK
     started = time.monotonic()
-    results = run_steps(plan, chosen, store, default_jobs())
+    results = run_steps(plan, chosen, store, default_jobs(), mode_of(args))
     red = [result for result in results if result.status != PASSED]
     _report_failures(red)
     total = time.monotonic() - started
@@ -413,10 +436,14 @@ def _median(entries: list[dict[str, Any]], key: str, unit: str) -> str:
     return f"{statistics.median(values):.0f}{unit}" if values else "-"
 
 
-def show_times(store: Store) -> int:
+def show_times(store: Store, declaration: Declaration) -> int:
     by_step: dict[str, list[dict[str, Any]]] = {}
+    by_mode: dict[str, list[dict[str, Any]]] = {}
     for entry in store.past():
-        by_step.setdefault(entry["step"], []).append(entry)
+        if "check" in entry:
+            by_mode.setdefault(entry["check"], []).append(entry)
+        else:
+            by_step.setdefault(entry["step"], []).append(entry)
     if not by_step:
         print("No step has run here yet.")
         return EXIT_OK
@@ -426,7 +453,31 @@ def show_times(store: Store) -> int:
         seconds = [entry["seconds"] for entry in entries]
         print(f"{name.ljust(width)}  {len(seconds):4}  {statistics.median(seconds):5.0f}s  {max(seconds):6.0f}s  "
               f"{sum(seconds) / 60:4.0f} min  {_median(entries, 'waited', 's'):>6}  {_median(entries, 'cores', ''):>5}")
+    if declaration.budgets is not None:
+        _show_budgets(declaration.budgets, declaration.steps, by_mode, by_step)
     return EXIT_OK
+
+
+def _show_budgets(budgets: Budgets, steps: tuple[Step, ...], by_mode: dict[str, list[dict[str, Any]]],
+                  by_step: dict[str, list[dict[str, Any]]]) -> None:
+    print(f"\nRun time of the last {CHECKS_MEASURED} checks of each mode, waits left out:\ncheck   runs  median  budget")
+    for mode in MODES:
+        entries = by_mode.get(mode, [])[-CHECKS_MEASURED:]
+        budget = getattr(budgets, mode, None)
+        beside = "" if budget is None else f"  {budget:5g}s"
+        print(f"{mode:<6}  {len(entries):4}  {_median(entries, 'run_seconds', 's'):>6}{beside}")
+    for step in steps:
+        if step.ci:
+            continue
+        level, lower = ("full", "ci") if step.slow else ("fast", "slow, ci")
+        judged = [entry["seconds"] for entry in by_step.get(step.name, []) if entry.get("mode") == level]
+        if not judged:
+            continue
+        budget = getattr(budgets, level)
+        median = statistics.median(judged)
+        if median > budget:
+            print(f"Over budget: {step.name} takes {median:g}s at the median of its {level} runs, above "
+                  f"budgets.{level} ({budget:g}s): split it, make it faster, or move it down a level ({lower}).")
 
 
 def _interrupted(signum: int, frame: object) -> None:
@@ -474,7 +525,7 @@ def main(argv: list[str] | None = None, directory: str | Path | None = None, lan
                   f"{', '.join(step.name for step in declaration.steps)}", file=sys.stderr)
             return EXIT_REFUSED
         if args.times:
-            return show_times(Store(bkf_store.repo_identity(root)))
+            return show_times(Store(bkf_store.repo_identity(root)), declaration)
         refused = refresh_prepared(root, args)
         if refused is not None:
             return refused

@@ -2,9 +2,14 @@ import json
 import math
 import os
 import re
+import shlex
 import signal
 import subprocess
 import time
+from pathlib import Path
+
+import check_plan
+from unit_errors import RunError
 
 
 _TERM_GRACE_SECONDS = 2.0
@@ -52,27 +57,60 @@ def command_timeout(command, base_timeout):
     return base_timeout
 
 
-def _declares_check(checkout, base_file):
-    base_sha = base_file.read_text(encoding="utf-8").strip() if base_file.is_file() else ""
-    if not base_sha:
-        return False
-    result = subprocess.run(
-        ["git", "-C", str(checkout), "show", "{0}:bkf.json".format(base_sha)],
-        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False,
-    )
-    if result.returncode != 0:
-        return False
+def declared_at_base(checkout, base_file):
     try:
-        content = json.loads(result.stdout.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
-        return False
-    check = content.get("check") if isinstance(content, dict) else None
-    return isinstance(check, dict) and "off" not in check
+        return check_plan.declared_at(Path(checkout), Path(base_file).read_text(encoding="utf-8").strip())
+    except check_plan.CheckError as error:
+        raise RunError("cannot read the check declaration at the unit's base: {0}".format(error)) from None
+
+
+def is_bkf_test(words):
+    return words[:2] == ["bkf", "test"] and len(words) > 2 and not any(word.startswith("-") for word in words[2:])
+
+
+def _menu_command(line, steps):
+    lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        words = list(lexer)
+    except ValueError:
+        return None
+    if any(not word.strip(lexer.punctuation_chars) for word in words):
+        return None
+    named = words[2:]
+    check = words[:2] == ["bkf", "check"] and (named == ["--fast"] or bool(named) and set(named) <= steps)
+    test = is_bkf_test(words) and not any(os.path.isabs(path) for path in named)
+    return shlex.join(words) if check or test else None
+
+
+def _menu_commands(lines, declaration, brief_path):
+    slow = [step.name for step in declaration.steps if step.slow]
+    ci = [step.name for step in declaration.steps if step.ci]
+    commands = []
+    for line in lines:
+        command = _menu_command(line, {*slow, *ci})
+        if command is None:
+            raise RunError(
+                "gate line refused: {0}\n"
+                "The repository declares check version 2, so a unit's gate takes only {1}, bkf check STEP... naming "
+                "slow or ci steps (slow: {2}; ci: {3}) and bkf test FILE... (paths from the repository root; quote a "
+                "path with spaces or parentheses). Fix the gate block of {4}.".format(
+                    line, DECLARED_CHECK_GATE, ", ".join(slow) or "none", ", ".join(ci) or "none", brief_path)
+            )
+        if command not in commands:
+            commands.append(command)
+    return commands
 
 
 def unit_gate_commands(brief_path, checkout, unit_dir):
     commands = gate_commands([str(brief_path)])
-    if _declares_check(checkout, unit_dir / "base") and DECLARED_CHECK_GATE not in commands:
+    declaration = declared_at_base(checkout, unit_dir / "base")
+    if declaration is None:
+        return commands
+    if declaration.version == 2:
+        commands = _menu_commands(commands, declaration, brief_path)
+    if DECLARED_CHECK_GATE not in commands:
         commands.insert(0, DECLARED_CHECK_GATE)
     return commands
 

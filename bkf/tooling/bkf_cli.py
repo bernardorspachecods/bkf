@@ -17,6 +17,7 @@ HELP_GROUPS = (
 
 OFF_SECTIONS = {
     "check": "check",
+    "test": "check",
     "security": "security",
     "comments": "comments",
     "visual": "visual",
@@ -75,6 +76,12 @@ COMMANDS = {
         "bkf_check",
         "Run the tests and checks this work needs, and only those",
         "when the work is finished, or with --fast in the middle of it; bkf merge verify runs it by itself",
+        "after editing code",
+    ),
+    "test": (
+        "bkf_test",
+        "Run the test files you are writing, each with its kind's command",
+        "while writing a test or the code it covers: 'bkf test FILE...'; it takes files, never a whole suite",
         "after editing code",
     ),
     "security": (

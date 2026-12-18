@@ -134,6 +134,21 @@ time.sleep(600)
 """
 
 
+VERSION_1_CHECK = {"version": 1, "steps": {"seed": {"run": "true", "inputs": ["seed.txt"]}}}
+
+
+VERSION_2_CHECK = {
+    "version": 2,
+    "budgets": {"fast": 60, "full": 120},
+    "tests": {"max_files": 5, "kinds": {"unit": {"files": ["**/*.test.ts"], "run": "true {files}"}}},
+    "steps": {
+        "web": {"run": "true", "inputs": ["seed.txt"]},
+        "db": {"run": "true", "inputs": ["seed.txt"], "slow": True},
+        "db-perf": {"run": "true", "inputs": ["seed.txt"], "ci": True},
+    },
+}
+
+
 class BkfUnitTests(unittest.TestCase):
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()
@@ -175,7 +190,7 @@ class BkfUnitTests(unittest.TestCase):
         git(self.repo, "commit", "-q", "-m", "declare check")
 
     def test_declared_check_is_the_gate_of_a_brief_without_one(self) -> None:
-        self.declare_check({"version": 1, "steps": {}})
+        self.declare_check(VERSION_1_CHECK)
         self.install_fake("bkf", '#!/bin/sh\necho "$@" >> "$FAKE_STATE/bkf-calls"\n')
         self.brief.write_text("## Result\nChange seed.\n", encoding="utf-8")
         self.assertEqual(self.run_bkf_unit("begin").returncode, 0)
@@ -187,7 +202,7 @@ class BkfUnitTests(unittest.TestCase):
         self.assertEqual((self.state / "bkf-calls").read_text(encoding="utf-8"), "check --fast\n")
 
     def test_declared_check_runs_before_the_brief_gate_lines_once(self) -> None:
-        self.declare_check({"version": 1, "steps": {}})
+        self.declare_check(VERSION_1_CHECK)
         self.install_fake("bkf", '#!/bin/sh\necho "$@" >> "$FAKE_STATE/bkf-calls"\n')
         self.write_brief("bkf check --fast\necho extra >> \"$FAKE_STATE/bkf-calls\"")
         self.assertEqual(self.run_bkf_unit("begin").returncode, 0)
@@ -205,6 +220,108 @@ class BkfUnitTests(unittest.TestCase):
         gate = self.run_bkf_unit("gate")
 
         self.assertIn("receipt: none (no gate commands)", gate.stdout)
+
+    def test_version_2_gate_takes_the_menu_lines(self) -> None:
+        self.declare_check(VERSION_2_CHECK)
+        self.install_fake("bkf", '#!/bin/sh\nprintf "%s|" "$@" >> "$FAKE_STATE/bkf-calls"\n'
+                                 'echo >> "$FAKE_STATE/bkf-calls"\n')
+        self.write_brief("bkf check db\nbkf check db-perf\nbkf test \"app/(auth)/x.test.ts\" 'a b.test.ts'\n"
+                         "bkf  check --fast")
+        begun = self.run_bkf_unit("begin")
+        self.assertEqual(begun.returncode, 0, begun.stderr)
+
+        gate = self.run_bkf_unit("gate")
+
+        self.assertIn("receipt: pass (4 command(s))", gate.stdout, gate.stdout + gate.stderr)
+        self.assertEqual((self.state / "bkf-calls").read_text(encoding="utf-8").splitlines(), [
+            "check|db|", "check|db-perf|", "test|app/(auth)/x.test.ts|a b.test.ts|", "check|--fast|",
+        ])
+
+    def test_version_2_refuses_other_gate_lines_before_anything_runs(self) -> None:
+        self.declare_check(VERSION_2_CHECK)
+        lines = (
+            "pnpm --filter x test", "bkf check web", "bkf check --again db", "bkf check db && rm -rf x",
+            "scripts/x.sh", "bkf check", "bkf check --fast db", "bkf test", "bkf test --help",
+            "bkf test /etc/x.test.ts", "bkf test a.test.ts; rm x", "bkf test $(echo a).test.ts",
+            "bkf test app/(auth)/x.test.ts",
+        )
+        for command in ("worktree", "begin"):
+            for line in lines:
+                with self.subTest(command=command, line=line):
+                    self.write_brief(line)
+
+                    result = self.run_bkf_unit(command)
+
+                    self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+                    self.assertIn("gate line refused: {0}".format(line), result.stderr)
+                    self.assertIn("slow: db; ci: db-perf", result.stderr)
+                    self.assertIn("bkf test FILE...", result.stderr)
+                    self.assertFalse((self.out / "unit").exists())
+
+    def test_version_2_gate_check_and_launch_refuse_an_edited_brief(self) -> None:
+        self.declare_check(VERSION_2_CHECK)
+        self.install_fake("agy", _FAKE_AGY)
+        self.write_brief("bkf check db")
+        self.assertEqual(self.run_bkf_unit("begin").returncode, 0)
+        self.write_brief("echo ran >> \"$FAKE_STATE/ran\"")
+
+        for arguments in (("gate",), ("check",), ("launch", "agy")):
+            with self.subTest(arguments=arguments):
+                result = self.run_bkf_unit(*arguments)
+
+                self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+                self.assertIn("gate line refused", result.stderr)
+        self.assertFalse((self.state / "ran").exists())
+        self.assertEqual(list(self.state.glob("agy-args-*")), [])
+        self.assertFalse((self.out / "unit" / "rounds").exists())
+
+    def test_invalid_declaration_at_the_base_stops_begin_and_worktree(self) -> None:
+        self.declare_check({"version": 2, "steps": {}})
+        self.write_brief("bkf check --fast")
+        for command in ("begin", "worktree"):
+            with self.subTest(command=command):
+                result = self.run_bkf_unit(command)
+
+                self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+                self.assertIn("cannot read the check declaration at the unit's base", result.stderr)
+                self.assertFalse((self.out / "unit").exists())
+
+    def test_version_2_launch_refuses_a_bridge_that_lists_scripts(self) -> None:
+        self.install_fake("agy", _FAKE_AGY)
+        self.brief.write_text("## Result\nChange seed.\n", encoding="utf-8")
+        (self.repo / "bkf.json").write_text(
+            json.dumps({"check": VERSION_2_CHECK, "bridge": {"pnpmScripts": ["^db:test$"]}}), encoding="utf-8")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "scripts in the bridge")
+        self.assertEqual(self.run_bkf_unit("begin").returncode, 0)
+
+        result = self.run_bkf_unit("launch", "agy")
+
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn('set `bridge` to {"off": "..."}, units verify through bkf', result.stderr)
+        self.assertEqual(list(self.state.glob("agy-args-*")), [])
+
+    def test_version_2_prompt_names_the_bridge_without_a_bridge_section(self) -> None:
+        self.install_fake("agy", _FAKE_AGY)
+        self.install_fake("bkf", "#!/bin/sh\n")
+        self.env["BKF_UNIT_AUTO_ROUNDS"] = "0"
+        self.brief.write_text("## Result\nChange seed.\n", encoding="utf-8")
+        for extra in ({}, {"bridge": {"off": "units verify through bkf"}}):
+            with self.subTest(extra=extra):
+                shutil.rmtree(self.out, ignore_errors=True)
+                (self.repo / "bkf.json").write_text(
+                    json.dumps({"check": VERSION_2_CHECK, **extra}), encoding="utf-8")
+                git(self.repo, "add", "-A")
+                git(self.repo, "commit", "-q", "--allow-empty", "-m", "declare")
+                self.assertEqual(self.run_bkf_unit("begin").returncode, 0)
+
+                result = self.run_bkf_unit("launch", "agy")
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                prompt = (self.out / "unit" / "launches" / "1" / "brief.md").read_text(encoding="utf-8")
+                bridge = prompt.split("## Command bridge")[1].split("\n## ")[0]
+                self.assertIn(".plan-porteiro/ponte bkf test FILE...", bridge)
+                self.assertNotIn("pnpm", bridge)
 
     def test_default_guides_path_resolves_to_roles(self) -> None:
         import unit_review

@@ -12,6 +12,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -438,7 +439,7 @@ class WeightTests(CheckFixture):
         return self.order.read_text().split() if self.order.exists() else []
 
     def recorded(self, name: str) -> dict[str, object]:
-        return [entry for entry in self.store.past() if entry["step"] == name][-1]
+        return [entry for entry in self.store.past() if entry.get("step") == name][-1]
 
     def test_steps_with_the_same_lock_never_overlap(self) -> None:
         body = f"mkdir '{self.root}/in' || exit 1; sleep 0.4; rmdir '{self.root}/in'"
@@ -656,7 +657,7 @@ class BrokerTests(CheckFixture):
         return (self.state / f"repo_{name}.released").exists()
 
     def recorded(self, name: str) -> dict[str, object]:
-        return [entry for entry in self.store.past() if entry["step"] == name][-1]
+        return [entry for entry in self.store.past() if entry.get("step") == name][-1]
 
     def cli(self, *arguments: str) -> subprocess.Popen[str]:
         return subprocess.Popen(
@@ -1184,6 +1185,201 @@ class FastTests(CheckFixture):
     def test_fast_is_refused_with_all_or_commit(self) -> None:
         self.assertEqual(self.check("--fast", "--all")[0], 2)
         self.assertEqual(self.check("--fast", "--commit")[0], 2)
+
+
+class HistoryTests(CheckFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        cores = patch.object(os, "cpu_count", return_value=4)
+        cores.start()
+        self.addCleanup(cores.stop)
+        self.store = check_store.Store(bkf_store.repo_identity(self.work))
+
+    def checks(self) -> list[dict[str, object]]:
+        return [entry for entry in self.store.past() if "check" in entry]
+
+    def simulate_time(self, seconds: float, then: object) -> None:
+        clock = [0.0]
+
+        def sleep(real: float) -> None:
+            if clock[0] == 0:
+                clock[0] = seconds
+                then()
+            time.sleep(real)
+
+        fake = patch.object(bkf_check, "time", types.SimpleNamespace(
+            monotonic=lambda: clock[0], sleep=sleep, time=time.time, strftime=time.strftime))
+        fake.start()
+        self.addCleanup(fake.stop)
+
+    def test_each_way_of_running_records_its_mode_and_its_steps(self) -> None:
+        def landing() -> None:
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(bkf_check.main([], self.work, landing_on="main"), 0)
+
+        ways = (
+            (("--fast",), "fast", ["app", "style"]),
+            ((), "full", ["app", "style"]),
+            (None, "full", ["app", "style"]),
+            (("--all",), "all", ["app", "backend", "style"]),
+            (("app", "style"), "steps", ["app", "style"]),
+            (("--commit",), "commit", ["style"]),
+        )
+        for number, (arguments, mode, steps) in enumerate(ways):
+            with self.subTest(arguments=arguments):
+                self.write(self.work, "app/file.txt", f"change {number}")
+                before = len(self.store.past())
+                if arguments is None:
+                    landing()
+                else:
+                    self.assertEqual(self.check(*arguments)[0], 0)
+                *ran, check = self.store.past()[before:]
+                self.assertEqual((check["check"], sorted(check["steps"])), (mode, steps))
+                self.assertEqual(sorted((entry["step"], entry["mode"]) for entry in ran),
+                                 [(name, mode) for name in steps])
+                self.assertIsInstance(check["at"], int)
+                self.assertGreaterEqual(check["run_seconds"], 0)
+
+    def test_a_failed_check_is_recorded_too(self) -> None:
+        self.steps["app"]["run"] = "exit 1"
+        self.declare(self.work)
+        self.assertEqual(self.check("app")[0], 1)
+        self.assertEqual([(entry["check"], entry["steps"]) for entry in self.checks()], [("steps", ["app"])])
+
+    def test_a_check_that_runs_no_step_records_nothing(self) -> None:
+        self.check()
+        self.write(self.work, "app/file.txt", "two")
+        self.check("--list")
+        self.assertEqual(self.store.past(), [])
+
+    def test_run_time_counts_steps_that_run_together_once(self) -> None:
+        flag = self.root / "flag"
+        for name in ("app", "style"):
+            self.steps[name] = {"run": f"while [ ! -e '{flag}' ]; do sleep 0.05; done", "inputs": ["app"],
+                                "timeout": 60}
+        self.declare(self.work)
+        self.simulate_time(10, flag.touch)
+        self.assertEqual(self.check("app", "style")[0], 0)
+        self.assertEqual([entry["seconds"] for entry in self.store.past() if "step" in entry], [10, 10])
+        self.assertEqual(self.checks()[0]["run_seconds"], 10)
+
+    def test_run_time_leaves_out_the_wait_for_a_lock(self) -> None:
+        self.steps["app"] = {"run": "true", "inputs": ["app"], "lock": "db"}
+        self.declare(self.work)
+        held = self.store.take_lock(self.work, "db")
+        self.simulate_time(1000, lambda: self.store.free_slot(held))
+        self.assertEqual(self.check("app")[0], 0)
+        self.assertEqual(self.store.past()[0]["waited"], 1000)
+        self.assertEqual(self.checks()[0]["run_seconds"], 0)
+
+    def test_run_time_is_the_union_of_the_running_intervals(self) -> None:
+        self.assertEqual(bkf_check.busy_seconds([(30, 35), (0, 10), (5, 20)]), 25)
+        self.assertEqual(bkf_check.busy_seconds([(0, 20), (5, 10), (20, 22)]), 22)
+
+
+class TimesTests(CheckFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        self.store = check_store.Store(bkf_store.repo_identity(self.work))
+
+    def timed(self, step: str, *seconds: float, mode: str | None = "fast") -> None:
+        for value in seconds:
+            entry = {"at": 0, "step": step, "seconds": value, "status": "passed", "waited": 0, "cores": 1}
+            self.store.record(entry if mode is None else {**entry, "mode": mode})
+
+    def checked(self, mode: str, *seconds: float) -> None:
+        for value in seconds:
+            self.store.record({"at": 0, "check": mode, "run_seconds": value, "steps": ["app"]})
+
+    def use_version_2(self) -> None:
+        self.section.update(version=2, budgets={"fast": 120, "full": 900},
+                            tests={"max_files": 10, "kinds": {"unit": {"files": ["app/*"], "run": "true {files}"}}})
+        self.steps["perf"] = {**self.step("perf", ["app"]), "ci": True}
+        self.declare(self.work)
+
+    def times(self) -> str:
+        code, ran, output = self.check("--times")
+        self.assertEqual((code, ran), (0, []), output)
+        return output
+
+    def test_version_1_shows_only_the_steps(self) -> None:
+        self.timed("app", 200, 100, 300)
+        self.timed("backend", 1000)
+        self.checked("full", 5000)
+        self.assertEqual(self.times().splitlines(), [
+            "step     runs  median  slowest   total  waited  cores",
+            "backend     1   1000s    1000s    17 min      0s      1",
+            "app         3    200s     300s    10 min      0s      1",
+        ])
+
+    def test_version_2_shows_each_mode_with_the_budgets_of_fast_and_full(self) -> None:
+        self.use_version_2()
+        self.timed("app", 1)
+        self.checked("fast", *[1000] * 60, *[30] * 50)
+        self.checked("full", 500, 700, 600)
+        self.checked("all", 2000)
+        self.checked("commit", 4)
+        lines = self.times().splitlines()
+        table = lines[lines.index("check   runs  median  budget") + 1:]
+        self.assertEqual([line.split() for line in table], [
+            ["fast", "50", "30s", "120s"],
+            ["full", "3", "600s", "900s"],
+            ["all", "1", "2000s"],
+            ["steps", "0", "-"],
+            ["commit", "1", "4s"],
+        ])
+        self.assertNotIn("Over budget", "\n".join(lines))
+
+    def test_version_2_names_each_step_over_the_budget_of_its_level(self) -> None:
+        self.use_version_2()
+        self.timed("app", 100, 130, 140)
+        self.timed("style", 120)
+        self.timed("backend", 901, mode="full")
+        self.timed("perf", 5000)
+        self.timed("removed", 5000)
+        self.assertEqual(self.over_budget(), [
+            "Over budget: app takes 130s at the median of its fast runs, above budgets.fast (120s): split it, "
+            "make it faster, or move it down a level (slow, ci).",
+            "Over budget: backend takes 901s at the median of its full runs, above budgets.full (900s): split it, "
+            "make it faster, or move it down a level (ci).",
+        ])
+
+    def over_budget(self) -> list[str]:
+        return [line for line in self.times().splitlines() if line.startswith("Over budget")]
+
+    def test_full_and_all_runs_do_not_count_against_the_fast_budget(self) -> None:
+        self.use_version_2()
+        self.timed("app", 30, 40)
+        self.timed("app", 500, 500, mode="full")
+        self.timed("app", 600, mode="all")
+        self.assertEqual(self.over_budget(), [])
+
+    def test_fast_runs_over_the_fast_budget_are_named_whatever_the_full_runs_took(self) -> None:
+        self.use_version_2()
+        self.timed("app", 200, 200)
+        self.timed("app", 10, 10, 10, mode="full")
+        self.assertEqual(self.over_budget(), [
+            "Over budget: app takes 200s at the median of its fast runs, above budgets.fast (120s): split it, "
+            "make it faster, or move it down a level (slow, ci).",
+        ])
+
+    def test_a_step_with_no_run_in_the_mode_of_its_level_is_not_judged(self) -> None:
+        self.use_version_2()
+        self.timed("app", 5000, mode=None)
+        self.timed("app", 5000, mode="steps")
+        self.timed("backend", 5000, mode="all")
+        self.timed("backend", 5000, mode=None)
+        self.assertEqual(self.over_budget(), [])
+        self.assertRegex(self.times(), r"app +2 +5000s")
+
+    def test_a_check_says_nothing_about_budgets(self) -> None:
+        self.use_version_2()
+        self.section["budgets"] = {"fast": 0.001, "full": 0.001}
+        self.declare(self.work)
+        self.write(self.work, "app/file.txt", "two")
+        code, ran, output = self.check()
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("budget", output.lower())
 
 
 class PreparedInputsTests(CheckFixture):

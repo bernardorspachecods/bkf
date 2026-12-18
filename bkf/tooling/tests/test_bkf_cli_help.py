@@ -92,6 +92,7 @@ class HelpTests(unittest.TestCase):
             bkf_cli.OFF_SECTIONS,
             {
                 "check": "check",
+                "test": "check",
                 "security": "security",
                 "comments": "comments",
                 "visual": "visual",
@@ -115,7 +116,7 @@ class HelpTests(unittest.TestCase):
                 reasons = bkf_cli._off_here()
             finally:
                 os.chdir(previous)
-        self.assertEqual(reasons, {"check": "no tests yet"})
+        self.assertEqual(reasons, {"check": "no tests yet", "test": "no tests yet"})
 
     def test_an_unreadable_declaration_adds_nothing_and_does_not_fail(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

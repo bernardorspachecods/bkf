@@ -28,7 +28,9 @@ cannot be off.
   [unit_checkout.py](/bkf/tooling/unit_checkout.py) and
   [bkf prepare](/bkf/tooling/commands.md#bkf-prepare).
 - `bridge`: the pnpm scripts a launched unit may run outside its sandbox, through
-  `.plan-porteiro/ponte`. Owned by
+  `.plan-porteiro/ponte`, in a repository whose `check` is version 1. With version 2,
+  units verify through bkf: the bridge needs no section, and one that lists pnpm
+  scripts is refused at launch. Owned by
   [bkf unit launch](/bkf/tooling/commands.md#bkf-unit).
 - `check`: the repository's tests and checks, with the paths each one reads. Read from
   the working copy, so that an edited step is tested before it is committed. Owned by

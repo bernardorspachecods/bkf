@@ -3,12 +3,15 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import check_plan
 import hook_events
 import verify_guard
 
@@ -76,6 +79,156 @@ class WaitingTests(unittest.TestCase):
         with patch("sys.stdin", io.StringIO(json.dumps(call("sleep 240")))), contextlib.redirect_stdout(output):
             self.assertEqual(hook_events.main(["guard"]), 0)
         self.assertEqual(json.loads(output.getvalue())["hookSpecificOutput"]["permissionDecision"], "deny")
+
+
+STEPS = {
+    "api": "node scripts/build-packages.mjs && pnpm --filter @hub/api test",
+    "web": "node scripts/build-packages.mjs && pnpm --filter @hub/web test",
+    "bd": 'node scripts/bd/em-fila.mjs bash -c "npm run bd:reset && npm run bd:check"',
+    "jogo-manual": "node scripts/bd/em-fila.mjs npm run jogo:manual",
+    "leitor": "cd ui && node ../scripts/bd/em-fila.mjs npm run test:leitor",
+    "scripts": "node scripts/testes.mjs --test 'scripts/**/*.test.mjs'",
+    "shared": 'cd packages/shared && flutter analyze && flutter test --concurrency="$(../../scripts/cores.sh)"',
+    "site": "cd site && { [ -d node_modules ] || npm ci; } && npm run --silent check",
+    "piped": "pnpm --silent check:quick 2>&1 | tail -20",
+}
+KINDS = {"unit": "node --import tsx scripts/unit-runner.mjs {files}"}
+
+REFUSED = (
+    "pnpm test", "npx vitest run", "timeout 900 pnpm exec vitest run x", "node --test x.test.mjs",
+    "cd ui && npm run test:leitor -- --grep a", "npm run jogo:manual",
+    'node scripts/bd/em-fila.mjs bash -c "npm run bd:reset && npm run jogo:manual"',
+    "node scripts/testes.mjs --test a", "python3 -m unittest discover", "flutter test",
+)
+ALLOWED = (
+    "node scripts/build-packages.mjs", "npm run bd:reset", "pnpm build", "pnpm lint", "flutter analyze", "pnpm dev",
+    "bkf test a.test.ts", "bkf check db", 'homelab run -- zsh -c "pnpm test"', "git status",
+)
+
+
+def declaration(version: int) -> str:
+    section: dict = {"version": version, "steps": {name: {"run": run, "inputs": ["."]} for name, run in STEPS.items()}}
+    if version == 2:
+        section["budgets"] = {"fast": 60, "full": 600}
+        section["tests"] = {"max_files": 5,
+                            "kinds": {name: {"files": ["**/*.test.ts"], "run": run} for name, run in KINDS.items()}}
+    return json.dumps({"check": section})
+
+
+class TestsByHandTests(unittest.TestCase):
+    def repository(self, text: str | None, git: bool = True) -> str:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        if git:
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+        if text is not None:
+            (root / "bkf.json").write_text(text, encoding="utf-8")
+        (root / "ui").mkdir()
+        return str(root)
+
+    def judge(self, command: str, cwd: str) -> str | None:
+        output = verify_guard.check({**call(command), "cwd": cwd})
+        if output is None:
+            return None
+        self.assertEqual(output["hookSpecificOutput"]["permissionDecision"], "deny")
+        return output["hookSpecificOutput"]["permissionDecisionReason"]
+
+    def assert_refused(self, cwd: str, *commands: str) -> None:
+        for command in commands:
+            with self.subTest(command=command):
+                reason = self.judge(command, cwd)
+                self.assertIsNotNone(reason)
+                for named in ("bkf test FILE...", "bkf check --fast", "bkf check STEP"):
+                    self.assertIn(named, reason)
+
+    def assert_allowed(self, cwd: str, *commands: str) -> None:
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertIsNone(self.judge(command, cwd))
+
+    def test_a_version_2_repository_refuses_suites_and_keeps_the_rest(self) -> None:
+        root = self.repository(declaration(2))
+        self.assert_refused(root, *REFUSED)
+        self.assert_refused(f"{root}/ui", *REFUSED)
+        self.assert_allowed(root, *ALLOWED)
+
+    def test_every_runner_of_the_list_is_refused(self) -> None:
+        self.assert_refused(
+            self.repository(declaration(2)),
+            "vitest", "./node_modules/.bin/vitest run", "pnpm vitest run", "yarn vitest", "node --test",
+            "node --import tsx --test a.test.ts", "playwright test", "pnpm exec playwright test", "npm t",
+            "npm test", "npm run test:db", "yarn test", "yarn test:db", "yarn workspace web test", "pnpm test:db",
+            "pnpm -r test", "pnpm -r --filter '!@hub/web' --no-bail test", "pnpm --filter=@hub/api run test",
+            "npm --prefix ui run test", "npm -w ui test", "flutter test --concurrency=4", "dart test", "deno test -A",
+            "swift test --package-path x", "xcodebuild -scheme App test", "xcodebuild test-without-building",
+            "python -m unittest", "python3.12 -B -m pytest", "pytest -q tests",
+        )
+
+    def test_runners_are_found_inside_wrappers_and_shell_code(self) -> None:
+        self.assert_refused(
+            self.repository(declaration(2)),
+            "gtimeout -k 5 600 pytest", "timeout 900 npx --yes vitest@3 run", "pnpm dlx vitest", "yarn exec vitest",
+            "npm exec -- vitest", "pnpm --filter @hub/api exec vitest", "env CI=1 nohup pytest", "uv run pytest",
+            "bash -c 'pytest'", "zsh -lc \"bash -c 'cd ui && pnpm test'\"", "bash -c 'pytest tests/bkf'",
+            "eval 'pytest'", "echo $(pytest -q)", "(cd ui && npm test) 2>&1 | tail", "if true; then pytest; fi",
+            "ls\npytest", "node scripts/bd/em-fila.mjs npm run test:anything",
+            "node scripts/test-run.mjs -- pnpm -r test", "node scripts/bd/em-fila.mjs npx vitest",
+        )
+
+    def test_a_declared_script_is_the_same_script_however_it_is_called(self) -> None:
+        root = self.repository(declaration(2))
+        self.assert_refused(
+            root, "pnpm jogo:manual", "pnpm --silent run check", "npm run --silent check:quick -- --x",
+            "node ./scripts/testes.mjs", f"node {root}/scripts/testes.mjs", "node --import tsx scripts/unit-runner.mjs a",
+            "node scripts/bd/em-fila.mjs npm run jogo:manual", "bash -c 'npm run bd:check'",
+        )
+        self.assert_allowed(
+            root, "npm ci", "pnpm install", "npm run bd:check:other", "node scripts/bd/em-fila.mjs npm run bd:reset",
+            'node scripts/bd/em-fila.mjs bash -c "npm run bd:reset"', "node -e 'x' scripts/testes.mjs",
+        )
+
+    def test_commands_that_only_mention_or_ask_about_tests_are_allowed(self) -> None:
+        self.assert_allowed(
+            self.repository(declaration(2)),
+            "command -v vitest", "which pytest", "pytest --version", "npx vitest --help", "pnpm add -D vitest",
+            "playwright install", "xcodebuild -scheme test build", "python3 -c 'import unittest'",
+            "python3 bkf_cli.py test a", "git commit -m 'pnpm test'", "rg 'pytest|vitest' .",
+            "cat > x.sh <<'EOF'\npnpm test\nEOF", "timeout 9 bkf check api", "homelab run -- pnpm test",
+            "bkf test $(git ls-files '*.test.ts')",
+        )
+
+    def test_the_message_names_the_step_or_kind_of_a_declared_command(self) -> None:
+        root = self.repository(declaration(2))
+        for command, named in (
+            ("npm run jogo:manual", "belongs to step `jogo-manual`."),
+            ("pnpm --filter @hub/api test", "belongs to step `api`."),
+            ("pnpm test", "belongs to step `api`, step `web`."),
+            ("node scripts/unit-runner.mjs a.test.ts", "belongs to test kind `unit`."),
+        ):
+            with self.subTest(command=command):
+                self.assertIn(named, self.judge(command, root))
+        self.assertNotIn("belongs to", self.judge("pytest", root))
+
+    def test_other_folders_let_every_refused_command_pass(self) -> None:
+        for name, cwd in (
+            ("version 1", self.repository(declaration(1))),
+            ("invalid bkf.json", self.repository(json.dumps({"check": {"version": 2}}))),
+            ("unreadable bkf.json", self.repository("{")),
+            ("no bkf.json", self.repository(None)),
+            ("outside git", self.repository(declaration(2), git=False)),
+        ):
+            with self.subTest(folder=name):
+                self.assert_allowed(cwd, *REFUSED)
+
+    def test_one_git_call_and_one_declaration_read_at_most_per_bash_call(self) -> None:
+        root = self.repository(declaration(2))
+        for command, calls in (("pnpm build && pnpm dev && bash -c 'pnpm lint; pytest'", 1), ("git status && ls", 0)):
+            with self.subTest(command=command), \
+                    patch.object(verify_guard.subprocess, "run", wraps=subprocess.run) as git, \
+                    patch.object(check_plan, "declared", wraps=check_plan.declared) as read:
+                self.judge(command, root)
+                self.assertEqual((git.call_count, read.call_count), (calls, calls))
 
 
 if __name__ == "__main__":

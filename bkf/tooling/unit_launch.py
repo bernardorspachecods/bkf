@@ -12,6 +12,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import bkf_common
 import unit_review
 import unit_session
 from bkf_common import DECLARATION_NAME
@@ -19,7 +20,7 @@ from unit_agent import STALLED_EXIT, AgentRequest, Refusal, get_backend, stall_s
 from unit_bridge import porteiro
 from unit_diffbase import snapshot_tree
 from unit_errors import RunError
-from unit_gate import delegated_environ, unit_gate_commands
+from unit_gate import declared_at_base, delegated_environ, unit_gate_commands
 from unit_inject import InjectionError, inject_rules
 from unit_receipt import gate_state
 
@@ -176,10 +177,10 @@ def _resume_id(unit_dir: Path, number: int, agent: str, checkout: str) -> str | 
     return None
 
 
-def _has_bridge(checkout: str, base_file: Path) -> bool:
+def _base_config(checkout: str, base_file: Path) -> dict:
     base_sha = base_file.read_text(encoding="utf-8").strip()
     if not base_sha:
-        return False
+        return {}
     result = subprocess.run(
         ["git", "-C", checkout, "show", f"{base_sha}:{DECLARATION_NAME}"],
         stdout=subprocess.PIPE,
@@ -187,12 +188,29 @@ def _has_bridge(checkout: str, base_file: Path) -> bool:
         check=False,
     )
     if result.returncode != 0:
-        return False
+        return {}
     try:
         value = json.loads(result.stdout.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
-        return False
-    return isinstance(value, dict) and isinstance(value.get("bridge"), dict)
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _bridge_of(checkout: str, base_file: Path) -> str | None:
+    declaration = declared_at_base(checkout, base_file)
+    config = _base_config(checkout, base_file)
+    if declaration is None or declaration.version != 2:
+        return _bridge_section() if isinstance(config.get("bridge"), dict) else None
+    try:
+        bridge = bkf_common.section(config, "bridge")
+    except ValueError as error:
+        raise RunError(str(error)) from None
+    if isinstance(bridge, dict) and bridge.get("pnpmScripts"):
+        raise RunError(
+            f"{DECLARATION_NAME} at the unit's base declares check version 2 and its bridge section lists pnpm "
+            'scripts: set `bridge` to {"off": "..."}, units verify through bkf'
+        )
+    return _test_bridge_section()
 
 
 def _append_section(text: str, section: str) -> str:
@@ -234,14 +252,25 @@ def _bridge_section() -> str:
     )
 
 
-def _append_review_sections(text: str, unit_dir: Path, has_gate: bool, has_bridge: bool) -> str:
+def _test_bridge_section() -> str:
+    return (
+        "\n## Command bridge\n\n"
+        "The bridge runs outside your sandbox, where local databases and the network are, and returns output and "
+        "exit code. It runs only two requests: `.plan-porteiro/ponte gate` and "
+        "`.plan-porteiro/ponte bkf test FILE...`, which runs the test files you are writing.\n"
+        "Give paths from the repository root, and quote one with spaces or parentheses.\n"
+        "`bkf test` is refused once you change `check.tests` in `bkf.json`.\n"
+    )
+
+
+def _append_review_sections(text: str, unit_dir: Path, has_gate: bool, bridge: str | None) -> str:
     problems = _problems_section(unit_dir)
     if problems is not None:
         text = _append_section(text, problems)
     if has_gate:
         text = _append_section(text, _gate_section())
-    if has_bridge:
-        text = _append_section(text, _bridge_section())
+    if bridge is not None:
+        text = _append_section(text, bridge)
     return text
 
 
@@ -250,7 +279,7 @@ def _build_prompt(
     unit_dir: Path,
     launch_dir: Path,
     has_gate: bool,
-    has_bridge: bool,
+    bridge: str | None,
     extra: str | None = None,
 ) -> Path:
     text = brief_path.read_text(encoding="utf-8")
@@ -261,7 +290,7 @@ def _build_prompt(
         "It says how to work inside the brief and what to verify before you hand over.\n"
     )
     text = _append_section(text, role)
-    text = _append_review_sections(text, unit_dir, has_gate, has_bridge)
+    text = _append_review_sections(text, unit_dir, has_gate, bridge)
     if extra is not None:
         text = _append_section(text, extra)
     prompt_path = launch_dir / "brief.md"
@@ -273,11 +302,11 @@ def _build_prompt(
     return prompt_path
 
 
-def _build_continuation(unit_dir: Path, launch_dir: Path, has_gate: bool, has_bridge: bool) -> Path:
+def _build_continuation(unit_dir: Path, launch_dir: Path, has_gate: bool, bridge: str | None) -> Path:
     text = (
         "The work was sent back with the notes below. The brief and the role guide still apply."
     )
-    text = _append_review_sections(text, unit_dir, has_gate, has_bridge)
+    text = _append_review_sections(text, unit_dir, has_gate, bridge)
     path = launch_dir / "continuation.md"
     path.write_text(text, encoding="utf-8")
     return path
@@ -489,7 +518,7 @@ def _launch(
     effort = effort or backend.default_effort
 
     commands = unit_gate_commands(brief_path, checkout, unit_dir)
-    has_bridge = _has_bridge(checkout, unit_dir / "base")
+    bridge = _bridge_of(checkout, unit_dir / "base")
 
     env = delegated_environ()
     env.pop("TMUX", None)
@@ -499,7 +528,7 @@ def _launch(
     def once(auto: tuple[str, str | None] | None) -> tuple[int, Path, list[str]]:
         return _launch_once(
             agent, backend_class, brief_path, unit_dir, checkout, notes, model, effort,
-            commands, has_bridge, env, fresh, auto,
+            commands, bridge, env, fresh, auto,
         )
 
     code, launch_dir, notices = once(None)
@@ -530,7 +559,7 @@ def _launch_once(
     model: str,
     effort: str,
     commands: list,
-    has_bridge: bool,
+    bridge: str | None,
     env: dict[str, str],
     fresh: bool,
     auto: tuple[str, str | None] | None,
@@ -539,10 +568,10 @@ def _launch_once(
     number, launch_dir = _next_launch_dir(unit_dir)
     if auto is None:
         label = ""
-        prompt_path = _build_prompt(brief_path, unit_dir, launch_dir, has_gate=bool(commands), has_bridge=has_bridge)
+        prompt_path = _build_prompt(brief_path, unit_dir, launch_dir, has_gate=bool(commands), bridge=bridge)
         identifier = None if fresh else _resume_id(unit_dir, number, agent, checkout)
         continuation_path = (
-            _build_continuation(unit_dir, launch_dir, has_gate=bool(commands), has_bridge=has_bridge)
+            _build_continuation(unit_dir, launch_dir, has_gate=bool(commands), bridge=bridge)
             if identifier
             else None
         )
@@ -550,7 +579,7 @@ def _launch_once(
         state, identifier = auto
         label = f" auto ({state})" if identifier else f" auto fresh ({state})"
         prompt_path = _build_prompt(
-            brief_path, unit_dir, launch_dir, has_gate=bool(commands), has_bridge=has_bridge,
+            brief_path, unit_dir, launch_dir, has_gate=bool(commands), bridge=bridge,
             extra=_earlier_attempts(state, unit_dir / "base"),
         )
         continuation_path = _auto_continuation(launch_dir, state) if identifier else None
@@ -564,11 +593,11 @@ def _launch_once(
             str(launch_dir / "porteiro.log"),
             receipt_dir=(str(unit_dir) if commands else None),
         )
-        if (commands or has_bridge)
+        if (commands or bridge)
         else contextlib.nullcontext()
     )
 
-    busy = _bridge_busy(checkout) if (commands or has_bridge) else None
+    busy = _bridge_busy(checkout) if (commands or bridge) else None
     events_path = launch_dir / "events.jsonl"
     outcome = {"stalled": False}
 

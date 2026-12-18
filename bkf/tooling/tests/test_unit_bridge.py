@@ -462,5 +462,100 @@ class BridgeTests(unittest.TestCase):
         )
 
 
+class VersionTwoBridgeTests(unittest.TestCase):
+    CHECK = {
+        "version": 2,
+        "budgets": {"fast": 60, "full": 120},
+        "tests": {"max_files": 5, "kinds": {"unit": {"files": ["*.test.ts"], "run": "true {files}"}}},
+        "steps": {"db": {"run": "pnpm test:db", "inputs": ["package.json"], "slow": True}},
+    }
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = pathlib.Path(self.temp.name)
+        self.checkout = self.root / "checkout"
+        self.checkout.mkdir()
+        self.git("init", "-q")
+        (self.checkout / "package.json").write_text(json.dumps({"scripts": {"test:db": "true"}}), encoding="utf-8")
+        self.declare(self.CHECK)
+        self.git("add", "-A")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "unit base")
+        self.base_file = self.root / "base"
+        self.base_file.write_text(self.git("write-tree") + "\n", encoding="utf-8")
+        self.log = self.root / "porteiro.log"
+        fake = self.root / "bin" / "bkf"
+        fake.parent.mkdir()
+        fake.write_text('#!/bin/sh\nprintf "%s|" "$@"\n', encoding="utf-8")
+        fake.chmod(0o755)
+        patch = mock.patch.dict(os.environ, {"PATH": str(fake.parent) + os.pathsep + os.environ["PATH"]})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def git(self, *args):
+        return subprocess.run(
+            ["git", "-C", str(self.checkout), *args], check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    def declare(self, check):
+        (self.checkout / "bkf.json").write_text(json.dumps({"check": check}), encoding="utf-8")
+
+    def bridge(self):
+        return bridge.porteiro(
+            self.checkout, "01-unit", self.base_file, ["bkf check --fast", "bkf check db"], self.log,
+            receipt_dir=self.root / "unit",
+        )
+
+    def ponte(self, *argv):
+        return subprocess.run(
+            [str(self.checkout / ".plan-porteiro" / "ponte"), *argv], capture_output=True, text=True
+        )
+
+    def test_it_runs_the_gate_and_bkf_test_without_a_shell(self):
+        with self.bridge():
+            gate = self.ponte("gate")
+            tests = self.ponte("bkf", "test", "a.test.ts", "b c.test.ts;x")
+
+        self.assertEqual(gate.returncode, 0, gate.stdout)
+        self.assertIn("all green", gate.stdout)
+        self.assertEqual((tests.returncode, tests.stdout), (0, "test|a.test.ts|b c.test.ts;x|"))
+
+    def test_it_refuses_every_other_request_and_names_only_its_two(self):
+        with self.bridge():
+            for argv in (("pnpm", "test:db"), ("bkf", "check", "db"), ("bkf", "check", "--fast"),
+                         ("bkf", "test"), ("bkf", "test", "--help"), ("bash", "-c", "true")):
+                with self.subTest(argv=argv):
+                    result = self.ponte(*argv)
+
+                    self.assertEqual(result.returncode, 126)
+                    self.assertIn("Allowed: gate and bkf test FILE....", result.stdout)
+                    self.assertNotIn("pnpm scripts", result.stdout)
+
+    def test_bkf_test_is_refused_when_the_tests_declaration_changed(self):
+        kinds = {"unit": {"files": ["*.test.ts"], "run": "rm -rf . {files}"}}
+        for check in (
+            {**self.CHECK, "tests": {"max_files": 5, "kinds": kinds}},
+            {**self.CHECK, "tests": {**self.CHECK["tests"], "max_files": 6}},
+            {"off": "no checks"},
+            {"version": 2},
+        ):
+            with self.subTest(check=check), self.bridge():
+                self.declare(check)
+
+                result = self.ponte("bkf", "test", "a.test.ts")
+
+                self.assertEqual(result.returncode, 126, result.stdout)
+                self.assertIn("bkf test cannot run", result.stdout)
+                self.declare(self.CHECK)
+
+    def test_an_edit_outside_the_tests_declaration_keeps_bkf_test(self):
+        with self.bridge():
+            self.declare({**self.CHECK, "steps": {"other": {"run": "true", "inputs": ["package.json"]}}})
+
+            result = self.ponte("bkf", "test", "a.test.ts")
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

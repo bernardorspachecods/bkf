@@ -47,6 +47,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [bkf_git.py](/bkf/tooling/bkf_git.py) — Open it when changing `bkf prune` behavior.
 - [bkf_mv.py](/bkf/tooling/bkf_mv.py) — Open it when changing `bkf mv` behavior.
 - [bkf_check.py](/bkf/tooling/bkf_check.py) — Open it when changing `bkf check` behavior.
+- [bkf_test.py](/bkf/tooling/bkf_test.py) — Open it when changing `bkf test` behavior or how test files are matched to kinds.
 - [check_broker.py](/bkf/tooling/check_broker.py) — Asks the machine broker, if one is configured, for a step's cores and memory; open it when changing how `bkf check` finds, talks to, or releases a broker.
 - [check_plan.py](/bkf/tooling/check_plan.py) — Reads the `check` section and decides what changed; open it when a step runs, or is skipped, and should not be.
 - [check_store.py](/bkf/tooling/check_store.py) — Open it when changing `bkf check` pass records or concurrency limits.
@@ -74,7 +75,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [session_number.py](/bkf/tooling/session_number.py) — Open it when changing session naming.
 - [merge_guard.py](/bkf/tooling/merge_guard.py) — Keeps delegated agents and Antigravity subagents out of the merge queue; open it when a call is wrongly denied or allowed.
 - [background_limit.py](/bkf/tooling/background_limit.py) — Open it when a command is wrongly denied or let through for lacking a time limit or for backgrounding with `&`, or a stop is wrongly blocked.
-- [verify_guard.py](/bkf/tooling/verify_guard.py) — Open it when a command is wrongly denied or let through as waiting by polling (a long `sleep`, a loop on the load average).
+- [verify_guard.py](/bkf/tooling/verify_guard.py) — Open it when a command is wrongly denied or let through as waiting by polling (a long `sleep`, a loop on the load average) or as tests run by hand in a `check` version 2 repository.
 - [bkf_hooks.py](/bkf/tooling/bkf_hooks.py) — Open it when registering hooks or changing hook installation.
 - [context_hook.py](/bkf/tooling/context_hook.py) — Open it when changing context compaction reminders.
 - [mission_hook.py](/bkf/tooling/mission_hook.py) — Open it when changing mission reminders.

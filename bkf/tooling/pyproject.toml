@@ -54,6 +54,7 @@ py-modules = [
     "release_runs",
     "bkf_security",
     "bkf_send",
+    "bkf_test",
     "bkf_store",
     "sent_log",
     "bkf_upgrade",

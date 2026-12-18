@@ -12,9 +12,10 @@ import threading
 import time
 
 import bkf_common
+import check_plan
 from bkf_common import DECLARATION_NAME
 from unit_errors import RunError
-from unit_gate import command_timeout, delegated_environ, _timeout_text
+from unit_gate import command_timeout, declared_at_base, delegated_environ, is_bkf_test, _timeout_text
 from unit_receipt import receipt_gate_file, receipt_path, write_receipt
 
 
@@ -141,7 +142,19 @@ def _gate_hint(gate_commands, argv):
     return "; gate commands run only exactly as written in the brief, and this unit's are: " + " | ".join(near)
 
 
-def porteiro_allowed(checkout, base_file, gate_commands, argv, receipt_dir=None):
+def _bkf_test_allowed(checkout, base_tests, argv):
+    if not is_bkf_test(argv):
+        return None, "not allowed: this bridge runs only gate and bkf test FILE..."
+    try:
+        current = check_plan.declared(pathlib.Path(checkout))
+    except (OSError, check_plan.CheckError) as error:
+        return None, "bkf test cannot run: {0}".format(error)
+    if current is None or current.tests != base_tests:
+        return None, "bkf test cannot run: check.tests in {0} differs from the unit's base".format(DECLARATION_NAME)
+    return "argv", ""
+
+
+def porteiro_allowed(checkout, base_file, gate_commands, argv, receipt_dir=None, base_tests=None):
     argv = list(argv)
     if not argv:
         return None, "empty request"
@@ -151,6 +164,8 @@ def porteiro_allowed(checkout, base_file, gate_commands, argv, receipt_dir=None)
         if not gate_commands:
             return None, "gate is not available: the brief has no gate commands"
         return "gate", ""
+    if base_tests is not None:
+        return _bkf_test_allowed(checkout, base_tests, argv)
     line = " ".join(argv)
     if line in gate_commands:
         return "shell", ""
@@ -281,22 +296,24 @@ def _run_gate_request(checkout, receipt_dir, gate_commands, response_path):
     return 1 if data["red"] else 0
 
 
-def porteiro_handle(checkout, unit, base_file, gate_commands, request_file, log_path, receipt_dir=None):
+def porteiro_handle(checkout, unit, base_file, gate_commands, request_file, log_path, receipt_dir=None,
+                    base_tests=None):
     checkout = pathlib.Path(checkout)
     request_file = pathlib.Path(request_file)
     response_dir = checkout / ".plan-porteiro" / "res"
     identifier = request_file.name
     argv = _request_argv(request_file)
-    mode, reason = porteiro_allowed(checkout, base_file, gate_commands, argv, receipt_dir)
+    mode, reason = porteiro_allowed(checkout, base_file, gate_commands, argv, receipt_dir, base_tests)
     output_path = response_dir / (identifier + ".run")
     response_path = response_dir / (identifier + ".out")
     done_path = response_dir / (identifier + ".done")
     exit_code = 126
     if mode is None:
-        refusal = (
-            "ponte: refused ({0}).\nAllowed: the pnpm scripts listed in bkf.json and "
-            "the commands of the brief's gate, exactly as written.\n"
-        ).format(reason)
+        allowed = (
+            "the pnpm scripts listed in bkf.json and the commands of the brief's gate, exactly as written"
+            if base_tests is None else "gate and bkf test FILE..."
+        )
+        refusal = "ponte: refused ({0}).\nAllowed: {1}.\n".format(reason, allowed)
         response_path.write_text(refusal, encoding="utf-8")
         _log(log_path, unit, "REFUSED ({0})".format(reason), argv)
     elif mode == "gate":
@@ -368,6 +385,8 @@ def porteiro(checkout, unit, base_file, gate_commands, log_path, receipt_dir=Non
     checkout = pathlib.Path(checkout).resolve()
     if receipt_dir is not None:
         receipt_dir = pathlib.Path(receipt_dir).resolve()
+    declaration = declared_at_base(checkout, base_file)
+    base_tests = None if declaration is None else declaration.tests
     bridge_dir = checkout / ".plan-porteiro"
     shutil.rmtree(str(bridge_dir), ignore_errors=True)
     (bridge_dir / "req").mkdir(parents=True)
@@ -390,7 +409,7 @@ def porteiro(checkout, unit, base_file, gate_commands, log_path, receipt_dir=Non
                 if request_file.name.startswith(".") or not request_file.is_file():
                     continue
                 porteiro_handle(
-                    checkout, unit, base_file, gate_commands, request_file, log_path, receipt_dir
+                    checkout, unit, base_file, gate_commands, request_file, log_path, receipt_dir, base_tests
                 )
                 try:
                     request_file.unlink()

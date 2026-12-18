@@ -166,8 +166,12 @@ def _expand_shell_strings(segments: list[tuple[list[str], str]]) -> list[tuple[l
     return expanded
 
 
+def top_segments(command: str) -> list[tuple[list[str], str]]:
+    return _segments(_without_heredoc_bodies(command))
+
+
 def command_segments(command: str) -> list[tuple[list[str], str]]:
-    segments = _expand_shell_strings(_segments(_without_heredoc_bodies(command)))
+    segments = _expand_shell_strings(top_segments(command))
     for inner in expansions(command):
         segments.extend(command_segments(inner))
     return segments

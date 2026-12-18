@@ -29,6 +29,7 @@ tags: [bkf, tooling, installation, validation, map-inventory]
 | Evaluate search rankings against questions and relevance judgments | [bkf search-eval](#bkf-search-eval) |
 | Prepare a folder with what its repository declares | [bkf prepare](#bkf-prepare) |
 | Run the tests and checks the current work needs, and only those | [bkf check](#bkf-check) |
+| Run the single test files you are writing | [bkf test](#bkf-test) |
 | Prove that nothing on disk is worth stealing and that dependencies and workflows are safe | [bkf security](#bkf-security) |
 | Open an agent session in tmux with a composed prompt | [bkf launch](#bkf-launch) |
 | Create, approve, list or report agentic-work plans, log their decisions, set or drop the rules in force, and write their Resume | [bkf plan](#bkf-plan) |
@@ -142,7 +143,8 @@ repository gets, including checks of files git ignores.
 A step declared [`ci`](/bkf/tooling/bkf-json.md#check-version-2) runs only with `--all` or when named, so
 `bkf check`, `--fast`, `--commit` and `bkf merge verify` leave it out.
 
-One test file run by hand while you write it needs no `bkf check`.
+One test file run while you write it needs no `bkf check`; where `bkf.json` declares
+its kind, [`bkf test`](#bkf-test) runs it.
 
 **What runs.** A step is left alone when it is unchanged since the base or
 already passed on the same content. A pass depends on the step's `name` and `run`,
@@ -203,13 +205,37 @@ broker's queue. A broker that exits after granting does not affect its step. The
 `bkf unit` run with `BKF_DELEGATED=1`, so their steps ask as units.
 
 **History.** Each step's result line shows `waited` (seconds from its turn until its
-process started) and the cores it took, as in `ok         db (95s, waited 12s, 8 cores)`;
-`bkf check --times` shows the medians.
+process started) and the cores it took, as in `ok         db (95s, waited 12s, 8 cores)`.
+The history also keeps, for each check that ran a step, its mode (`fast` for `--fast`,
+`full` for a bare check and `bkf merge verify`, `all`, `steps` for named steps, `commit`),
+its steps and its run time: the time during which at least one step was running, so steps
+that run together count once and waits do not count.
+
+**Times and budgets.** `bkf check --times` shows each step's runs and medians. With
+[check version 2](/bkf/tooling/bkf-json.md#check-version-2) it also shows the median run
+time of the last 50 checks of each mode, with the budget beside `fast` and `full`, and
+names each step whose median is above the budget of its level. A `slow` step is judged
+against `budgets.full` by its runs in `full` checks, and one that is neither `slow` nor
+`ci` against `budgets.fast` by its runs in `fast` checks; a step with no such run is not
+judged. The budgets are the
+repository's and this report is how it keeps them: split such a step, make it faster, or
+move it down a level (`slow`, `ci`). A check prints nothing about budgets when it ends.
 
 **Preparation.** When the tree's `worktree` section declares `inputs` and the tree has a record from its last
 [bkf prepare](#bkf-prepare), `bkf check` first runs the `worktree.prepare` commands again if an input changed or the
 last preparation did not finish. If preparation fails, resolve it with `bkf
 prepare` or rerun `bkf check` before relying on the checks.
+
+## bkf test
+
+`bkf test FILE...` runs the test files an agent is writing. It exists so that there
+is one command for the single test files of every stack, one that cannot run a
+suite: it takes files, never folders, and no more than the repository's
+[`tests.max_files`](/bkf/tooling/bkf-json.md#check-version-2). A whole kind is
+`bkf check STEP`.
+
+It does not ask the queue or the [machine broker](#bkf-check) for cores and sets no
+worker count, so each kind's `run` command limits its own.
 
 ## bkf security
 
@@ -301,7 +327,7 @@ and [INSTALL.md](/INSTALL.md).
 - **merge** renews the lease of the queue entry that holds the merge turn. It renews for every session, prints nothing, and swallows its errors.
 - **check** validates work at the end of a session. The Stop hook blocks at most once per session, so an error the agent cannot fix cannot trap it; a warning or incomplete validation does not block. Two sessions in one repository at the same moment are not told apart (accepted gap). The background-command rule exists because a command moved to the background when its Bash timeout ran out would leave the session idle.
 - **log** records ideas and feedback from prompts. A failed `i:` or `f:` entry still stops the prompt, so the entry is not lost. An entry is never written to a guessed file: with no single target, nothing is written.
-- **guard** protects costly reads and enforces command boundaries. The first whole-file read of a large navigated document is denied and the second is allowed, because reading the whole document costs more. A wave is one `bkf unit launch` call with every brief, so the briefs of one wave stay together; launchers started in the foreground or backgrounded by hand are denied because the session cannot show their state, and a second launch with the same agent, model and effort within 3 seconds is denied as a split wave. The hook asks the user before a git command that discards work; approval is the user’s request, while `branch -d` and `worktree remove` without force pass because git refuses what is not merged or is dirty. A delegated agent (`BKF_DELEGATED`) may not change the merge queue because the main agent merges; `bkf merge status` stays allowed. A background command needs its own time limit because a hang leaves the session idle until the user returns; a `&` that backgrounds a job by hand is denied because the job is invisible and outlives the call. Waiting by polling is denied too, in every repository:
+- **guard** protects costly reads and enforces command boundaries. The first whole-file read of a large navigated document is denied and the second is allowed, because reading the whole document costs more. A wave is one `bkf unit launch` call with every brief, so the briefs of one wave stay together; launchers started in the foreground or backgrounded by hand are denied because the session cannot show their state, and a second launch with the same agent, model and effort within 3 seconds is denied as a split wave. The hook asks the user before a git command that discards work; approval is the user’s request, while `branch -d` and `worktree remove` without force pass because git refuses what is not merged or is dirty. A delegated agent (`BKF_DELEGATED`) may not change the merge queue because the main agent merges; `bkf merge status` stays allowed. A background command needs its own time limit because a hang leaves the session idle until the user returns; a `&` that backgrounds a job by hand is denied because the job is invisible and outlives the call. In a repository whose `check` is version 2, a test runner or a declared step or test kind script run by hand is denied, because it leaves no proof that `bkf` can reuse. Waiting by polling is denied too, in every repository:
   - a `sleep` over 30 seconds, because a command run in the background wakes the session when it exits;
   - a loop that reads the load average, because waiting for a quiet machine holds the session while nothing advances.
 - **audit** audits the repository on a `bkf:` prompt. The prompt still reaches the agent, and the audit changes nothing in the repository.
@@ -366,6 +392,16 @@ Approval hands the plan to a new coordinator session rather than keeping the pla
 When a unit's gate is not green, the launch call takes it back to its agent for another round. Automatic rounds exist to give an implementer a chance to resolve a failed gate before handing the unit back to the coordinator. A back round resumes the agent session that has the unit's context; start a fresh session when that context is the cause of the failure.
 
 Unit agents run in a sandbox that may write the homelab queue (`~/.homelab/queue`) when `~/.homelab/machine` exists, so their heavy calls can queue for a homelab place like any other session's.
+
+**Version 2 repositories.** When [`check`](/bkf/tooling/bkf-json.md#check-version-2)
+is version 2 at a unit's base, the unit verifies only through bkf, so that it
+cannot run a suite its own way. Its gate is `bkf check --fast`, added when the
+brief omits it, plus only these lines: `bkf check STEP...` naming steps declared
+`slow` or `ci`, and `bkf test FILE...` with paths from the repository root. `bkf
+unit` refuses any other line before anything runs. Its bridge needs no `bridge`
+section and runs only `gate` and `bkf test FILE...`, the latter only while
+`check.tests` matches the base's; a `bridge` that lists pnpm scripts is refused at
+launch, so set it to `{"off": "..."}`.
 
 Give brief paths as absolute paths, because implementers run the gate from their worktree. The flow itself is in the [agentic-work conversation procedure](/agent-skills/skills/agentic-work/conversation-run.md).
 
