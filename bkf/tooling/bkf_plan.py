@@ -109,8 +109,8 @@ def build_parser() -> argparse.ArgumentParser:
                     "bkf plan status is the agent's view. It never runs git or a gate.")
     progress.add_argument("name", nargs="?")
     progress.add_argument("--line", action="store_true",
-                          help="print one short line for a status line; it prints nothing, and exits 0, "
-                               "when there is no plan or it cannot be read")
+                          help="print one short line for a status line, the plan's name and its units done of "
+                               "planned; it prints nothing, and exits 0, when there is no plan or it cannot be read")
     decide = commands.add_parser(
         "decide", help="log a decision, and set or drop a rule in force",
         description="Append the decision, dated, to decisions.md. --rule KEY also sets KEY's entry in the In force "
@@ -624,10 +624,6 @@ def _long_duration(minutes: int) -> str:
     return f"{minutes} min" if minutes < 60 else f"{minutes // 60} h {minutes % 60:02d} min"
 
 
-def _short_duration(minutes: int) -> str:
-    return f"{minutes}m" if minutes < 60 else f"{minutes // 60}h{minutes % 60:02d}m"
-
-
 def _clip(text: str, room: int) -> str:
     return text if len(text) <= room else text[:max(room - 1, 0)] + "…"
 
@@ -641,16 +637,8 @@ def progress_text(name: str, progress: dict[str, Any]) -> str:
 
 
 def progress_line(name: str, progress: dict[str, Any]) -> str:
-    head = f"{name} {progress['percent']}%"
-    if not progress["running"]:
-        return _clip(head, LINE_WIDTH)
-    (unit, minutes), others = progress["running"][0], len(progress["running"]) - 1
-    tail = f" {_short_duration(minutes)}" + (f" +{others}" if others else "")
-    separator = " · "
-    room = LINE_WIDTH - len(head) - len(separator) - len(tail)
-    if room < 1:
-        return _clip(head, LINE_WIDTH)
-    return head + separator + _clip(unit, room) + tail
+    count = f" {progress['done']}/{progress['total']}"
+    return _clip(name, LINE_WIDTH - len(count)) + count
 
 
 def cmd_progress(scope: Scope, name: str | None, line: bool) -> str:

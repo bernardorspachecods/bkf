@@ -910,30 +910,27 @@ class ProgressTests(PlanTests):
         self.assertTrue(bkf_unit._reusable_wave(folder, ["a"]))
         self.assertFalse(unit_wave.is_wave_unit(folder.parent))
 
-    def test_line_names_the_first_running_unit_and_counts_the_others(self) -> None:
+    def test_line_is_the_plan_name_and_its_units_done_of_planned(self) -> None:
         self.busy_plan()
         status, output, error = self.run_plan("progress", "--line")
         self.assertEqual((status, error), (0, ""))
-        self.assertEqual(output, "alpha 33% · d-running 12m +1\n")
+        self.assertEqual(output, "alpha 2/6\n")
 
-    def test_line_without_running_units_and_with_one_unit(self) -> None:
+    def test_line_names_no_unit_and_no_time_while_units_run(self) -> None:
         plan = self.running_plan("alpha")
         self.coordinate(plan)
         self.planned(plan, "u1")
-        self.assertEqual(self.run_plan("progress", "--line"), (0, "alpha 0%\n", ""))
+        self.assertEqual(self.run_plan("progress", "--line"), (0, "alpha 0/1\n", ""))
         self.begun(plan, "u1", 3)
-        self.assertEqual(self.run_plan("progress", "--line"), (0, "alpha 0% · u1 3m\n", ""))
+        self.assertEqual(self.run_plan("progress", "--line"), (0, "alpha 0/1\n", ""))
 
-    def test_line_is_at_most_sixty_characters(self) -> None:
-        plan = self.running_plan("a-very-long-plan-name-that-goes-on")
+    def test_line_is_at_most_sixty_characters_and_keeps_the_count(self) -> None:
+        plan = self.running_plan("a-plan-name-that-goes-on-and-on-well-past-the-sixty-characters")
         self.coordinate(plan)
-        self.planned(plan, "a-unit-with-a-name-that-is-also-very-long-indeed")
-        self.begun(plan, "a-unit-with-a-name-that-is-also-very-long-indeed", 125)
-        self.planned(plan, "other")
-        self.begun(plan, "other", 1)
+        self.planned(plan, "u1")
         _, output, _ = self.run_plan("progress", "--line")
         self.assertEqual(len(output.rstrip("\n")), 60)
-        self.assertEqual(output, "a-very-long-plan-name-that-goes-on 0% · a-unit-wit… 2h05m +1\n")
+        self.assertEqual(output, "a-plan-name-that-goes-on-and-on-well-past-the-sixty-cha… 0/1\n")
 
     def test_checkout_match_takes_the_newest_of_this_checkouts_plans(self) -> None:
         old = self.running_plan("old")
@@ -989,7 +986,7 @@ class ProgressTests(PlanTests):
         with mock.patch("subprocess.run", side_effect=AssertionError("subprocess")), \
                 mock.patch("subprocess.Popen", side_effect=AssertionError("subprocess")):
             status, output, _ = self.run_plan("progress", "--line")
-        self.assertEqual(output, "alpha 33% · d-running 12m +1\n")
+        self.assertEqual(output, "alpha 2/6\n")
 
     def test_new_and_approve_write_the_coordinator_checkout(self) -> None:
         self.run_plan("new", "alpha")
