@@ -1,6 +1,6 @@
 """Queue a session's finished branch to land on the target branch, one session at a time.
 
-The queue is per repository and held in the store (merge_store.py). A session is identified by the branch checked
+Each repository has one queue per target branch, held in the store (merge_store.py). A session is identified by the branch checked
 out in its worktree: it enters the queue, waits for its turn, merges the target into its branch, verifies the result,
 and lands it; the agent runs the merge, the checks and any conflict resolution itself. `status` reads the queue for
 callers that show it, and never changes it.
@@ -80,7 +80,7 @@ class Context:
         self.target = target
         self.environ = environ
         self.lease = lease
-        self.path = merge_store.queue_path(store, repo)
+        self.path = merge_store.queue_path(store, repo, target)
 
     def probe(self) -> LiveProbe:
         return LiveProbe(self.store, self.repo, self.target, self.environ)
@@ -114,8 +114,8 @@ def build_parser() -> argparse.ArgumentParser:
     leave = commands.add_parser("leave", help="cancel: leave the queue and give the turn to the next")
     session_options(leave)
 
-    status = commands.add_parser("status", help="show the queue (read-only)")
-    status.add_argument("--repo", metavar="DIR", help="only the queue of the repository holding DIR")
+    status = commands.add_parser("status", help="show the queues, one per repository and target (read-only)")
+    status.add_argument("--repo", metavar="DIR", help="only the queues of the repository holding DIR")
     status.add_argument("--worktree", metavar="PATH", help="also report this worktree's branch and place")
     status.add_argument("--json", action="store_true", help="print one JSON object")
 
@@ -142,17 +142,19 @@ def _window_of(environ: Mapping[str, str]) -> str:
 
 def _context(args: argparse.Namespace, store: Path, environ: Mapping[str, str]) -> Context:
     worktree, branch, repo = _place(args.worktree)
-    existing = merge_store.load(merge_store.queue_path(store, repo))
-    target = _target(args.target, existing, repo)
+    merge_store.migrate(store, repo)
+    target = _target(args.target, store, repo, branch)
     return Context(store, branch, worktree, repo, target, environ, merge_store.lease_length(environ))
 
 
-def _target(explicit: str | None, existing: dict[str, Any] | None, repo: str) -> str:
-    if existing is not None:
-        if explicit and explicit != existing["target"]:
-            raise Stop(EXIT_REFUSED, f"the queue of {repo} lands on {existing['target']}, not {explicit}")
-        return existing["target"]
-    return explicit or merge_git.detect_target(repo)
+def _target(explicit: str | None, store: Path, repo: str, branch: str) -> str:
+    if explicit:
+        return explicit
+    targets = sorted(queue["target"] for queue in merge_store.holding_queues(store, repo, branch))
+    if len(targets) > 1:
+        raise Stop(EXIT_REFUSED, f"{branch} is in the merge queues of {repo} for {', '.join(targets)}: "
+                                 "pass --target with the one you mean")
+    return targets[0] if targets else merge_git.detect_target(repo)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -498,8 +500,8 @@ def _queue_view(queue: dict[str, Any], stale: dict[str, bool], probe: LiveProbe)
     }
 
 
-def _place_view(queue: dict[str, Any] | None, branch: str) -> dict[str, Any]:
-    if queue is not None:
+def _place_view(queues: list[dict[str, Any]], branch: str) -> dict[str, Any]:
+    for queue in queues:
         for position, entry in enumerate(queue["entries"], start=1):
             if entry["branch"] == branch:
                 return {"in_queue": True, "position": position, "state": entry["state"],
@@ -509,9 +511,9 @@ def _place_view(queue: dict[str, Any] | None, branch: str) -> dict[str, Any]:
 
 def _status_queues(args: argparse.Namespace, store: Path, place: tuple[str, str, str] | None) -> list[Path]:
     if args.repo is not None:
-        return [merge_store.queue_path(store, bkf_store.repo_identity(args.repo))]
+        return merge_store.queue_paths(store, bkf_store.repo_identity(args.repo))
     if place is not None:
-        return [merge_store.queue_path(store, place[2])]
+        return merge_store.queue_paths(store, place[2])
     return merge_store.queue_paths(store)
 
 
@@ -532,8 +534,7 @@ def cmd_status(args: argparse.Namespace, store: Path, environ: Mapping[str, str]
         "queues": queues,
     }
     if place is not None:
-        own = merge_store.load(merge_store.queue_path(store, place[2]))
-        payload["place"] = _place_view(own, place[1])
+        payload["place"] = _place_view(merge_store.holding_queues(store, place[2], place[1]), place[1])
     if args.json:
         print(json.dumps(payload, ensure_ascii=False, sort_keys=True))
         return EXIT_OK

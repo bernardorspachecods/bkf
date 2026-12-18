@@ -355,11 +355,20 @@ Give brief paths as absolute paths, because implementers run the gate from their
 
 ## bkf merge
 
-The merge queue lands the finished branches of one repository on its target
+The merge queue lands the finished branches of a repository on a target
 branch, one session at a time, so each session merges the target as it is at
 its turn and tests that result. A session lands its branch with the bare
 form, which runs the whole flow; the subcommands are its steps. This section
 owns the queue's rules.
+
+**One queue per target.** Each repository has one queue for each target
+branch, with its own turn: a landing on one target neither waits for nor
+blocks a landing on another. `--target` picks the queue. Without it, a branch
+that is in a queue continues there, so later steps need no `--target`; a
+branch in no queue uses the default target (origin's HEAD, else `main` or
+`master`). A branch in the queues of two targets is refused until `--target`
+names one. A queue file from an older bkf, kept per repository, moves to the
+queue of its stored target on the first command that changes it.
 
 **The way to land.** Run `bkf merge` with no subcommand from the session's
 worktree. Follow this procedure:
@@ -405,8 +414,9 @@ The re-entry after a land is the session's planned step, not a take-out.
 waiter loses its place; a dead session must not block the queue. `status` reports
 what recovery would do without changing the queue.
 
-**Status.** Read-only: it never changes the queue. With `--json`, the status
-field names are a contract for the app.
+**Status.** Read-only: it never changes a queue. It lists every queue, each
+with its repository and target; `--repo` and `--worktree` keep the queues of
+one repository. With `--json`, the status field names are a contract for the app.
 
 ## bkf release
 

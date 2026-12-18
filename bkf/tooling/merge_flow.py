@@ -68,6 +68,7 @@ def _flow(args: argparse.Namespace, store: Path, environ: Mapping[str, str]) -> 
         raise Stop(EXIT_REFUSED, DIRTY)
     options = argparse.Namespace(worktree=None, target=args.target, timeout=bkf_merge.WAIT_TIMEOUT_SECONDS)
     ctx = bkf_merge._context(options, store, environ)
+    options.target = ctx.target
     if ctx.branch == ctx.target:
         raise Stop(EXIT_REFUSED, f"branch {ctx.branch} is the target: only a session's own branch joins the queue")
     if merge_git.is_ancestor(ctx.repo, f"refs/heads/{ctx.branch}", f"refs/heads/{ctx.target}"):

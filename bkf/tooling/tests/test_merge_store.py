@@ -52,10 +52,13 @@ class RepoKeyAndLeaseTests(unittest.TestCase):
         self.assertRegex(first, r"^[A-Za-z0-9-]+$")
         self.assertEqual(first, merge_store.repo_key("/a/b/app"))
 
-    def test_queue_path_is_under_the_store_merge_folder(self) -> None:
-        path = merge_store.queue_path(Path("/state/store"), REPO)
-        self.assertEqual(path.parent.parent, Path("/state/store/.merge"))
+    def test_queue_path_is_under_the_store_merge_folder_one_per_repository_and_target(self) -> None:
+        path = merge_store.queue_path(Path("/state/store"), REPO, "main")
+        self.assertEqual(path.parent.parent.parent, Path("/state/store/.merge"))
         self.assertEqual(path.name, "queue.json")
+        self.assertEqual(path.parent.parent, merge_store.queue_path(Path("/state/store"), REPO, "dev/x").parent.parent)
+        self.assertNotEqual(path, merge_store.queue_path(Path("/state/store"), REPO, "dev/x"))
+        self.assertNotEqual(path, merge_store.queue_path(Path("/state/store"), OTHER_REPO, "main"))
 
     def test_lease_defaults_to_sixty_minutes_and_reads_the_environment(self) -> None:
         self.assertEqual(merge_store.lease_length({}), timedelta(minutes=60))
@@ -190,7 +193,7 @@ class FileTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.store = Path(directory.name) / "store"
-        self.path = merge_store.queue_path(self.store, REPO)
+        self.path = merge_store.queue_path(self.store, REPO, "main")
 
     def test_a_missing_file_loads_as_none_and_save_writes_it(self) -> None:
         self.assertIsNone(merge_store.load(self.path))
@@ -250,15 +253,42 @@ class FileTests(unittest.TestCase):
         ):
             merge_store.load(self.path)
 
-    def test_holding_queue_finds_a_branch_only_in_its_own_repository(self) -> None:
+    def test_holding_queues_finds_a_branch_in_every_queue_of_its_own_repository_only(self) -> None:
         queue = queue_with(BRANCH_A)
         merge_store.save(self.store, self.path, queue)
-        found = merge_store.holding_queue(self.store, REPO, BRANCH_A)
-        self.assertEqual(found[0], self.path)
-        self.assertTrue(merge_store.queued(self.store, REPO, BRANCH_A))
-        self.assertIsNone(merge_store.holding_queue(self.store, REPO, BRANCH_B))
-        self.assertIsNone(merge_store.holding_queue(self.store, OTHER_REPO, BRANCH_A))
-        self.assertFalse(merge_store.queued(self.store, OTHER_REPO, BRANCH_A))
+        develop = merge_store.new_queue(REPO, "develop")
+        merge_store.add(develop, BRANCH_A, "/wt/aaaa", WINDOW_A, NOW)
+        merge_store.save(self.store, merge_store.queue_path(self.store, REPO, "develop"), develop)
+        found = merge_store.holding_queues(self.store, REPO, BRANCH_A)
+        self.assertEqual(sorted(found, key=lambda each: each["target"]), [develop, queue])
+        self.assertEqual(merge_store.holding_queues(self.store, REPO, BRANCH_B), [])
+        self.assertEqual(merge_store.holding_queues(self.store, OTHER_REPO, BRANCH_A), [])
+
+    def test_migrate_moves_an_older_per_repository_queue_to_the_path_of_its_target(self) -> None:
+        legacy = self.store / ".merge" / merge_store.repo_key(REPO) / "queue.json"
+        queue = merge_store.new_queue(REPO, "develop")
+        merge_store.add(queue, BRANCH_A, "/wt/aaaa", WINDOW_A, NOW)
+        merge_store.promote(queue, NOW, LEASE)
+        merge_store.save(self.store, legacy, queue)
+        self.assertEqual(merge_store.queue_paths(self.store), [legacy])
+        self.assertEqual(merge_store.queue_paths(self.store, REPO), [legacy])
+        self.assertEqual(merge_store.holding_queues(self.store, REPO, BRANCH_A), [queue])
+
+        merge_store.migrate(self.store, REPO)
+        merge_store.migrate(self.store, REPO)
+
+        moved = merge_store.queue_path(self.store, REPO, "develop")
+        self.assertFalse(legacy.exists())
+        self.assertEqual(merge_store.load(moved), queue)
+        self.assertEqual(merge_store.queue_paths(self.store, REPO), [moved])
+
+    def test_migrate_refuses_when_the_target_already_has_a_queue(self) -> None:
+        legacy = self.store / ".merge" / merge_store.repo_key(REPO) / "queue.json"
+        merge_store.save(self.store, legacy, queue_with(BRANCH_A))
+        merge_store.save(self.store, self.path, queue_with(BRANCH_B))
+        with self.assertRaisesRegex(MergeError, "two merge queues of /example/repo land on main"):
+            merge_store.migrate(self.store, REPO)
+        self.assertTrue(legacy.exists())
 
     def test_touch_from_hook_renews_only_the_holder_and_at_most_once_a_minute(self) -> None:
         queue = queue_with(BRANCH_A, BRANCH_B)
@@ -282,7 +312,7 @@ class FileTests(unittest.TestCase):
         self.assertEqual(merge_store.load(self.path)["entries"][0]["lease_until"], old_lease)
 
     def test_touch_from_hook_finds_the_holder_in_any_queue_under_the_store(self) -> None:
-        other_path = merge_store.queue_path(self.store, OTHER_REPO)
+        other_path = merge_store.queue_path(self.store, OTHER_REPO, "main")
         queue = merge_store.new_queue(OTHER_REPO, "main")
         merge_store.add(queue, BRANCH_C, "/wt/cccc", WINDOW_C, NOW)
         merge_store.promote(queue, NOW, LEASE)

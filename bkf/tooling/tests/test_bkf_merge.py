@@ -94,11 +94,11 @@ class MergeFixture(unittest.TestCase):
             os.chdir(previous)
         return code, stdout.getvalue(), stderr.getvalue()
 
-    def queue_file(self) -> Path:
-        return merge_store.queue_path(self.store, bkf_store.repo_identity(self.repo))
+    def queue_file(self, target: str = "main") -> Path:
+        return merge_store.queue_path(self.store, bkf_store.repo_identity(self.repo), target)
 
-    def queue(self) -> dict:
-        queue = merge_store.load(self.queue_file())
+    def queue(self, target: str = "main") -> dict:
+        queue = merge_store.load(self.queue_file(target))
         assert queue is not None
         return queue
 
@@ -278,9 +278,97 @@ class LandRefusalTests(MergeFixture):
         self.assertEqual(code, 1)
         self.assertIn("is the target", err)
         self.merge("enter", cwd=wa)
-        code, _, err = self.merge("enter", "--target", "develop", cwd=wa)
-        self.assertEqual(code, 1)
-        self.assertIn("lands on main, not develop", err)
+        self.assertEqual(self.merge("enter", "--target", "develop", cwd=wa)[0], 0)
+        for step in (["wait", "--timeout", "0"], ["verify"], ["land"], ["leave"]):
+            code, _, err = self.merge(*step, cwd=wa)
+            self.assertEqual(code, 1, step)
+            self.assertIn("task/alpha is in the merge queues of", err)
+            self.assertIn("for develop, main: pass --target", err)
+        self.assertEqual(self.states(), [("task/alpha", "turn")])
+        self.assertEqual(self.merge("leave", "--target", "develop", cwd=wa)[0], 0)
+        self.assertEqual(self.queue("develop")["entries"], [])
+        self.assertEqual(self.merge("wait", "--timeout", "0", cwd=wa)[0], 0, "one queue left: no --target needed")
+
+
+class TargetQueueTests(MergeFixture):
+    def test_two_targets_of_one_repository_have_their_own_turns(self) -> None:
+        self.git(self.repo, "branch", "release")
+        wa = self.session("task/alpha")
+        wb = self.session("task/beta")
+        self.commit(wa, "alpha.txt", "alpha")
+        self.commit(wb, "beta.txt", "beta")
+
+        self.assertEqual(self.merge("enter", cwd=wb)[0], 0)
+        code, out, _ = self.merge("enter", "--target", "release", cwd=wa)
+        self.assertEqual(code, 0)
+        self.assertIn("for release (task/alpha). It is your turn", out)
+        self.assertEqual(self.merge("wait", "--timeout", "0", cwd=wa)[0], 0)
+        self.assertEqual(self.merge("wait", "--timeout", "0", cwd=wb)[0], 0)
+        self.assertEqual(self.states(), [("task/beta", "turn")])
+        self.assertEqual([(e["branch"], e["state"]) for e in self.queue("release")["entries"]],
+                         [("task/alpha", "turn")])
+
+        self.assertEqual(self.merge("verify", cwd=wa)[0], 0)
+        code, out, err = self.merge("land", cwd=wa)
+        self.assertEqual(code, 0, err)
+        self.assertIn("Landed task/alpha on release", out)
+        self.assertEqual(self.merge("verify", cwd=wb)[0], 0)
+        self.assertEqual(self.merge("land", cwd=wb)[0], 0)
+
+        self.assertEqual(self.git(self.repo, "show", "release:alpha.txt"), "alpha")
+        self.assertEqual(self.git(self.repo, "show", "main:beta.txt"), "beta")
+        self.assertNotIn("alpha.txt", self.git(self.repo, "ls-tree", "--name-only", "main"))
+        self.assertNotEqual(self.queue_file("main"), self.queue_file("release"))
+
+    def test_status_shows_one_queue_per_target_and_the_place_in_it(self) -> None:
+        self.git(self.repo, "branch", "release")
+        wa = self.session("task/alpha")
+        wb = self.session("task/beta")
+        self.merge("enter", "--target", "release", cwd=wa)
+        self.merge("enter", cwd=wb)
+        for arguments in (["status", "--json"], ["status", "--json", "--repo", str(wa)],
+                          ["status", "--json", "--worktree", str(wa)]):
+            code, out, _ = self.merge(*arguments)
+            self.assertEqual(code, 0, arguments)
+            payload = json.loads(out)
+            self.assertEqual(
+                sorted((queue["target"], [entry["branch"] for entry in queue["entries"]]) for queue in payload["queues"]),
+                [("main", ["task/beta"]), ("release", ["task/alpha"])], arguments,
+            )
+        self.assertEqual(payload["place"], {"in_queue": True, "position": 1, "state": "turn", "queue_ahead": 0})
+        code, out, _ = self.merge("status")
+        self.assertIn("lands on main", out)
+        self.assertIn("lands on release", out)
+
+    def test_a_queue_file_at_the_per_repository_path_of_an_older_bkf_keeps_its_place(self) -> None:
+        self.git(self.repo, "branch", "release")
+        wa = self.session("task/alpha")
+        self.commit(wa, "alpha.txt", "alpha")
+        repo = bkf_store.repo_identity(self.repo)
+        legacy = self.store / ".merge" / bkf_store.repo_key(repo) / "queue.json"
+        queue = merge_store.new_queue(repo, "release")
+        now = datetime.now(timezone.utc)
+        merge_store.add(queue, "task/alpha", str(wa), "@1", now)
+        merge_store.promote(queue, now, timedelta(minutes=60))
+        merge_store.save(self.store, legacy, queue)
+
+        code, out, _ = self.merge("status", "--json", "--worktree", str(wa))
+        self.assertEqual(code, 0)
+        payload = json.loads(out)
+        self.assertEqual([q["target"] for q in payload["queues"]], ["release"])
+        self.assertTrue(payload["place"]["in_queue"])
+        self.assertTrue(legacy.exists(), "status reads the old file and changes nothing")
+
+        self.assertEqual(self.merge("wait", "--timeout", "0", cwd=wa)[0], 0)
+        self.assertFalse(legacy.exists())
+        moved = self.queue("release")
+        self.assertEqual(moved["entries"][0]["entered"], queue["entries"][0]["entered"])
+        self.assertEqual(moved["events"][:2], queue["events"])
+        self.assertEqual(self.merge("verify", cwd=wa)[0], 0)
+        self.assertEqual(self.merge("land", cwd=wa)[0], 0)
+        self.assertEqual(self.git(self.repo, "show", "release:alpha.txt"), "alpha")
+        self.assertEqual([e["event"] for e in self.queue("release")["events"]],
+                         ["entered", "turn-started", "verified", "landed"])
 
 
 class RecoveryTests(MergeFixture):
@@ -653,7 +741,7 @@ class BrokenQueueTests(MergeFixture):
         other.mkdir()
         self.git(other, "init", "-q", "-b", "main")
         self.commit(other, "seed.txt", "seed")
-        broken = merge_store.queue_path(self.store, bkf_store.repo_identity(other))
+        broken = merge_store.queue_path(self.store, bkf_store.repo_identity(other), "main")
         broken.parent.mkdir(parents=True)
         broken.write_text("{not json", encoding="utf-8")
         for step in (["enter"], ["wait", "--timeout", "0"], ["verify"], ["land"]):

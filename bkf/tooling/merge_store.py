@@ -72,15 +72,42 @@ def parse(text: str) -> datetime:
     return datetime.strptime(text, STAMP_FORMAT).replace(tzinfo=timezone.utc)
 
 
-def queue_path(store: Path, repo: str) -> Path:
+def queue_path(store: Path, repo: str, target: str) -> Path:
+    return Path(store) / QUEUE_FOLDER / repo_key(repo) / repo_key(target) / QUEUE_FILE
+
+
+def _legacy_path(store: Path, repo: str) -> Path:
     return Path(store) / QUEUE_FOLDER / repo_key(repo) / QUEUE_FILE
 
 
-def queue_paths(store: Path) -> list[Path]:
+def queue_paths(store: Path, repo: str | None = None) -> list[Path]:
     folder = Path(store) / QUEUE_FOLDER
+    if repo is not None:
+        folder = folder / repo_key(repo)
+        patterns = (QUEUE_FILE, f"*/{QUEUE_FILE}")
+    else:
+        patterns = (f"*/{QUEUE_FILE}", f"*/*/{QUEUE_FILE}")
     if not folder.is_dir():
         return []
-    return sorted(folder.glob(f"*/{QUEUE_FILE}"))
+    return sorted(path for pattern in patterns for path in folder.glob(pattern))
+
+
+def migrate(store: Path, repo: str) -> None:
+    legacy = _legacy_path(store, repo)
+    if not legacy.exists():
+        return
+    with locked(store):
+        queue = load(legacy)
+        if queue is None:
+            return
+        path = queue_path(store, repo, queue["target"])
+        if path.exists():
+            raise MergeError(
+                f"two merge queues of {repo} land on {queue['target']}: {legacy}, from an older bkf, and {path}; "
+                "delete one once the sessions in it are finished"
+            )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(legacy, path)
 
 
 def new_queue(repo: str, target: str) -> dict[str, Any]:
@@ -129,19 +156,9 @@ def find(queue: dict[str, Any], branch: str) -> int | None:
     return None
 
 
-def holding_queue(store: Path, repo: str, branch: str) -> tuple[Path, dict[str, Any]] | None:
-    path = queue_path(store, repo)
-    try:
-        queue = load(path)
-    except MergeError:
-        return None
-    if queue is not None and find(queue, branch) is not None:
-        return path, queue
-    return None
-
-
-def queued(store: Path, repo: str, branch: str) -> bool:
-    return holding_queue(store, repo, branch) is not None
+def holding_queues(store: Path, repo: str, branch: str) -> list[dict[str, Any]]:
+    queues = (load(path) for path in queue_paths(store, repo))
+    return [queue for queue in queues if queue is not None and find(queue, branch) is not None]
 
 
 def log(queue: dict[str, Any], now: datetime, branch: str, event: str, reason: str | None = None) -> None:
