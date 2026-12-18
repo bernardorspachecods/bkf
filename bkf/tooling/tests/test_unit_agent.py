@@ -163,6 +163,60 @@ class BackendRegistryTests(unittest.TestCase):
             self.assertEqual(backend.compactions(events), [None, None])
             self.assertEqual(agent.CodexBackend().compactions(events), [])
 
+    def test_agy_denials_skip_the_calls_of_the_refused_turn(self):
+        refusal = "tool call denied by pre-tool hook: This file was not read."
+
+        def response(index):
+            return {"event": "step_update", "step_update": {
+                "step_index": index, "state": "DONE", "step_type": "agent_response"}}
+
+        def tool(index, state, parameters, error=None):
+            info = {"name": "read_file", "parameters": parameters}
+            if error:
+                info["error"] = {"type": "TOOL_ERROR", "message": error}
+            return {"event": "step_update", "step_update": {
+                "step_index": index, "state": state, "step_type": "tool",
+                "tool_name": "read_file", "tool_info": info}}
+
+        with tempfile.TemporaryDirectory() as directory:
+            events = pathlib.Path(directory) / "events.jsonl"
+            events.write_text("".join(json.dumps(event) + "\n" for event in [
+                response(1),
+                tool(2, "ACTIVE", {"Path": "/big.md"}),
+                tool(2, "ERROR", {"Path": "/big.md"}, refusal),
+                tool(3, "DONE", {"Path": "/sibling.md"}),
+                response(4),
+                tool(5, "ERROR", {"Path": "/missing.md"}, "file does not exist"),
+                response(6),
+                tool(7, "DONE", {"Path": "/big.md", "StartLine": 1}),
+            ]), encoding="utf-8")
+
+            found = agent.AgyBackend().denials(events, events.with_name("stderr.log"))
+
+        self.assertEqual(
+            [(r.call.input, r.reason, r.next_call.input) for r in found],
+            [('{"Path": "/big.md"}', refusal, '{"Path": "/missing.md"}')],
+        )
+
+    def test_codex_denials_are_the_hook_blocks_of_its_log(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = pathlib.Path(directory) / "stderr.log"
+            backend = agent.CodexBackend()
+            self.assertEqual(backend.denials(log.with_name("events.jsonl"), log), [])
+            log.write_text(
+                "2026-12-16T19:30:45.681478Z ERROR codex_core::tools::router: "
+                "error=Command blocked by PreToolUse hook: This file was not read.\n"
+                "Use a ranged read.\n"
+                "2026-12-16T19:32:26.782954Z ERROR codex_core::tools::router: "
+                "error=apply_patch verification failed: Failed to find expected lines\n",
+                encoding="utf-8",
+            )
+
+            found = backend.denials(log.with_name("events.jsonl"), log)
+
+        self.assertEqual(found, [agent.Refusal(
+            "Command blocked by PreToolUse hook: This file was not read.\nUse a ranged read.")])
+
     def test_agy_finish_extracts_last_success_response(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)

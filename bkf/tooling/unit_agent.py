@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,6 +36,38 @@ class AgentRequest:
     resume_id: str | None = None
 
 
+@dataclass(frozen=True)
+class ToolCall:
+    tool: str
+    input: str
+
+
+@dataclass(frozen=True)
+class Refusal:
+    reason: str
+    call: ToolCall | None = None
+    next_call: ToolCall | None = None
+
+
+def _tool_call(tool, parameters) -> ToolCall:
+    rest = dict(parameters) if isinstance(parameters, dict) else {}
+    rest.pop("description", None)
+    parts = [str(rest.pop(key)) for key in ("command", "CommandLine") if key in rest]
+    if rest:
+        parts.append(json.dumps(rest, ensure_ascii=False))
+    return ToolCall(str(tool), "\n".join(parts))
+
+
+def _refusals(calls) -> list[Refusal]:
+    found = []
+    for position, (turn, call, reason) in enumerate(calls):
+        if reason is None:
+            continue
+        after = next((later for other, later, _ in calls[position + 1:] if other != turn), None)
+        found.append(Refusal(reason, call, after))
+    return found
+
+
 class Backend:
     executable: str | None = None
     default_model: str = ""
@@ -60,6 +93,9 @@ class Backend:
         pass
 
     def compactions(self, events_path) -> list[Optional[int]]:
+        return []
+
+    def denials(self, events_path, stderr_path) -> list[Refusal]:
         return []
 
 
@@ -138,6 +174,27 @@ class AgyBackend(Backend):
             if event.get("event") == "step_update" and isinstance(step, dict) and step.get("step_type") == "checkpoint":
                 steps.add(step.get("step_index"))
         return [None] * len(steps)
+
+    def denials(self, events_path, stderr_path) -> list[Refusal]:
+        turn = 0
+        steps = {}
+        for event in _events(events_path, '"step_update"'):
+            step = event.get("step_update")
+            if event.get("event") != "step_update" or not isinstance(step, dict):
+                continue
+            if step.get("step_type") == "agent_response":
+                turn = step.get("step_index")
+            elif step.get("step_type") == "tool":
+                index = step.get("step_index")
+                issued_in = steps[index][0] if index in steps else turn
+                info = step.get("tool_info") or {}
+                reason = (info.get("error") or {}).get("message", "")
+                steps[index] = (
+                    issued_in,
+                    _tool_call(step.get("tool_name"), info.get("parameters")),
+                    reason if reason.startswith("tool call denied by") else None,
+                )
+        return _refusals(list(steps.values()))
 
     def finish(self, events_path, last_message_path):
         events_file = Path(events_path)
@@ -255,7 +312,21 @@ class CodexBackend(Backend):
             return None
         return None
 
+    def denials(self, events_path, stderr_path) -> list[Refusal]:
+        try:
+            log = Path(stderr_path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return []
+        return [Refusal(match.group(1).strip()) for match in _CODEX_REFUSAL.finditer(log)]
 
+
+_CODEX_REFUSAL = re.compile(
+    r"^\d{4}-\d\d-\d\dT\S+ +ERROR codex_core::tools::router: error=(Command blocked by PreToolUse hook:.*?)"
+    r"(?=^\d{4}-\d\d-\d\dT|\Z)",
+    re.MULTILINE | re.DOTALL,
+)
+_CLAUDE_REFUSED_KINDS = ("permission-rule", "user-rejected")
+_CLAUDE_HOOK_ERROR = re.compile(r"PreToolUse:\S+ hook error:")
 _CLAUDE_SANDBOX = {"sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False}}
 
 
@@ -330,6 +401,41 @@ class ClaudeBackend(Backend):
             before = metadata.get("pre_tokens") if isinstance(metadata, dict) else None
             found.append(before if type(before) is int else None)
         return found
+
+    def denials(self, events_path, stderr_path) -> list[Refusal]:
+        calls = {}
+        errors = {}
+        listed = []
+        for event in _events(events_path, '"tool_use'):
+            if event.get("type") == "result":
+                listed.extend(event.get("permission_denials") or [])
+                continue
+            message = event.get("message")
+            content = message.get("content") if isinstance(message, dict) else None
+            if not isinstance(content, list):
+                continue
+            marked = {
+                meta.get("id") for meta in event.get("tool_result_meta") or []
+                if meta.get("non_execution_kind") in _CLAUDE_REFUSED_KINDS
+            }
+            for block in content:
+                if block.get("type") == "tool_use":
+                    call = _tool_call(block.get("name"), block.get("input"))
+                    calls[block.get("id")] = [message.get("id"), call, None]
+                elif block.get("type") == "tool_result" and block.get("is_error"):
+                    identifier = block.get("tool_use_id")
+                    text = block.get("content")
+                    if not isinstance(text, str):
+                        text = json.dumps(text, ensure_ascii=False)
+                    errors[identifier] = text
+                    if identifier in calls and (identifier in marked or _CLAUDE_HOOK_ERROR.match(text)):
+                        calls[identifier][2] = text
+        for entry in listed:
+            identifier = entry.get("tool_use_id")
+            record = calls.setdefault(
+                identifier, [None, _tool_call(entry.get("tool_name"), entry.get("tool_input")), None])
+            record[2] = errors.get(identifier, "listed in permission_denials, with no refusal text in the events")
+        return _refusals(list(calls.values()))
 
     def quota_text(self, events_path) -> Optional[str]:
         try:

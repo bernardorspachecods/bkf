@@ -15,7 +15,7 @@ from pathlib import Path
 import unit_review
 import unit_session
 from bkf_common import DECLARATION_NAME
-from unit_agent import STALLED_EXIT, AgentRequest, get_backend, stall_seconds
+from unit_agent import STALLED_EXIT, AgentRequest, Refusal, get_backend, stall_seconds
 from unit_bridge import porteiro
 from unit_diffbase import snapshot_tree
 from unit_errors import RunError
@@ -32,6 +32,7 @@ _GATE_DETAILS = {
 }
 _GROUP_GRACE_SECONDS = 5.0
 _GROUP_POLL_SECONDS = 0.05
+_SHOWN_CHARACTERS = 1200
 
 
 def auto_rounds(environ=None) -> int:
@@ -315,6 +316,40 @@ def compaction_notice(compactions: list[int | None]) -> str | None:
     )
 
 
+def _shown(text: str) -> str:
+    cut = len(text) - _SHOWN_CHARACTERS
+    if cut > 0:
+        tail = _SHOWN_CHARACTERS // 3
+        text = f"{text[:_SHOWN_CHARACTERS - tail]}\n[... {cut} characters cut ...]\n{text[-tail:]}"
+    return "".join(f"    {line}\n" for line in text.splitlines())
+
+
+def denials_report(refusals: list[Refusal]) -> str:
+    parts = ["# Refused calls\n"]
+    for number, refusal in enumerate(refusals, 1):
+        call, after = refusal.call, refusal.next_call
+        parts.append(f"\n## {number}. {call.tool if call else 'call not recorded'}\n")
+        if call:
+            parts.append(f"\nRefused input:\n\n{_shown(call.input)}")
+        parts.append(f"\nRefusal:\n\n{_shown(refusal.reason)}")
+        if after:
+            parts.append(f"\nNext call ({after.tool}):\n\n{_shown(after.input)}")
+        elif call:
+            parts.append("\nNext call: none.\n")
+        else:
+            parts.append("\nRefused input and next call: not in this backend's events.\n")
+    return "".join(parts)
+
+
+def _report_denials(refusals: list[Refusal], launch_dir: Path) -> str | None:
+    if not refusals:
+        return None
+    (launch_dir / "denials.md").write_text(denials_report(refusals), encoding="utf-8")
+    return (
+        f"refused {len(refusals)} time(s): read launches/{launch_dir.name}/denials.md before the verdict"
+    )
+
+
 def _write_diffstat(checkout: str, base_file: Path, diffstat_path: Path) -> None:
     try:
         base_sha = base_file.read_text(encoding="utf-8").strip()
@@ -461,14 +496,13 @@ def _launch(
     env.pop("TMUX_PANE", None)
     env = backend.environment(env)
 
-    def once(auto: tuple[str, str | None] | None) -> tuple[int, Path, str | None]:
+    def once(auto: tuple[str, str | None] | None) -> tuple[int, Path, list[str]]:
         return _launch_once(
             agent, backend_class, brief_path, unit_dir, checkout, notes, model, effort,
             commands, has_bridge, env, fresh, auto,
         )
 
-    code, launch_dir, notice = once(None)
-    notices = [notice] if notice else []
+    code, launch_dir, notices = once(None)
     rounds = auto_rounds() if commands else 0
     used = 0
     while used < rounds and code == 0 and not _blocked(launch_dir / "last-message.md"):
@@ -477,9 +511,8 @@ def _launch(
             break
         used += 1
         resume = None if used == rounds else unit_session.load(launch_dir / "session.json", agent, checkout)
-        code, launch_dir, notice = once((state, resume))
-        if notice and notice not in notices:
-            notices.append(notice)
+        code, launch_dir, found = once((state, resume))
+        notices.extend(notice for notice in found if notice not in notices)
     if used and used == rounds:
         state = gate_state(unit_dir, checkout, commands)
         if state != "green":
@@ -501,7 +534,7 @@ def _launch_once(
     env: dict[str, str],
     fresh: bool,
     auto: tuple[str, str | None] | None,
-) -> tuple[int, Path, str | None]:
+) -> tuple[int, Path, list[str]]:
     backend = backend_class()
     number, launch_dir = _next_launch_dir(unit_dir)
     if auto is None:
@@ -562,7 +595,11 @@ def _launch_once(
     if resumed:
         note += f" resumed {identifier}"
     notes.note(note + (" stalled" if outcome["stalled"] else ""))
-    notice = compaction_notice(backend.compactions(events_path))
-    if notice:
+    found = (
+        compaction_notice(backend.compactions(events_path)),
+        _report_denials(backend.denials(events_path, launch_dir / "stderr.log"), launch_dir),
+    )
+    notices = [notice for notice in found if notice]
+    for notice in notices:
         notes.note(f"launch {number}: {notice}")
-    return code, launch_dir, notice
+    return code, launch_dir, notices

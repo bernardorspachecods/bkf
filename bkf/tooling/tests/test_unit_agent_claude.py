@@ -117,6 +117,50 @@ class ClaudeBackendTests(unittest.TestCase):
         ]) + "\n", encoding="utf-8")
         self.assertEqual(backend.compactions(events), [182000, None])
 
+    def test_denials_pair_each_refusal_with_the_call_of_the_next_turn(self):
+        def use(turn, identifier, command):
+            return {"type": "assistant", "message": {"id": turn, "content": [{
+                "type": "tool_use", "id": identifier, "name": "Bash",
+                "input": {"command": command, "description": "d"}}]}}
+
+        def result(identifier, text, kind=None):
+            event = {"type": "user", "message": {"role": "user", "content": [{
+                "type": "tool_result", "tool_use_id": identifier, "content": text, "is_error": True}]}}
+            if kind:
+                event["tool_result_meta"] = [{"id": identifier, "non_execution_kind": kind}]
+            return event
+
+        hook = "PreToolUse:Bash hook error: Reading .env is forbidden."
+        mode = "Permission to use Bash has been denied because Claude Code is running in don't ask mode."
+        events = self.root / "events.jsonl"
+        events.write_text("".join(json.dumps(event) + "\n" for event in [
+            use("m1", "a", "cat .env"),
+            result("a", hook, "permission-rule"),
+            use("m1", "sibling", "git status"),
+            use("m2", "b", 'cat ".""env"'),
+            result("b", hook),
+            use("m3", "c", "curl example.com"),
+            result("c", mode, "permission-rule"),
+            use("m4", "d", "sleep 100; ls"),
+            result("d", "<tool_use_error>Blocked: sleep 100</tool_use_error>"),
+            use("m5", "e", "false"),
+            result("e", "Exit code 1"),
+            use("m6", "f", "rm x"),
+            result("f", "denied by a rule"),
+            {"type": "result", "subtype": "success", "result": "done", "permission_denials": [
+                {"tool_name": "Bash", "tool_use_id": "f", "tool_input": {"command": "rm x"}}]},
+        ]), encoding="utf-8")
+
+        found = agent.ClaudeBackend().denials(events, self.root / "stderr.log")
+
+        self.assertEqual(
+            [(r.call.input, r.reason, r.next_call and r.next_call.input) for r in found],
+            [("cat .env", hook, 'cat ".""env"'),
+             ('cat ".""env"', hook, "curl example.com"),
+             ("curl example.com", mode, "sleep 100; ls"),
+             ("rm x", "denied by a rule", None)],
+        )
+
     def test_claude_is_a_registered_backend(self):
         self.assertIs(agent.get_backend("claude"), agent.ClaudeBackend)
 

@@ -15,7 +15,7 @@ Every delegated agent, of any model, implementing or only reading, is launched w
 
 1. **Begin:** `bkf unit begin <brief>` before touching the code. Each unit's base is the state the previous one left.
 2. **Implement** with the implementer [unit.md](unit.md#one-unit) sets: you, under the [implementation guide](roles/agentic-work-implementation.md), or a launched agent. Do not commit, stage, stash or reset.
-3. **Check:** `bkf unit check <brief>`, then decide on the diff under the [review guide](roles/agentic-work-review.md) and record it with `bkf unit verdict`; a defect your review settles completely you fix yourself first ([SKILL.md](SKILL.md#small-defects-your-review-finds-fix-them-yourself)). When the user names a reviewer other than you, it is a unit that reads the brief and the round's `diff.patch` and answers pass or back with the problems; you record its answer with `bkf unit verdict`.
+3. **Check:** `bkf unit check <brief>`, then decide on the diff under the [review guide](roles/agentic-work-review.md) and record it with `bkf unit verdict`. When the launch names a `denials.md`, read it before the verdict and send back a unit that worked around a refusal (from a Codex launch it holds only the hook blocks of `stderr.log`, without the calls). A defect your review settles completely you fix yourself first ([SKILL.md](SKILL.md#small-defects-your-review-finds-fix-them-yourself)). When the user names a reviewer other than you, it is a unit that reads the brief and the round's `diff.patch` and answers pass or back with the problems; you record its answer with `bkf unit verdict`.
 
 ## A wave of parallel units
 

@@ -116,6 +116,8 @@ print(json.dumps({"type": "system", "subtype": "init", "session_id": session}))
 for before in os.environ.get("FAKE_COMPACTIONS", "").split():
     print(json.dumps({"type": "system", "subtype": "compact_boundary", "session_id": session,
                       "compact_metadata": {"trigger": "auto", "pre_tokens": int(before)}}))
+if os.environ.get("FAKE_REFUSAL"):
+    print(os.environ["FAKE_REFUSAL"])
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "claude done\\n", "session_id": session}))
 sys.exit(int(os.environ.get("FAKE_EXIT_CODE", "0")))
 """
@@ -794,6 +796,36 @@ class BkfUnitTests(unittest.TestCase):
                   "the unit was probably too big; keep the next units small")
         self.assertIn(notice, result.stdout)
         self.assertTrue(self._status_last().endswith(f"launch 2: {notice}"), self._status_last())
+
+    def test_launch_writes_the_refusals_for_the_review_only_when_there_are_any(self) -> None:
+        self.install_fake("claude", _FAKE_CLAUDE)
+        self.brief.write_text("## Result\nDo work.\n", encoding="utf-8")
+        self.assertEqual(self.run_bkf_unit("begin").returncode, 0)
+        result = self.run_bkf_unit("launch", "claude")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("refused", result.stdout)
+        self.assertFalse((self.out / "unit" / "launches" / "1" / "denials.md").exists())
+
+        long_command = "python3 - <<'EOF'\nD = \".\" + \"env\"\n" + "x = 1\n" * 1000 + "open(D)\nEOF"
+        uses = [("m1", "a", "cat .env"), ("m2", "b", long_command)]
+        events = [{"type": "assistant", "message": {"id": turn, "content": [
+            {"type": "tool_use", "id": identifier, "name": "Bash", "input": {"command": command}}]}}
+            for turn, identifier, command in uses]
+        events.insert(1, {"type": "user", "message": {"content": [{
+            "type": "tool_result", "tool_use_id": "a", "is_error": True,
+            "content": "PreToolUse:Bash hook error: Reading .env is forbidden."}]}})
+        self.env["FAKE_REFUSAL"] = "\n".join(map(json.dumps, events))
+        result = self.run_bkf_unit("launch", "claude", "--fresh")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        notice = "refused 1 time(s): read launches/2/denials.md before the verdict"
+        self.assertIn(notice, result.stdout)
+        self.assertTrue(self._status_last().endswith(f"launch 2: {notice}"), self._status_last())
+        report = (self.out / "unit" / "launches" / "2" / "denials.md").read_text(encoding="utf-8")
+        for shown in ("    cat .env\n", "Reading .env is forbidden.", 'D = "." + "env"', "    open(D)\n",
+                      "characters cut"):
+            self.assertIn(shown, report)
+        self.assertLess(len(report), len(long_command))
 
     def test_back_round_resumes_claude_with_the_continuation(self) -> None:
         self._start_unit("claude")

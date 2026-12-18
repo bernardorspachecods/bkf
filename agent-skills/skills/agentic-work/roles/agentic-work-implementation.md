@@ -9,6 +9,7 @@ You do one unit. Another agent reviews your diff against the brief and sees noth
 - **The gate decides when you are done.** Your prompt or `bkf unit` says how to run it; a gate you run by hand leaves no receipt. While you work, run only the checks that tell you something. Never work around a command your sandbox refuses.
 - **Never hand over while a command you started is still running.** Give a command that can run long a limit of its own, `timeout <seconds>`, well above its normal duration; when it passes Bash's timeout it moves to the background and its exit wakes you.
 - **Stop when the brief no longer holds:** what you receive is false, the result cannot exist as described, or a rule forbids what the result requires. Make your last line `BLOCKED: <the sentence of the brief, what you saw and the command that showed it>` instead of repeating the attempt.
+- **A refused call is a rule, not an obstacle:** do what the refusal asks, never reword, split or encode a command to get it past a hook or permission rule, and when the work needs what was refused, end with `BLOCKED:`.
 - **If you think a returned problem is wrong,** say why.
 
 <!-- inject: ../../code-work/SKILL.md -->
