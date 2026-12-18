@@ -415,6 +415,57 @@ class HooksTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("differs  claude  setting           env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = 55", output)
 
+    def test_node_options_install_sets_existing_preload(self) -> None:
+        (self.home / ".homelab").mkdir()
+        (self.home / ".homelab" / "node-cap.cjs").touch()
+        code, output = run("install", "--write", "--only", "context", "--home", self.home)
+        expected = f"--require {self.home.resolve()}/.homelab/node-cap.cjs"
+        self.assertEqual(code, 0, output)
+        self.assertIn(f"missing  claude  setting           env.NODE_OPTIONS = {expected}", output)
+        self.assertEqual(self.config(".claude", "settings.json")["env"]["NODE_OPTIONS"], expected)
+
+    def test_node_options_existing_value_states(self) -> None:
+        preload = self.home / ".homelab" / "node-cap.cjs"
+        preload.parent.mkdir()
+        expected = f"--require {preload.resolve()}"
+        preload.touch()
+        settings = self.home / ".claude" / "settings.json"
+        settings.write_text(json.dumps({"env": {"NODE_OPTIONS": expected}}))
+        code, output = run("install", "--write", "--only", "context", "--home", self.home)
+        self.assertEqual(code, 0, output)
+        self.assertIn(f"ok       claude  setting           env.NODE_OPTIONS = {expected}", output)
+
+        settings.write_text(json.dumps({"env": {"NODE_OPTIONS": "--trace-warnings"}}))
+        code, output = run("install", "--write", "--only", "context", "--home", self.home)
+        self.assertEqual(code, 0, output)
+        self.assertIn("differs  claude  setting           env.NODE_OPTIONS = --trace-warnings", output)
+        self.assertEqual(self.config(".claude", "settings.json")["env"]["NODE_OPTIONS"], "--trace-warnings")
+
+    def test_node_options_missing_preload_removes_only_our_value(self) -> None:
+        expected = f"--require {self.home.resolve()}/.homelab/node-cap.cjs"
+        settings = self.home / ".claude" / "settings.json"
+        settings.write_text(json.dumps({"env": {"NODE_OPTIONS": expected}}))
+        code, output = run("install", "--write", "--only", "context", "--home", self.home)
+        self.assertEqual(code, 0, output)
+        self.assertIn(f"removed  claude  setting           env.NODE_OPTIONS = {expected}", output)
+        self.assertNotIn("NODE_OPTIONS", self.config(".claude", "settings.json").get("env", {}))
+
+        settings.write_text(json.dumps({"env": {"NODE_OPTIONS": "--trace-warnings"}}))
+        code, output = run("install", "--write", "--only", "context", "--home", self.home)
+        self.assertEqual(code, 0, output)
+        self.assertIn("left     claude  setting           env.NODE_OPTIONS = --trace-warnings", output)
+        self.assertEqual(self.config(".claude", "settings.json")["env"]["NODE_OPTIONS"], "--trace-warnings")
+
+    def test_node_options_quotes_home_with_spaces(self) -> None:
+        spaced_home = self.home / "home with space"
+        (spaced_home / ".claude").mkdir(parents=True)
+        (spaced_home / ".homelab").mkdir()
+        (spaced_home / ".homelab" / "node-cap.cjs").touch()
+        code, output = run("install", "--write", "--only", "context", "--home", spaced_home)
+        expected = f'--require "{spaced_home.resolve()}/.homelab/node-cap.cjs"'
+        self.assertEqual(code, 0, output)
+        self.assertEqual(json.loads((spaced_home / ".claude" / "settings.json").read_text())["env"]["NODE_OPTIONS"], expected)
+
     def test_only_guard_registers_read_and_bash_pre_tool_use(self) -> None:
         run("install", "--write", "--only", "guard", "--home", self.home)
         hooks = self.config(".claude", "settings.json")["hooks"]

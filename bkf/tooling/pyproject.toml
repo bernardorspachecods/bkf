@@ -79,6 +79,7 @@ py-modules = [
     "navigation_map",
     "orient",
     "pane_state",
+    "place_hook",
     "prepare_record",
     "read_guard",
     "relink",

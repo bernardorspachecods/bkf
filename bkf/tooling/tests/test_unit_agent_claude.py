@@ -29,6 +29,10 @@ def denied_writes(argv):
     return json.loads(argv[argv.index("--settings") + 1])["sandbox"]["filesystem"]["denyWrite"]
 
 
+def sandbox_writes(argv):
+    return json.loads(argv[argv.index("--settings") + 1])["sandbox"]["filesystem"]["allowWrite"]
+
+
 class ClaudeBackendTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -148,6 +152,24 @@ class ClaudeBackendTests(unittest.TestCase):
         with self.assertRaisesRegex(agent.RunError, "git directories of"):
             agent.ClaudeBackend().command(claude_request("workspace-write", self.root / "plain"))
 
+    def test_the_homelab_queue_is_writable_only_on_a_homelab_machine(self):
+        home = self.root / "home"
+        (home / ".homelab").mkdir(parents=True)
+        saved = os.environ.get("HOME")
+        os.environ["HOME"] = str(home)
+        try:
+            argv, _ = agent.ClaudeBackend().command(claude_request("workspace-write", self.checkout))
+            self.assertEqual(sandbox_writes(argv), [])
+            (home / ".homelab" / "machine").write_text("devlab\n")
+            argv, _ = agent.ClaudeBackend().command(claude_request("workspace-write", self.checkout))
+            self.assertEqual(sandbox_writes(argv), [os.path.realpath(home / ".homelab" / "queue")])
+            self.assertTrue(os.path.isabs(sandbox_writes(argv)[0]))
+        finally:
+            if saved is None:
+                os.environ.pop("HOME", None)
+            else:
+                os.environ["HOME"] = saved
+
     def test_a_resume_id_resumes_the_session_and_keeps_the_others(self):
         argv, _ = agent.ClaudeBackend().command(claude_request("workspace-write", self.checkout, resume_id="sess-1"))
         self.assertEqual(argv[argv.index("--resume") + 1], "sess-1")
@@ -164,6 +186,7 @@ class ClaudeBackendTests(unittest.TestCase):
         self.assertEqual(agent.ClaudeBackend().environment(base), {
             "PATH": "/bin", **claude_harness.HARNESS_ENVIRONMENT,
         })
+        self.assertNotIn("BKF_SANDBOXED", agent.ClaudeBackend().environment({}))
         self.assertEqual(agent.CodexBackend().environment(base), base)
         self.assertEqual(agent.AgyBackend().environment(base), base)
 

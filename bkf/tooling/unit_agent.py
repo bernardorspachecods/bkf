@@ -369,12 +369,19 @@ def git_state_paths(checkout) -> list[str]:
     return paths
 
 
+def homelab_queue_paths() -> list[str]:
+    home = os.path.expanduser("~")
+    if not os.path.exists(os.path.join(home, ".homelab", "machine")):
+        return []
+    return [os.path.realpath(os.path.join(home, ".homelab", "queue"))]
+
+
 def claude_sandbox(checkout) -> dict:
     return {"sandbox": {
         "enabled": True,
         "autoAllowBashIfSandboxed": True,
         "allowUnsandboxedCommands": False,
-        "filesystem": {"denyWrite": git_state_paths(checkout)},
+        "filesystem": {"denyWrite": git_state_paths(checkout), "allowWrite": homelab_queue_paths()},
     }}
 
 

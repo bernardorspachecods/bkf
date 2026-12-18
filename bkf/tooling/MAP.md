@@ -68,6 +68,7 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [updates.py](/bkf/tooling/updates.py) — Open it when changing format update selection.
 - [hook_events.py](/bkf/tooling/hook_events.py) — Open it when changing hook event handling.
 - [pane_state.py](/bkf/tooling/pane_state.py) — Open to change what the `pane` hook records per tmux pane (agent pid, dialog open) for `bkf send`.
+- [place_hook.py](/bkf/tooling/place_hook.py) — Open to change which Bash calls the `place` hook rewrites into a homelab place.
 - [comments_fix.py](/bkf/tooling/comments_fix.py) — Open it when changing `bkf comments --fix` behavior.
 - [merge_hook.py](/bkf/tooling/merge_hook.py) — Handles the `merge` hook: renews the merge lease on each prompt, stop and tool use; open it when a queued branch's lease lapses.
 - [comments_hook.py](/bkf/tooling/comments_hook.py) — Open it when changing comments hook enforcement.

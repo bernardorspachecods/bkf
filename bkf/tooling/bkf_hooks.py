@@ -18,7 +18,7 @@ import context_hook
 
 
 SCRIPT_NAME = "mode.py"
-HOOK_NAMES = ("modes", "orient", "check", "log", "rules", "guard", "audit", "tabname", "context", "comments", "merge", "pane")
+HOOK_NAMES = ("modes", "orient", "check", "log", "rules", "guard", "audit", "tabname", "context", "comments", "merge", "pane", "place")
 EDIT_TOOLS = "Edit|Write|NotebookEdit|MultiEdit|apply_patch"
 AGY_HOOK_NAME = "bkf"
 AGY_GROUPED_EVENTS = frozenset({"PreToolUse", "PostToolUse"})
@@ -126,6 +126,7 @@ def registrations(home: Path, only: str | None) -> list[Registration]:
     pane_owner = re.compile(r"(^|/)bkf hooks run pane$")
     for event in ("SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "Notification", "SessionEnd"):
         wanted.append(Registration("pane", event, None, pane, pane_owner, claude_only=True))
+    wanted.append(Registration("place", "PreToolUse", "Bash", f"{bkf_command(home)} hooks run place", re.compile(r"(^|/)bkf hooks run place$"), claude_only=True))
 
     bkf = bkf_command(home)
     wanted += [
@@ -424,7 +425,7 @@ def _probe_command(command: str, registration: Registration, home: Path) -> str 
             message = None
         return str(message or "systemMessage")
 
-    expect_probe_ok = registration.hook in {"check", "log", "guard", "audit", "tabname", "context", "comments", "pane"} or (
+    expect_probe_ok = registration.hook in {"check", "log", "guard", "audit", "tabname", "context", "comments", "pane", "place"} or (
         registration.hook == "orient" and not prints_maps
     )
     if expect_probe_ok:
@@ -440,6 +441,40 @@ def _probe_command(command: str, registration: Registration, home: Path) -> str 
     elif result.stdout or result.stderr:
         return (result.stderr or result.stdout).strip().splitlines()[-1]
     return None
+
+
+def _node_options_setting(config: dict, home: Path) -> tuple[str, bool, bool]:
+    preload = home / ".homelab" / "node-cap.cjs"
+    value = f'--require "{preload}"' if " " in str(preload) else f"--require {preload}"
+    env = config.get("env")
+    if not isinstance(env, dict):
+        env = {}
+        config["env"] = env
+    actual = env.get("NODE_OPTIONS")
+    if preload.exists():
+        if actual is None:
+            state = "missing"
+            env["NODE_OPTIONS"] = value
+            changed = True
+        elif actual == value:
+            state = "ok"
+            changed = False
+        else:
+            state = "differs"
+            changed = False
+        reported = actual if state == "differs" else value
+        line = f"{state:<8} claude  setting           env.NODE_OPTIONS = {reported}"
+        if state == "differs":
+            line += f" (add {value})"
+        return line, changed, state == "ok"
+    if actual == value:
+        del env["NODE_OPTIONS"]
+        if not env:
+            del config["env"]
+        return f"removed  claude  setting           env.NODE_OPTIONS = {value}", True, False
+    if actual is not None:
+        return f"left     claude  setting           env.NODE_OPTIONS = {actual}", False, True
+    return "", False, True
 
 
 def report(
@@ -513,6 +548,14 @@ def report(
                 current &= state == "ok"
                 lines.append(f"{state:<8} claude  setting           {key} = {value}")
 
+        if target.name == "claude":
+            line, node_options_changed, node_options_current = _node_options_setting(config, home)
+            if line:
+                lines.append(line)
+                changed |= node_options_changed
+                current &= node_options_current
+
+        if target.name == "claude" and context_values is not None:
             permissions = config.setdefault("permissions", {})
             allow = permissions.setdefault("allow", [])
             for rule in ("Write(~/.agent-hooks/continue/**)", "Edit(~/.agent-hooks/continue/**)"):
