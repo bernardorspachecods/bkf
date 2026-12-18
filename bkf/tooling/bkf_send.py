@@ -22,6 +22,7 @@ EXIT_OK = 0
 EXIT_REFUSED = 1
 EXIT_USAGE = 2
 GIVE_ONE = "give exactly one of TEXT, --file or -"
+REPLY_LINE = "If a reply is needed: bkf send --to {pane} - (the text on standard input)"
 
 
 class Usage(Exception):
@@ -30,6 +31,12 @@ class Usage(Exception):
 
 class Refused(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class Sent:
+    pane_id: str
+    reply_to: str | None
 
 
 @dataclass(frozen=True)
@@ -44,11 +51,18 @@ class Pane:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="bkf send",
-        description="Send a message into another agent session's tmux pane, as if the user typed it.",
+        description=(
+            "Send a message into another agent session's tmux pane, as if the user typed it. "
+            "When this session runs in a pane of the same tmux server, bkf send ends the message with "
+            "a line that tells the target how to reply to this pane: do not write your own reply "
+            "instructions, and give --no-reply when the user wants the line left out."
+        ),
     )
     parser.add_argument("--to", required=True, metavar="TARGET",
                         help="a pane (%%N) or a window (@N), whose active pane gets the message")
     parser.add_argument("--file", metavar="F", help="read the message from file F")
+    parser.add_argument("--no-reply", dest="no_reply", action="store_true",
+                        help="leave out the line that tells the target how to reply to this pane")
     parser.add_argument("text", nargs="?", metavar="TEXT",
                         help="the message; '-' reads standard input")
     return parser
@@ -101,7 +115,7 @@ def send(
     environ: Mapping[str, str],
     runner: Runner = default_runner,
     stdin: Callable[[], bytes] = lambda: sys.stdin.buffer.read(),
-) -> str:
+) -> Sent:
     args = build_parser().parse_args(argv)
     if not (session_tmux.PANE.fullmatch(args.to) or session_tmux.WINDOW_ID.fullmatch(args.to)):
         raise Usage(f"bad target {args.to}: give %N or @N")
@@ -121,11 +135,13 @@ def send(
     if state != "ready":
         raise Refused(f"the session in {pane.pane_id} is waiting on a dialog; send again later")
 
-    if sender is not None and sender[1] == pane.server_pid:
-        text += f"\n\nIf a reply is needed: bkf send --to {sender[2]} - (the text on standard input)"
+    reply_to = None
+    if sender is not None and sender[1] == pane.server_pid and not args.no_reply:
+        reply_to = sender[2]
+        text += "\n\n" + REPLY_LINE.format(pane=reply_to)
     _paste(pane.pane_id, text, environ, runner)
     sent_log.record("send", text, bkf_store.store_dir(environ))
-    return pane.pane_id
+    return Sent(pane.pane_id, reply_to)
 
 
 def _paste(pane_id: str, text: str, environ: Mapping[str, str], runner: Runner) -> None:
@@ -142,12 +158,19 @@ def _paste(pane_id: str, text: str, environ: Mapping[str, str], runner: Runner) 
 
 def main(argv: list[str] | None = None) -> int:
     try:
-        pane_id = send(sys.argv[1:] if argv is None else argv, environ=os.environ)
+        sent = send(sys.argv[1:] if argv is None else argv, environ=os.environ)
     except Usage as exc:
         print(f"bkf send: {exc}", file=sys.stderr)
         return EXIT_USAGE
     except Refused as exc:
         print(f"bkf send: {exc}", file=sys.stderr)
         return EXIT_REFUSED
-    print(f"sent to {pane_id}")
+    print(_confirmation(sent))
     return EXIT_OK
+
+
+def _confirmation(sent: Sent) -> str:
+    if sent.reply_to is None:
+        return f"sent to {sent.pane_id}"
+    return (f"sent to {sent.pane_id}; bkf send added a line telling it how to reply to {sent.reply_to} "
+            "(--no-reply leaves it out)")

@@ -513,7 +513,10 @@ A target waiting on a dialog is refused so the message is not sent into the dial
 no dialogs, so a send can land in an agy dialog.
 
 When sender and target share a tmux server, the message includes a reply line. This lets the
-target answer a request without reading the message as an order to reply.
+target answer a request without reading the message as an order to reply. The sender is told
+the line is added, in the help and after each send, because senders that did not know wrote their
+own reply instructions next to it and could not leave it out when the user asked; `--no-reply`
+leaves it out.
 
 ## bkf prune
 

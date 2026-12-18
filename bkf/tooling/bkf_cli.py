@@ -188,7 +188,7 @@ COMMANDS = {
     "send": (
         "bkf_send",
         "Send a message into another agent session's tmux pane, as if the user typed it",
-        "to tell or ask another session something: 'bkf send --to %N -'",
+        "to tell or ask another session something: 'bkf send --to %N -'; it adds how to reply to you",
         "talk to other sessions",
     ),
     "unit": (

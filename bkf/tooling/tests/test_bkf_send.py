@@ -147,9 +147,31 @@ class TmuxSendTests(StateDirMixin, unittest.TestCase):
         sender = self.window("sender", "sleep 600")
         target, out = self.target()
         text = 'line one\nit\'s "$HOME" `date`\n\tindented'
-        self.assertEqual(self.send(["--to", target, "-"], self.env_of(sender), (text + "\n\n").encode()), target)
+        sent = self.send(["--to", target, "-"], self.env_of(sender), (text + "\n\n").encode())
+        self.assertEqual(sent, bkf_send.Sent(target, sender))
         reply = "\n\n" + REPLY.format(pane=sender)
         self.assertEqual(self.wait_for(out, text + reply + ENTER_BYTES), text + reply + ENTER_BYTES)
+
+    def test_no_reply_leaves_the_reply_line_out_from_a_tmux_sender(self) -> None:
+        sender = self.window("sender", "sleep 600")
+        target, out = self.target()
+        sent = self.send(["--to", target, "--no-reply", "just this"], self.env_of(sender))
+        self.assertEqual(sent, bkf_send.Sent(target, None))
+        self.assertEqual(self.wait_for(out, "just this\n"), "just this\n")
+
+    def test_main_tells_the_sender_the_reply_line_was_added(self) -> None:
+        sender = self.window("sender", "sleep 600")
+        target, _ = self.target()
+        out_stream = io.StringIO()
+        with mock.patch.dict(os.environ, self.env_of(sender)), redirect_stdout(out_stream):
+            self.assertEqual(bkf_send.main(["--to", target, "hi"]), 0)
+        self.assertEqual(out_stream.getvalue(), f"sent to {target}; bkf send added a line telling it how to "
+                                                f"reply to {sender} (--no-reply leaves it out)\n")
+
+    def test_help_tells_the_sender_about_the_reply_line_and_how_to_drop_it(self) -> None:
+        text = " ".join(bkf_send.build_parser().format_help().split())
+        self.assertIn("do not write your own reply instructions", text)
+        self.assertIn("--no-reply", text)
 
     def test_plain_text_outside_tmux_has_no_reply_line(self) -> None:
         target, out = self.target()
