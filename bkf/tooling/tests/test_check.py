@@ -341,7 +341,9 @@ class ModeTests(CheckFixture):
         code, ran, output = self.check("--fast")
         self.assertEqual((code, ran), (0, ["style"]))
         self.assertIn("left out   backend", output)
-        self.assertEqual(self.check()[1], ["backend", "style"])
+        _, ran, output = self.check()
+        self.assertEqual(ran, ["backend"])
+        self.assertIn("passed     style: on this content", output)
 
     def test_commit_runs_only_the_steps_marked_for_it(self) -> None:
         self.assertEqual(self.check("--commit")[:2], (0, ["style"]))
@@ -350,9 +352,26 @@ class ModeTests(CheckFixture):
         self.check()
         self.assertEqual(self.check("--all")[:2], (0, ["app", "backend", "style"]))
 
-    def test_a_named_step_runs_also_when_it_passed(self) -> None:
+    def test_a_named_step_that_passed_on_this_content_does_not_run(self) -> None:
         self.check()
-        self.assertEqual(self.check("backend")[:2], (0, ["backend"]))
+        code, ran, output = self.check("backend")
+        self.assertEqual((code, ran), (0, []))
+        self.assertIn("passed     backend: on this content", output)
+
+    def test_a_named_step_unchanged_since_the_base_does_not_run(self) -> None:
+        code, ran, output = self.check("app")
+        self.assertEqual((code, ran), (0, []))
+        self.assertIn("unchanged  app: same as main", output)
+
+    def test_again_runs_the_named_steps_that_passed_or_are_unchanged(self) -> None:
+        self.check()
+        self.assertEqual(self.check("--again", "backend", "app")[:2], (0, ["app", "backend"]))
+
+    def test_again_without_a_step_is_refused(self) -> None:
+        code, ran, output = self.check("--again")
+        self.assertEqual((code, ran), (2, []))
+        self.assertIn("--again", output)
+        self.assertIn("name the steps", output)
 
     def test_list_runs_nothing(self) -> None:
         code, ran, output = self.check("--list")
@@ -431,7 +450,7 @@ class WeightTests(CheckFixture):
     def test_a_lock_is_held_across_two_checks_of_the_same_checkout(self) -> None:
         self.weigh("a", f"mkdir '{self.root}/in' || exit 1; sleep 1; rmdir '{self.root}/in'", lock="db")
         self.declare(self.work)
-        command = [sys.executable, str(Path(bkf_check.__file__).with_name("bkf_cli.py")), "check", "a"]
+        command = [sys.executable, str(Path(bkf_check.__file__).with_name("bkf_cli.py")), "check", "--again", "a"]
         environ = {**os.environ, "PYTHONPATH": str(Path(bkf_check.__file__).parent)}
         checks = [subprocess.Popen(command, cwd=self.work, env=environ, stdout=subprocess.DEVNULL) for _ in range(2)]
         self.assertEqual([check.wait(60) for check in checks], [0, 0])
@@ -881,8 +900,10 @@ class DeclarationTests(CheckFixture):
         self.assertEqual((step.cores, step.memory_gib, step.lock), ((2, 8), 4, "db"))
 
     def test_another_version_is_refused(self) -> None:
-        self.section["version"] = 2
-        self.refused("version")
+        for version in (3, 0, "2", True, 2.0, None):
+            with self.subTest(version=version):
+                self.section["version"] = version
+                self.refused("check.version must be 1 or 2")
 
     def test_an_unknown_step_name_is_refused(self) -> None:
         code, _, output = self.check("nope")
@@ -903,16 +924,193 @@ class DeclarationOffTests(unittest.TestCase):
 
 
 
+VERSION_2 = """
+{"version": 2, "budgets": {"fast": 120, "full": 900},
+ "tests": {"max_files": 10, "kinds": {
+   "unit": {"files": ["apps/web/**/*.test.ts"], "dir": "apps/web", "run": "pnpm exec vitest run --maxWorkers=2 {files}"},
+   "db": {"files": ["apps/api/**/*.db.test.ts"], "run": "pnpm test:db -- {files}"}}},
+ "steps": {"web": {"run": "pnpm --filter web test", "inputs": ["apps/web"]},
+           "db": {"run": "pnpm test:db", "inputs": ["apps/api"], "slow": true},
+           "db-perf": {"run": "pnpm test:db-perf", "inputs": ["apps/api"], "ci": true}}}
+"""
+
+
+class VersionTwoParseTests(unittest.TestCase):
+    def parse(self, section: object) -> check_plan.Declaration | None:
+        return check_plan.parse(json.dumps({"check": section}))
+
+    def refused(self, message: str, path: tuple[str, ...], *values: object, drop: bool = True) -> None:
+        for value in (*values, *((...,) if drop else ())):
+            with self.subTest(path=path, value=value):
+                section = json.loads(VERSION_2)
+                entry = section
+                for key in path[:-1]:
+                    entry = entry[key]
+                if value is ...:
+                    del entry[path[-1]]
+                else:
+                    entry[path[-1]] = value
+                with self.assertRaises(check_plan.CheckError) as raised:
+                    self.parse(section)
+                self.assertIn(message, str(raised.exception))
+
+    def test_the_example_carries_its_version_budgets_and_tests(self) -> None:
+        declaration = self.parse(json.loads(VERSION_2))
+        self.assertEqual(declaration.version, 2)
+        self.assertEqual((declaration.budgets.fast, declaration.budgets.full), (120, 900))
+        self.assertEqual(declaration.tests.max_files, 10)
+        self.assertEqual(
+            [(kind.name, kind.files, kind.run, kind.dir) for kind in declaration.tests.kinds],
+            [("unit", ("apps/web/**/*.test.ts",), "pnpm exec vitest run --maxWorkers=2 {files}", "apps/web"),
+             ("db", ("apps/api/**/*.db.test.ts",), "pnpm test:db -- {files}", ".")],
+        )
+        self.assertEqual([(step.name, step.slow, step.ci) for step in declaration.steps],
+                         [("web", False, False), ("db", True, False), ("db-perf", False, True)])
+
+    def test_version_1_has_no_budgets_tests_or_ci(self) -> None:
+        declaration = self.parse({"version": 1, "steps": {"web": {"run": "true", "inputs": ["."]}}})
+        self.assertEqual((declaration.version, declaration.budgets, declaration.tests), (1, None, None))
+        self.assertFalse(declaration.steps[0].ci)
+
+    def test_version_1_refuses_the_keys_of_version_2(self) -> None:
+        example = json.loads(VERSION_2)
+        step = {"run": "true", "inputs": ["."]}
+        for key, extra in (("check.budgets", {"budgets": example["budgets"]}),
+                           ("check.tests", {"tests": example["tests"]}),
+                           ("check.steps.web.ci", {"steps": {"web": {**step, "ci": False}}})):
+            with self.subTest(key=key):
+                with self.assertRaises(check_plan.CheckError) as raised:
+                    self.parse({"version": 1, "steps": {"web": step}, **extra})
+                self.assertIn(f"{key} needs check.version 2", str(raised.exception))
+
+    def test_malformed_budgets_are_refused(self) -> None:
+        self.refused("check.budgets must be an object", ("budgets",), 120, [120, 900], None)
+        for key in ("fast", "full"):
+            self.refused(f"check.budgets.{key} must be a positive number", ("budgets", key),
+                         0, -1, "120", True, None, float("inf"), float("nan"))
+        self.refused("check.budgets has unknown keys: slow", ("budgets", "slow"), 1, drop=False)
+
+    def test_malformed_tests_are_refused(self) -> None:
+        self.refused("check.tests must be an object", ("tests",), [], "vitest", None)
+        self.refused("check.tests.max_files must be a whole number at or above 1", ("tests", "max_files"),
+                     0, -1, 1.5, True, "10", None)
+        self.refused("check.tests.kinds must be an object with at least one kind", ("tests", "kinds"), {}, [], None)
+        self.refused("check.tests has unknown keys: max", ("tests", "max"), 1, drop=False)
+
+    def test_malformed_kinds_are_refused(self) -> None:
+        unit = ("tests", "kinds", "unit")
+        self.refused("check.tests.kinds.unit must be an object", unit, "pnpm test", None, drop=False)
+        self.refused("check.tests.kinds.unit.files must be a ", (*unit, "files"),
+                     [], "a.ts", [""], ["  "], [1], None)
+        self.refused("check.tests.kinds.unit.run must be a command with {files} exactly once", (*unit, "run"),
+                     "", "pnpm test", "pnpm test {files} {files}", ["pnpm", "{files}"], None)
+        self.refused("check.tests.kinds.unit.dir must be a relative path", (*unit, "dir"),
+                     "/apps/web", "..", "../web", "apps/../../web", "", " ", 3, None, drop=False)
+        self.refused("check.tests.kinds.unit has unknown keys: cwd", (*unit, "cwd"), "apps", drop=False)
+
+    def test_malformed_ci_is_refused(self) -> None:
+        self.refused("check.steps.db-perf.ci must be true or false", ("steps", "db-perf", "ci"),
+                     "yes", 1, None, drop=False)
+        self.refused("check.steps.db.ci and check.steps.db.slow cannot both be true", ("steps", "db", "ci"),
+                     True, drop=False)
+
+
+class DeclaredVersionTests(CheckFixture):
+    def committed(self, text: str | None) -> str:
+        if text is None:
+            (self.work / "bkf.json").unlink()
+        else:
+            self.write(self.work, "bkf.json", text)
+        self.commit(self.work)
+        return self.git(self.work, "rev-parse", "HEAD")
+
+    def test_both_read_the_version_of_a_valid_declaration(self) -> None:
+        first = self.git(self.work, "rev-parse", "HEAD")
+        second = self.committed(json.dumps({"check": json.loads(VERSION_2)}))
+        self.assertEqual(check_plan.version_of(self.work), 2)
+        self.assertEqual(check_plan.declared_at(self.work, first).version, 1)
+        self.assertEqual(check_plan.declared_at(self.work, second).version, 2)
+        self.declare(self.work)
+        self.assertEqual(check_plan.version_of(self.work), 1)
+        self.assertEqual(check_plan.declared_at(self.work, second).version, 2)
+
+    def test_both_return_none_without_a_section_or_with_it_off(self) -> None:
+        for text in ('{"check": {"off": "no steps yet"}}', "{}", None):
+            with self.subTest(text=text):
+                tree = self.committed(text)
+                self.assertIsNone(check_plan.version_of(self.work))
+                self.assertIsNone(check_plan.declared_at(self.work, tree))
+
+    def test_both_refuse_an_invalid_declaration(self) -> None:
+        for text in ('{"check": {"version": 3}}', '{"check": {"version": 2, "steps": {}}}', "not json"):
+            with self.subTest(text=text):
+                tree = self.committed(text)
+                with self.assertRaises(check_plan.CheckError):
+                    check_plan.version_of(self.work)
+                with self.assertRaises(check_plan.CheckError):
+                    check_plan.declared_at(self.work, tree)
+
+    def test_a_working_copy_that_is_not_utf_8_is_refused(self) -> None:
+        (self.work / "bkf.json").write_bytes(b"\xff")
+        with self.assertRaises(check_plan.CheckError):
+            check_plan.version_of(self.work)
+
+    def test_a_target_with_a_declaration_this_bkf_refuses_proves_nothing_unchanged(self) -> None:
+        self.write(self.repo, "bkf.json", '{"check": {"version": 3}}')
+        self.commit(self.repo)
+        self.git(self.work, "merge", "-q", "main")
+        self.declare(self.work)
+        self.commit(self.work)
+        code, ran, output = self.check()
+        self.assertEqual((code, ran), (0, ["app", "backend", "style"]), output)
+
+
+class CiStepTests(CheckFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        self.section.update(version=2, budgets={"fast": 120, "full": 900},
+                            tests={"max_files": 10, "kinds": {"unit": {"files": ["app/*"], "run": "true {files}"}}})
+        self.steps["perf"] = {**self.step("perf", ["app"]), "ci": True}
+        self.declare(self.repo)
+        self.commit(self.repo)
+        self.git(self.work, "merge", "-q", "main")
+        self.write(self.work, "app/file.txt", "two")
+
+    def test_a_bare_check_and_a_fast_one_leave_it_out(self) -> None:
+        for arguments in ((), ("--fast",)):
+            with self.subTest(arguments=arguments):
+                code, ran, output = self.check(*arguments)
+                self.assertEqual(code, 0)
+                self.assertNotIn("perf", ran)
+                self.assertIn("left out   perf: CI runs it", output)
+
+    def test_all_runs_it(self) -> None:
+        self.assertIn("perf", self.check("--all")[1])
+
+    def test_naming_it_runs_it(self) -> None:
+        self.assertEqual(self.check("perf")[:2], (0, ["perf"]))
+
+    def test_one_whose_program_is_missing_does_not_count_as_skipped(self) -> None:
+        self.steps["perf"]["requires"] = "bkf-no-such-program"
+        self.declare(self.work)
+        output = self.check("--list")[2]
+        self.assertIn("left out   perf: CI runs it", output)
+        self.assertNotIn("SKIPPED", output)
+
+
 class FastTests(CheckFixture):
     def setUp(self) -> None:
         super().setUp()
         self.seen = self.root / "seen"
         self.listed = self.root / "listed"
+        self.plain = self.root / "plain"
         self.section["steps"]["probe"] = {
             "run": f"echo probe >> '{self.ran}'; printf '%s\\n' \"${{BKF_CHANGED-unset}}\" > '{self.seen}'; "
                    f"if [ -n \"${{BKF_CHANGED+x}}\" ]; then cp \"$BKF_CHANGED\" '{self.listed}'; fi",
             "inputs": ["app"],
+            "changed": True,
         }
+        self.section["steps"]["app"] = self.step("app", ["app", "shared"], f"; echo \"${{BKF_CHANGED-unset}}\" > '{self.plain}'")
         self.declare(self.work)
         self.write(self.work, "app/file.txt", "two")
 
@@ -924,14 +1122,39 @@ class FastTests(CheckFixture):
         self.assertEqual(self.seen.read_text().strip(), "unset")
         self.assertFalse(self.listed.exists())
 
+    def test_only_a_step_that_declares_changed_gets_the_variable(self) -> None:
+        self.check("--fast")
+        self.assertTrue(self.listed.exists())
+        self.assertEqual(self.plain.read_text().strip(), "unset")
+
     def test_the_listed_file_holds_the_changed_paths(self) -> None:
         self.write(self.work, "app/new.txt", "new")
         self.check("--fast")
         self.assertEqual(set(self.listed.read_text().split()), {"app/file.txt", "app/new.txt", "bkf.json"})
 
-    def test_a_fast_pass_does_not_skip_the_step_in_a_full_run(self) -> None:
+    def test_a_fast_pass_counts_for_a_later_full_run(self) -> None:
+        self.assertIn("app", self.check("--fast")[1])
+        code, ran, output = self.check()
+        self.assertEqual(code, 0)
+        self.assertNotIn("app", ran)
+        self.assertIn("passed     app: on this content", output)
+
+    def test_a_fast_pass_of_a_changed_step_does_not_count_for_a_full_run(self) -> None:
         self.assertIn("probe", self.check("--fast")[1])
         self.assertIn("probe", self.check()[1])
+
+    def test_an_edit_outside_the_inputs_of_a_step_keeps_its_fast_pass(self) -> None:
+        self.check("--fast")
+        self.write(self.work, "backend/file.txt", "two")
+        _, ran, output = self.check("--fast")
+        self.assertNotIn("app", ran)
+        self.assertIn("passed     app: on this content", output)
+
+    def test_a_changed_step_runs_again_when_the_changed_list_changes(self) -> None:
+        self.check("--fast")
+        self.write(self.work, "docs/file.txt", "two")
+        self.assertEqual(self.check("--fast")[:2], (0, ["probe"]))
+        self.assertIn("docs/file.txt", self.listed.read_text().split())
 
     def test_a_full_pass_counts_for_a_later_fast_run(self) -> None:
         self.assertIn("probe", self.check()[1])
@@ -940,6 +1163,23 @@ class FastTests(CheckFixture):
     def test_a_fast_pass_counts_for_a_later_fast_run(self) -> None:
         self.assertIn("probe", self.check("--fast")[1])
         self.assertNotIn("probe", self.check("--fast")[1])
+
+    def test_a_full_failure_voids_the_fast_pass_of_a_changed_step(self) -> None:
+        outside = self.root / "outside"
+        outside.touch()
+        self.section["steps"]["probe"]["run"] += f"; [ -e '{outside}' ]"
+        self.declare(self.work)
+        self.assertEqual(self.check("--fast")[0], 0)
+        outside.unlink()
+        self.assertEqual(self.check("--all")[0], 1)
+        self.assertIn("probe", self.check("--fast")[1])
+
+    def test_changed_must_be_true_or_false(self) -> None:
+        self.section["steps"]["probe"]["changed"] = "yes"
+        self.declare(self.work)
+        code, ran, output = self.check()
+        self.assertEqual((code, ran), (2, []))
+        self.assertIn("steps.probe.changed", output)
 
     def test_fast_is_refused_with_all_or_commit(self) -> None:
         self.assertEqual(self.check("--fast", "--all")[0], 2)

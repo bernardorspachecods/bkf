@@ -51,6 +51,36 @@ cannot be off.
   checkouts never share a fixed port; bkf never picks, frees or kills anything on a
   port. Read from the working copy, like `check`. Owned by [the commands](/bkf/tooling/commands.md#bkf-open).
 
+## Check version 2
+
+`check.version` is 1 or 2, and `bkf validate` accepts both. Version 2 has every key of
+version 1, requires `budgets` and `tests`, and allows `ci` on a step.
+
+- `budgets`: required; `{"fast": S, "full": S}`, both required positive numbers of seconds. bkf has no default: the
+  repository chooses.
+- `tests`: required; `{"max_files": N, "kinds": {NAME: KIND}}`. `max_files` is a whole
+  number at or above 1, and `kinds` holds at least one kind. A kind is:
+  - `files`: required; a non-empty list of globs matched against paths from the
+    repository root: `**` is any number of folders (so `a/**/*.ts` matches `a/x.ts`),
+    `*` stays inside one folder, `?` is one character.
+  - `run`: required; a command that holds `{files}` exactly once.
+  - `dir`: the folder the command runs in, a relative path inside the repository;
+    default the root.
+- `ci` on a step: `true` or `false`, default `false`. A `ci` step runs only with
+  `bkf check --all` or by name. `ci` and `slow` cannot both be true.
+
+```json
+{"version": 2, "budgets": {"fast": 120, "full": 900},
+ "tests": {"max_files": 10, "kinds": {
+   "unit": {"files": ["apps/web/**/*.test.ts"], "dir": "apps/web", "run": "pnpm exec vitest run --maxWorkers=2 {files}"},
+   "db": {"files": ["apps/api/**/*.db.test.ts"], "run": "pnpm test:db -- {files}"}}},
+ "steps": {"web": {"run": "pnpm --filter web test", "inputs": ["apps/web"]},
+           "db": {"run": "pnpm test:db", "inputs": ["apps/api"], "slow": true},
+           "db-perf": {"run": "pnpm test:db-perf", "inputs": ["apps/api"], "ci": true}}}
+```
+
+The example is the value of `check`.
+
 ## Check step weight
 
 A `check` step says what it costs, so `bkf check` can run steps together without
@@ -72,6 +102,14 @@ steps, and what a waiting step does, are in [bkf check](/bkf/tooling/commands.md
 With a machine broker configured, it decides the cores: `BKF_CORES` is what it grants, and a step's `cores`
 and `memory_gib` are what bkf asks it for. The protocol, how the broker is found and the fallback to the
 slots are in [Machine broker](/bkf/tooling/commands.md#bkf-check).
+
+## Check step changed files
+
+`changed`: `true` or `false`, default `false`. It is for a step that does less work
+in `bkf check --fast` by reading which files changed: only such a step gets
+`BKF_CHANGED` there, the path of a file that lists, one per line, what differs from
+where the branch left its target. Its `--fast` pass depends on that list, as [bkf
+check](/bkf/tooling/commands.md#bkf-check) says.
 
 ## Changing it
 

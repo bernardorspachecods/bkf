@@ -251,6 +251,28 @@ class HooksTest(unittest.TestCase):
     def test_the_task_group_is_retired_from_the_group_choices(self) -> None:
         self.assertNotIn("task", bkf_hooks.HOOK_NAMES)
 
+    def test_full_install_removes_the_retired_place_entry(self) -> None:
+        owned = {"type": "command", "command": f"{self.command} hooks run place"}
+        mine = {"type": "command", "command": "echo mine"}
+        settings = self.home / ".claude" / "settings.json"
+        settings.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [owned]}, {"matcher": "Bash", "hooks": [mine]}]}}))
+        run("install", "--write", "--only", "guard", "--home", self.home)
+        self.assertIn("hooks run place", settings.read_text(encoding="utf-8"))
+        code, output = run("install", "--write", "--home", self.home)
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("hooks run place", settings.read_text(encoding="utf-8"))
+        self.assertIn({"matcher": "Bash", "hooks": [mine]}, self.config(".claude", "settings.json")["hooks"]["PreToolUse"])
+        code, output = run("status", "--home", self.home)
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("hooks run place", output)
+
+    def test_a_session_that_still_has_the_place_hook_gets_a_silent_success(self) -> None:
+        call = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "pnpm test"}})
+        errors = io.StringIO()
+        with patch("sys.stdin", io.StringIO(call)), contextlib.redirect_stderr(errors):
+            code, output = run("run", "place", "--home", self.home)
+        self.assertEqual((code, output, errors.getvalue()), (0, "", ""))
+
     def test_merge_hook_registers_its_events_for_both_tools(self) -> None:
         code, _ = run("install", "--write", "--only", "merge", "--home", self.home)
         self.assertEqual(code, 0)

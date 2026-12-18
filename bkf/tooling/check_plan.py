@@ -19,7 +19,7 @@ from bkf_common import DECLARATION_NAME
 from unit_diffbase import snapshot_tree
 
 SECTION = "check"
-SECTION_VERSION = 1
+SECTION_VERSIONS = (1, 2)
 OWN_PREFIX = "bkf-"
 DEFAULT_TIMEOUT = 1800
 TOOLS_TIMEOUT = 60
@@ -28,7 +28,11 @@ WHOLE_REPOSITORY = "."
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 FAST = "fast"
 SECTION_KEYS = {"version", "tools", "ignore", "steps"}
-STEP_KEYS = {"run", "inputs", "slow", "commit", "requires", "timeout", "cores", "memory_gib", "lock"}
+VERSION_2_SECTION_KEYS = {"budgets", "tests"}
+STEP_KEYS = {"run", "inputs", "slow", "commit", "requires", "timeout", "cores", "memory_gib", "lock",
+             "changed"}
+VERSION_2_STEP_KEYS = {"ci"}
+FILES_PLACEHOLDER = "{files}"
 
 
 class CheckError(Exception):
@@ -48,6 +52,28 @@ class Step:
     cores: tuple[int, int] = (1, 1)
     memory_gib: int = 0
     lock: str | None = None
+    changed: bool = False
+    ci: bool = False
+
+
+@dataclasses.dataclass(frozen=True)
+class Budgets:
+    fast: float
+    full: float
+
+
+@dataclasses.dataclass(frozen=True)
+class Kind:
+    name: str
+    files: tuple[str, ...]
+    run: str
+    dir: str
+
+
+@dataclasses.dataclass(frozen=True)
+class Tests:
+    max_files: int
+    kinds: tuple[Kind, ...]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -55,6 +81,9 @@ class Declaration:
     steps: tuple[Step, ...]
     ignore: tuple[str, ...] = ()
     tools: tuple[str, ...] = ()
+    version: int = 1
+    budgets: Budgets | None = None
+    tests: Tests | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -116,6 +145,66 @@ def _whole(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _seconds(value: Any) -> bool:
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and 0 < value < float("inf")
+
+
+def _versioned(entry: dict[str, Any], keys: set[str], added: set[str], version: int, where: str) -> None:
+    if version == 1:
+        early = sorted(added & set(entry))
+        if early:
+            raise CheckError(f"{DECLARATION_NAME}: {', '.join(f'{where}.{key}' for key in early)} needs "
+                             f"{SECTION}.version 2")
+    _known(entry, keys | added, where)
+
+
+def _object(value: Any, where: str, keys: set[str]) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise CheckError(f"{DECLARATION_NAME}: {where} must be an object")
+    _known(value, keys, where)
+    return value
+
+
+def _budgets(value: Any) -> Budgets:
+    where = f"{SECTION}.budgets"
+    entry = _object(value, where, {"fast", "full"})
+    for key in ("fast", "full"):
+        if not _seconds(entry.get(key)):
+            raise CheckError(f"{DECLARATION_NAME}: {where}.{key} must be a positive number of seconds")
+    return Budgets(entry["fast"], entry["full"])
+
+
+def _folder(value: Any, where: str) -> str:
+    folder = posixpath.normpath(value) if isinstance(value, str) and value.strip() else ""
+    if not folder or folder.startswith("/") or folder == ".." or folder.startswith("../"):
+        raise CheckError(f"{DECLARATION_NAME}: {where} must be a relative path to a folder inside the repository")
+    return folder
+
+
+def _kind(name: str, value: Any) -> Kind:
+    where = f"{SECTION}.tests.kinds.{name}"
+    entry = _object(value, where, {"files", "run", "dir"})
+    files = _strings(entry.get("files"), f"{where}.files")
+    if not files:
+        raise CheckError(f"{DECLARATION_NAME}: {where}.files must be a non-empty list of non-empty strings")
+    run = entry.get("run")
+    if not isinstance(run, str) or run.count(FILES_PLACEHOLDER) != 1:
+        raise CheckError(f"{DECLARATION_NAME}: {where}.run must be a command with {FILES_PLACEHOLDER} exactly once")
+    return Kind(name, files, run, _folder(entry.get("dir", WHOLE_REPOSITORY), f"{where}.dir"))
+
+
+def _tests(value: Any) -> Tests:
+    where = f"{SECTION}.tests"
+    entry = _object(value, where, {"max_files", "kinds"})
+    max_files = entry.get("max_files")
+    if not _whole(max_files) or max_files < 1:
+        raise CheckError(f"{DECLARATION_NAME}: {where}.max_files must be a whole number at or above 1")
+    kinds = entry.get("kinds")
+    if not isinstance(kinds, dict) or not kinds:
+        raise CheckError(f"{DECLARATION_NAME}: {where}.kinds must be an object with at least one kind")
+    return Tests(max_files, tuple(_kind(name, kind) for name, kind in kinds.items()))
+
+
 def _cores(entry: dict[str, Any], where: str) -> tuple[int, int]:
     value = entry.get("cores", [1, 1])
     if not isinstance(value, list) or len(value) != 2 or not all(_whole(item) for item in value) or not 1 <= value[0] <= value[1]:
@@ -123,11 +212,11 @@ def _cores(entry: dict[str, Any], where: str) -> tuple[int, int]:
     return value[0], value[1]
 
 
-def _step(name: str, entry: Any) -> Step:
+def _step(name: str, entry: Any, version: int) -> Step:
     where = f"{SECTION}.steps.{name}"
     if not isinstance(entry, dict):
         raise CheckError(f"{DECLARATION_NAME}: {where} must be an object")
-    _known(entry, STEP_KEYS, where)
+    _versioned(entry, STEP_KEYS, VERSION_2_STEP_KEYS, version, where)
     if name.startswith(OWN_PREFIX):
         raise CheckError(f"{DECLARATION_NAME}: {where}: names that start with {OWN_PREFIX} are the steps bkf adds itself")
     run = entry.get("run")
@@ -140,7 +229,7 @@ def _step(name: str, entry: Any) -> Step:
     if requires is not None and (not isinstance(requires, str) or not requires.strip()):
         raise CheckError(f"{DECLARATION_NAME}: {where}.requires must name one program")
     timeout = entry.get("timeout", DEFAULT_TIMEOUT)
-    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout < float("inf"):
+    if not _seconds(timeout):
         raise CheckError(f"{DECLARATION_NAME}: {where}.timeout must be a number of seconds")
     cores = _cores(entry, where)
     memory_gib = entry.get("memory_gib", 0)
@@ -149,8 +238,12 @@ def _step(name: str, entry: Any) -> Step:
     lock = entry.get("lock")
     if lock is not None and (not isinstance(lock, str) or not lock.strip()):
         raise CheckError(f"{DECLARATION_NAME}: {where}.lock must be a non-empty name")
-    return Step(name, run, inputs, _flag(entry, "slow", where), _flag(entry, "commit", where), requires, timeout,
-                cores=cores, memory_gib=memory_gib, lock=lock)
+    slow, ci = _flag(entry, "slow", where), _flag(entry, "ci", where)
+    if slow and ci:
+        raise CheckError(f"{DECLARATION_NAME}: {where}.ci and {where}.slow cannot both be true: keep ci for a step only "
+                         "CI runs, or slow for one a full bkf check runs")
+    return Step(name, run, inputs, slow, _flag(entry, "commit", where), requires, timeout,
+                cores=cores, memory_gib=memory_gib, lock=lock, changed=_flag(entry, "changed", where), ci=ci)
 
 
 def parse(text: str) -> Declaration | None:
@@ -168,16 +261,20 @@ def parse(text: str) -> Declaration | None:
         return None
     if not isinstance(section, dict):
         raise CheckError(f"{DECLARATION_NAME}: {SECTION} must be an object")
-    if section.get("version") != SECTION_VERSION:
-        raise CheckError(f"{DECLARATION_NAME}: {SECTION}.version must be {SECTION_VERSION}")
-    _known(section, SECTION_KEYS, SECTION)
+    version = section.get("version")
+    if not _whole(version) or version not in SECTION_VERSIONS:
+        raise CheckError(f"{DECLARATION_NAME}: {SECTION}.version must be {' or '.join(map(str, SECTION_VERSIONS))}")
+    _versioned(section, SECTION_KEYS, VERSION_2_SECTION_KEYS, version, SECTION)
     steps = section.get("steps")
     if not isinstance(steps, dict) or not steps:
         raise CheckError(f"{DECLARATION_NAME}: {SECTION}.steps must name at least one step")
     return Declaration(
-        tuple(_step(name, entry) for name, entry in steps.items()),
+        tuple(_step(name, entry, version) for name, entry in steps.items()),
         _paths(section.get("ignore", []), f"{SECTION}.ignore", whole=False),
         _strings(section.get("tools", []), f"{SECTION}.tools"),
+        version,
+        None if version == 1 else _budgets(section.get("budgets")),
+        None if version == 1 else _tests(section.get("tests")),
     )
 
 
@@ -186,16 +283,20 @@ def declared(root: Path) -> Declaration | None:
         text = (root / DECLARATION_NAME).read_text(encoding="utf-8")
     except FileNotFoundError:
         return None
+    except UnicodeDecodeError as error:
+        raise CheckError(f"{DECLARATION_NAME} is not UTF-8: {error}") from None
     return parse(text)
 
 
-def _declared_at(root: Path, tree: str) -> Declaration | None:
+def declared_at(root: Path, tree: str) -> Declaration | None:
     if not _git(root, "ls-tree", tree, "--", DECLARATION_NAME).strip():
         return None
-    try:
-        return parse(_git(root, "show", f"{tree}:{DECLARATION_NAME}"))
-    except CheckError:
-        return None
+    return parse(_git(root, "show", f"{tree}:{DECLARATION_NAME}"))
+
+
+def version_of(root: Path) -> int | None:
+    declaration = declared(root)
+    return None if declaration is None else declaration.version
 
 
 @contextmanager
@@ -322,7 +423,10 @@ def build(root: Path, declaration: Declaration, target: str | None = None, fast:
     commits = _baseline_commits(root, target)
     unclaimed_since = [_unclaimed(root, commit, tree, declaration) for _, commit in commits]
     for (label, commit), unclaimed in zip(commits, unclaimed_since):
-        before = _declared_at(root, commit)
+        try:
+            before = declared_at(root, commit)
+        except CheckError:
+            continue
         if unclaimed or before is None or before.tools != declaration.tools:
             continue
         same = tuple(step for step in declaration.steps if step in before.steps)
@@ -330,7 +434,8 @@ def build(root: Path, declaration: Declaration, target: str | None = None, fast:
             if value == current[name]:
                 unchanged.setdefault(name, label)
     nothing_unchanged_for = unclaimed_since[0] if unclaimed_since and all(unclaimed_since) else ()
-    changed = _changed_since_base(root, target, tree) if fast else ()
+    listed = any(step.changed for step in declaration.steps)
+    changed = _changed_since_base(root, target, tree) if listed else ()
     return Plan(root, declaration, tree, current, unchanged, nothing_unchanged_for,
                 _fingerprint_undeclared(root, tree, declaration), _tool_versions(root, declaration.tools),
                 fast=fast, changed=changed)
@@ -338,7 +443,7 @@ def build(root: Path, declaration: Declaration, target: str | None = None, fast:
 
 def key_of(plan: Plan, step: Step, fast: bool = False) -> str:
     parts = (step.name, step.run, plan.fingerprints[step.name], plan.undeclared, plan.tools)
-    if fast:
+    if fast and step.changed:
         parts = (*parts, FAST, _hashed("\n".join(plan.changed)))
     return hashlib.sha256("\0".join(parts).encode()).hexdigest()
 

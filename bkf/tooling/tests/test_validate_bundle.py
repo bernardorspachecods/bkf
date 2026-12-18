@@ -53,6 +53,16 @@ class DeclarationTests(unittest.TestCase):
     def test_a_complete_declaration_has_no_findings(self) -> None:
         self.assertEqual(findings(json.dumps(complete())), [])
 
+    def test_a_check_section_of_version_2_has_no_findings(self) -> None:
+        content = complete()
+        content["check"] = {
+            "version": 2,
+            "budgets": {"fast": 120, "full": 900},
+            "tests": {"max_files": 10, "kinds": {"unit": {"files": ["app/**/*.test.ts"], "run": "pnpm test {files}"}}},
+            "steps": {"perf": {"run": "pnpm perf", "inputs": ["app"], "ci": True}},
+        }
+        self.assertEqual(findings(json.dumps(content)), [])
+
     def test_each_missing_section_is_one_error_saying_what_to_add(self) -> None:
         content = complete()
         del content["worktree"]

@@ -87,7 +87,9 @@ def build_parser() -> argparse.ArgumentParser:
         description="Run the checks this work needs: the steps of bkf.json whose inputs changed and that have not "
                     "already passed on the same content, and the security checks every repository gets. Run it without options when the work is finished.",
     )
-    parser.add_argument("steps", nargs="*", metavar="STEP", help="run only these steps, also when they already passed")
+    parser.add_argument("steps", nargs="*", metavar="STEP", help="run only these steps")
+    parser.add_argument("--again", action="store_true",
+                        help="run the named steps also when they already passed or are unchanged")
     parser.add_argument("--fast", action="store_true", help="leave the slow steps out, for a check in the middle of the work")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--commit", action="store_true", help="only the steps marked for the commit (the pre-commit hook runs it)")
@@ -130,7 +132,7 @@ def choose(plan: Plan, store: Store, args: argparse.Namespace) -> tuple[list[Ste
             continue
         if args.commit and not step.commit:
             continue
-        forced = args.all or bool(args.steps)
+        forced = args.all or args.again
         age = None if forced else store.proof_age(check_plan.key_of(plan, step))
         if age is None and plan.fast:
             age = store.proof_age(check_plan.key_of(plan, step, fast=True))
@@ -140,6 +142,8 @@ def choose(plan: Plan, store: Store, args: argparse.Namespace) -> tuple[list[Ste
             notes.append(f"passed     {step.name}: on this content, {ago(age)}")
         elif args.fast and step.slow:
             notes.append(f"left out   {step.name}: slow, bkf check runs it")
+        elif step.ci and not (args.all or args.steps):
+            notes.append(f"left out   {step.name}: CI runs it")
         elif check_plan.missing_program(step):
             notes.append(f"SKIPPED    {step.name}: {step.requires} is not installed")
             skipped.append(step.name)
@@ -158,7 +162,7 @@ def _release(store: Store, claim: Claim) -> None:
 
 def _start(root: Path, step: Step, log: Path, claim: Claim, changed: Path | None, waited: float) -> Running:
     environ = {name: value for name, value in os.environ.items() if name != CHANGED_VARIABLE}
-    if changed is not None:
+    if changed is not None and step.changed:
         environ[CHANGED_VARIABLE] = str(changed)
     environ.update(claim.env)
     environ[CORES_VARIABLE] = str(claim.cores)
@@ -315,7 +319,8 @@ def _settle(plan: Plan, store: Store, result: Result) -> Result:
         else:
             store.prove(check_plan.key_of(plan, result.step, fast=plan.fast))
     elif result.status != PASSED:
-        store.forget(check_plan.key_of(plan, result.step, fast=plan.fast))
+        for fast in (False, True):
+            store.forget(check_plan.key_of(plan, result.step, fast=fast))
     store.record({"at": int(time.time()), "step": result.step.name, "seconds": round(result.seconds, 1),
                   "status": result.status, "waited": round(result.waited, 1), "cores": result.cores})
     print(f"{'ok' if result.status == PASSED else 'FAILED':<10} {result.step.name} "
@@ -445,6 +450,9 @@ def main(argv: list[str] | None = None, directory: str | Path | None = None, lan
     args = build_parser().parse_args(argv)
     if args.steps and (args.fast or args.commit or args.all):
         print("bkf check: name steps, or pass --fast, --commit or --all, not both", file=sys.stderr)
+        return EXIT_REFUSED
+    if args.again and not args.steps:
+        print("bkf check: --again runs named steps once more, so name the steps, or pass --all for every step", file=sys.stderr)
         return EXIT_REFUSED
     if args.fast and (args.commit or args.all):
         print("bkf check: --fast runs some steps with less work, so it cannot be combined with --commit or --all", file=sys.stderr)

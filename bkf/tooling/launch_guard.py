@@ -5,6 +5,7 @@ import os
 import re
 import shlex
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 from agent_modes import _without_heredoc_bodies, expansions
@@ -143,20 +144,25 @@ def program(words: list[str]) -> tuple[str, list[str]] | None:
     return None
 
 
+def shell_strings(words: list[str]) -> Iterator[str]:
+    for position, word in enumerate(words):
+        code = None
+        if SHELL_CODE_FLAG.fullmatch(word) and position + 1 < len(words) and any(os.path.basename(w) in SHELLS for w in words[:position]):
+            code = words[position + 1]
+        elif word == "eval" and position + 1 < len(words):
+            code = " ".join(words[position + 1:])
+        if code:
+            yield code
+
+
 def _expand_shell_strings(segments: list[tuple[list[str], str]]) -> list[tuple[list[str], str]]:
     expanded = list(segments)
     for words, outer in segments:
-        for position, word in enumerate(words):
-            code = None
-            if SHELL_CODE_FLAG.fullmatch(word) and position + 1 < len(words) and any(os.path.basename(w) in SHELLS for w in words[:position]):
-                code = words[position + 1]
-            elif word == "eval" and position + 1 < len(words):
-                code = " ".join(words[position + 1:])
-            if code:
-                inner = _segments(code)
-                if outer == "&" and inner:
-                    inner[-1] = (inner[-1][0], "&")
-                expanded.extend(inner)
+        for code in shell_strings(words):
+            inner = _segments(code)
+            if outer == "&" and inner:
+                inner[-1] = (inner[-1][0], "&")
+            expanded.extend(inner)
     return expanded
 
 

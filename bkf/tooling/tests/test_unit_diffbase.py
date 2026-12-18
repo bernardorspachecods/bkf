@@ -15,6 +15,7 @@ class DiffBaseTests(unittest.TestCase):
         self.root = Path(self.temp_dir.name)
         self.checkout = self.root / "checkout"
         self.checkout.mkdir()
+        self.use_temporary_folder_no_other_process_writes_to()
         self.git_env = os.environ.copy()
         self.git_env["GIT_CONFIG_NOSYSTEM"] = "1"
         self.git_env["GIT_CONFIG_GLOBAL"] = os.devnull
@@ -28,6 +29,13 @@ class DiffBaseTests(unittest.TestCase):
         (self.checkout / "deleted.txt").write_text("delete me\n")
         self.git("add", ".")
         self.git("commit", "-qm", "initial")
+
+    def use_temporary_folder_no_other_process_writes_to(self):
+        folder = self.root / "tmp"
+        folder.mkdir()
+        redirected = patch.object(tempfile, "tempdir", str(folder))
+        redirected.start()
+        self.addCleanup(redirected.stop)
 
     def tearDown(self):
         self.environment_patch.stop()

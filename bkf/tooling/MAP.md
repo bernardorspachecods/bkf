@@ -68,13 +68,13 @@ To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bk
 - [updates.py](/bkf/tooling/updates.py) — Open it when changing format update selection.
 - [hook_events.py](/bkf/tooling/hook_events.py) — Open it when changing hook event handling.
 - [pane_state.py](/bkf/tooling/pane_state.py) — Open to change what the `pane` hook records per tmux pane (agent pid, dialog open) for `bkf send`.
-- [place_hook.py](/bkf/tooling/place_hook.py) — Open to change which Bash calls the `place` hook rewrites into a homelab place.
 - [comments_fix.py](/bkf/tooling/comments_fix.py) — Open it when changing `bkf comments --fix` behavior.
 - [merge_hook.py](/bkf/tooling/merge_hook.py) — Handles the `merge` hook: renews the merge lease on each prompt, stop and tool use; open it when a queued branch's lease lapses.
 - [comments_hook.py](/bkf/tooling/comments_hook.py) — Open it when changing comments hook enforcement.
 - [session_number.py](/bkf/tooling/session_number.py) — Open it when changing session naming.
 - [merge_guard.py](/bkf/tooling/merge_guard.py) — Keeps delegated agents and Antigravity subagents out of the merge queue; open it when a call is wrongly denied or allowed.
 - [background_limit.py](/bkf/tooling/background_limit.py) — Open it when a command is wrongly denied or let through for lacking a time limit or for backgrounding with `&`, or a stop is wrongly blocked.
+- [verify_guard.py](/bkf/tooling/verify_guard.py) — Open it when a command is wrongly denied or let through as waiting by polling (a long `sleep`, a loop on the load average).
 - [bkf_hooks.py](/bkf/tooling/bkf_hooks.py) — Open it when registering hooks or changing hook installation.
 - [context_hook.py](/bkf/tooling/context_hook.py) — Open it when changing context compaction reminders.
 - [mission_hook.py](/bkf/tooling/mission_hook.py) — Open it when changing mission reminders.

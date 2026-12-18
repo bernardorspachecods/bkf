@@ -18,13 +18,14 @@ import context_hook
 
 
 SCRIPT_NAME = "mode.py"
-HOOK_NAMES = ("modes", "orient", "check", "log", "rules", "guard", "audit", "tabname", "context", "comments", "merge", "pane", "place")
+HOOK_NAMES = ("modes", "orient", "check", "log", "rules", "guard", "audit", "tabname", "context", "comments", "merge", "pane")
 EDIT_TOOLS = "Edit|Write|NotebookEdit|MultiEdit|apply_patch"
 AGY_HOOK_NAME = "bkf"
 AGY_GROUPED_EVENTS = frozenset({"PreToolUse", "PostToolUse"})
 AGY_EDIT_TOOLS = "edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content"
 AGY_GUARD_TOOLS = "read_file|view_file|run_command"
 RETIRED_TASK = re.compile(r"(^|/)bkf hooks run task$")
+RETIRED_PLACE = re.compile(r"(^|/)bkf hooks run place$")
 TIMEOUT = 10
 RULES_LIMIT = 4000
 INTERACTIVE_PREFIX = "[interactive] "
@@ -126,7 +127,6 @@ def registrations(home: Path, only: str | None) -> list[Registration]:
     pane_owner = re.compile(r"(^|/)bkf hooks run pane$")
     for event in ("SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "Notification", "SessionEnd"):
         wanted.append(Registration("pane", event, None, pane, pane_owner, claude_only=True))
-    wanted.append(Registration("place", "PreToolUse", "Bash", f"{bkf_command(home)} hooks run place", re.compile(r"(^|/)bkf hooks run place$"), claude_only=True))
 
     bkf = bkf_command(home)
     wanted += [
@@ -235,7 +235,7 @@ def _remove_stale_entries(config: dict, target: Target, wanted: list[Registratio
         return False
     owners = [item.owns for item in wanted]
     if only is None:
-        owners.append(RETIRED_TASK)
+        owners += [RETIRED_TASK, RETIRED_PLACE]
     kept = [item for item in wanted if item.for_target(target.name)]
 
     def stale(event: str, entry: object) -> bool:
@@ -425,7 +425,7 @@ def _probe_command(command: str, registration: Registration, home: Path) -> str 
             message = None
         return str(message or "systemMessage")
 
-    expect_probe_ok = registration.hook in {"check", "log", "guard", "audit", "tabname", "context", "comments", "pane", "place"} or (
+    expect_probe_ok = registration.hook in {"check", "log", "guard", "audit", "tabname", "context", "comments", "pane"} or (
         registration.hook == "orient" and not prints_maps
     )
     if expect_probe_ok:
@@ -578,7 +578,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.event == "rules":
                 home = (args.home or Path.home()).expanduser().resolve()
                 return run_rules(home)
-            if args.event == "task":
+            if args.event in ("task", "place"):
                 return 0
             import hook_events as handler
 

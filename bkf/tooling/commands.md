@@ -139,11 +139,23 @@ repository gets, including checks of files git ignores.
 | Before a land | nothing: [`bkf merge verify`](#bkf-merge) runs it |
 | In CI and before a release | `bkf check --all` |
 
+A step declared [`ci`](/bkf/tooling/bkf-json.md#check-version-2) runs only with `--all` or when named, so
+`bkf check`, `--fast`, `--commit` and `bkf merge verify` leave it out.
+
 One test file run by hand while you write it needs no `bkf check`.
+
+**What runs.** A step is left alone when it is unchanged since the base or
+already passed on the same content. A pass depends on the step's `name` and `run`,
+its inputs, the files no step declares and the `tools`, so one made by `--fast`
+serves the full check too. The exception is a step that declares
+[`changed`](/bkf/tooling/bkf-json.md#check-step-changed-files): its `--fast` pass
+serves only later `--fast` runs with the same list of changed files. `bkf check
+STEP...` follows the same rules for the steps named; `--again` with them runs them
+anyway, and `--all` runs every step.
 
 **What it cannot know.** A step that reads a file it does not declare can be
 skipped when that file changes. When a changed file belongs to no step and no
-`ignore` entry, every step runs and the file is named; when it belongs to another
+`ignore` entry, every step runs, except as `ci` and `--fast` leave steps out, and the file is named; when it belongs to another
 step, nothing can tell, and the `--all` run in CI is what catches it, except for a
 step CI skips because its `requires` program is not there. A repository with
 submodules cannot be checked because changes inside a submodule are not seen.
@@ -286,17 +298,18 @@ and [INSTALL.md](/INSTALL.md).
 - **orient** gives agents the bundle orientation. Subagents get only the document rule because they receive no session-start orientation.
 - **rules** supplies standing instructions. The hook never fails a session; the default rules file is copied only when missing and is never overwritten. Lines marked for interactive use are left out of delegated agents.
 - **pane** records the pane state that `bkf send` checks before it delivers.
-- **place** puts a Claude session's heavy Bash call (a test runner, a build) in a homelab place by rewriting it into `homelab run`. The rewrite hides the original command from permission rules, so it applies only when every segment is a listed runner, `cd` or an assignment; anything else runs unchanged. The list holds generic tool runners, never one repository's script names: bkf cannot keep those current, and each entry widens what passes the rules. Heavy work the list misses is homelab's to catch, by process. It leaves alone calls already in a place and backgrounded calls. Unit agents run in a sandbox that may write the homelab queue (`~/.homelab/queue`) when `~/.homelab/machine` exists, so their heavy calls queue like any other session's.
 - **merge** renews the lease of the queue entry that holds the merge turn. It renews for every session, prints nothing, and swallows its errors.
 - **check** validates work at the end of a session. The Stop hook blocks at most once per session, so an error the agent cannot fix cannot trap it; a warning or incomplete validation does not block. Two sessions in one repository at the same moment are not told apart (accepted gap). The background-command rule exists because a command moved to the background when its Bash timeout ran out would leave the session idle.
 - **log** records ideas and feedback from prompts. A failed `i:` or `f:` entry still stops the prompt, so the entry is not lost. An entry is never written to a guessed file: with no single target, nothing is written.
-- **guard** protects costly reads and enforces command boundaries. The first whole-file read of a large navigated document is denied and the second is allowed, because reading the whole document costs more. A wave is one `bkf unit launch` call with every brief, so the briefs of one wave stay together; launchers started in the foreground or backgrounded by hand are denied because the session cannot show their state, and a second launch with the same agent, model and effort within 3 seconds is denied as a split wave. The hook asks the user before a git command that discards work; approval is the user’s request, while `branch -d` and `worktree remove` without force pass because git refuses what is not merged or is dirty. A delegated agent (`BKF_DELEGATED`) may not change the merge queue because the main agent merges; `bkf merge status` stays allowed. A background command needs its own time limit because a hang leaves the session idle until the user returns; a `&` that backgrounds a job by hand is denied because the job is invisible and outlives the call.
+- **guard** protects costly reads and enforces command boundaries. The first whole-file read of a large navigated document is denied and the second is allowed, because reading the whole document costs more. A wave is one `bkf unit launch` call with every brief, so the briefs of one wave stay together; launchers started in the foreground or backgrounded by hand are denied because the session cannot show their state, and a second launch with the same agent, model and effort within 3 seconds is denied as a split wave. The hook asks the user before a git command that discards work; approval is the user’s request, while `branch -d` and `worktree remove` without force pass because git refuses what is not merged or is dirty. A delegated agent (`BKF_DELEGATED`) may not change the merge queue because the main agent merges; `bkf merge status` stays allowed. A background command needs its own time limit because a hang leaves the session idle until the user returns; a `&` that backgrounds a job by hand is denied because the job is invisible and outlives the call. Waiting by polling is denied too, in every repository:
+  - a `sleep` over 30 seconds, because a command run in the background wakes the session when it exits;
+  - a loop that reads the load average, because waiting for a quiet machine holds the session while nothing advances.
 - **audit** audits the repository on a `bkf:` prompt. The prompt still reaches the agent, and the audit changes nothing in the repository.
 - **tabname** names interactive sessions in tmux. A name the user chose is kept; a number for a session is free again when the session ends.
 - **context** warns once per compaction cycle to write a continuation note and, for a plan coordinator, to update the plan. It names no skill: a second warning made agents rewrite the note, and a named skill made them reread it each cycle. The continuation survives compaction. The `PreCompact` hook holds automatic compaction while a session's hold (`bkf context hold`) is below its new limit; manual `/compact` is never blocked. A configured window smaller than the sessions' real window makes every session look full. A mission session is reminded to keep following the mission skill.
 - **comments** checks edits against comment enforcement. The hook does nothing while enforcement is off and never fails the host; the edit stands and the agent is told, and the repository does not land while a disallowed comment remains.
 
-`install` previews by default; `--write` applies the installation. The script is copied rather than linked, so hooks survive a moved checkout. Other tools’ entries and other settings are kept, and an unreadable file stops the command before anything is written. Hook failures exit 0. A probe checks the installed command itself, so a stale copy that cannot answer is reported as broken. There is no uninstall: remove the entries by hand. Codex asks for a one-time review of new hooks; run `/hooks` in Codex after the first install. A full install also removes the `bkf hooks run task` entries of earlier versions.
+`install` previews by default; `--write` applies the installation. The script is copied rather than linked, so hooks survive a moved checkout. Other tools’ entries and other settings are kept, and an unreadable file stops the command before anything is written. Hook failures exit 0. A probe checks the installed command itself, so a stale copy that cannot answer is reported as broken. There is no uninstall: remove the entries by hand. Codex asks for a one-time review of new hooks; run `/hooks` in Codex after the first install. A full install also removes the `bkf hooks run task` and `bkf hooks run place` entries of earlier versions.
 
 ## bkf search
 
@@ -351,6 +364,8 @@ Approval hands the plan to a new coordinator session rather than keeping the pla
 ## bkf unit
 
 When a unit's gate is not green, the launch call takes it back to its agent for another round. Automatic rounds exist to give an implementer a chance to resolve a failed gate before handing the unit back to the coordinator. A back round resumes the agent session that has the unit's context; start a fresh session when that context is the cause of the failure.
+
+Unit agents run in a sandbox that may write the homelab queue (`~/.homelab/queue`) when `~/.homelab/machine` exists, so their heavy calls can queue for a homelab place like any other session's.
 
 Give brief paths as absolute paths, because implementers run the gate from their worktree. The flow itself is in the [agentic-work conversation procedure](/agent-skills/skills/agentic-work/conversation-run.md).
 

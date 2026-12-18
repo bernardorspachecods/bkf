@@ -24,7 +24,7 @@ AUDIT_PREFIX = re.compile(r"^\s*bkf\s*:", re.IGNORECASE)
 REPORT_DIR = Path.home() / ".agent-hooks" / "reports"
 PASTE_TAG = re.compile(r"^[ \t]*</?pasted_content\b[^>\n]*>[ \t]*\n?|</?pasted_content\b[^>\n]*>", re.MULTILINE)
 PATCH_FILE = re.compile(r"^\*\*\* (?:Update|Add|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.MULTILINE)
-EVENTS = {"record", "snapshot", "last", "log", "stop", "guard", "audit", "warnings", "tabname", "context", "comments", "merge", "orient", "pane", "place"}
+EVENTS = {"record", "snapshot", "last", "log", "stop", "guard", "audit", "warnings", "tabname", "context", "comments", "merge", "orient", "pane"}
 TITLE_TAIL_BYTES = 2_000_000
 TAB_NAME_LIMIT = 80
 STOP_HEADER = "BKF check failed for files changed in this session. Fix these before finishing:"
@@ -82,6 +82,7 @@ def _probe(event: str) -> None:
         importlib.import_module("git_guard")
         importlib.import_module("merge_guard")
         importlib.import_module("background_limit")
+        importlib.import_module("verify_guard")
     elif event == "log":
         importlib.import_module("log_entry")
     elif event == "audit":
@@ -96,8 +97,6 @@ def _probe(event: str) -> None:
         importlib.import_module("orient")
     elif event == "pane":
         importlib.import_module("pane_state")
-    elif event == "place":
-        importlib.import_module("place_hook")
     elif event == "stop":
         for module in ("generate_inventory", "validate_bundle", "bkf_common", "navigation_map", "background_limit"):
             importlib.import_module(module)
@@ -659,8 +658,7 @@ def main(argv: list[str]) -> int:
         if not isinstance(data, dict):
             raise ValueError("hook input must be a JSON object")
     except Exception as exc:
-        if event != "place":
-            report_failure(event, exc)
+        report_failure(event, exc)
         return 0
 
     if data.get("hook_event_name") == "BKFProbe" and data.get("probe") is True:
@@ -717,10 +715,6 @@ def main(argv: list[str]) -> int:
             import pane_state
 
             pane_state.handle(data)
-        elif event == "place":
-            import place_hook
-
-            output = place_hook.handle(data)
         elif event == "comments":
             from comments_hook import handle as comments_handle
 
@@ -729,13 +723,12 @@ def main(argv: list[str]) -> int:
             import background_limit
             import git_guard
             import merge_guard
+            import verify_guard
             from launch_guard import check
             from read_guard import guard
 
-            output = guard(data) or check(data) or merge_guard.check(data) or git_guard.check(data) or background_limit.guard(data)
+            output = guard(data) or check(data) or merge_guard.check(data) or git_guard.check(data) or background_limit.guard(data) or verify_guard.check(data)
     except Exception as exc:
-        if event == "place":
-            return 0
         if event == "stop":
             exc = RuntimeError(f"validation did not run: {exc}")
         if event == "log" and kind is not None:
