@@ -90,11 +90,14 @@ def build_parser() -> argparse.ArgumentParser:
         "approve", help="move a pending plan to running and hand it to a new coordinator session",
         description="Move the plan to the running root and open its coordinator in a new session, whose first "
                     "message says the plan is approved and to start with bkf plan status. This session closes "
-                    "unless --stay.")
+                    "unless --stay. With --here no session opens: this session coordinates the plan, for a "
+                    "coordinator whose own brief already approved it.")
     approve.add_argument("name")
-    approve.add_argument("--model", required=True, metavar="M", help="the new coordinator's model")
+    approve.add_argument("--model", metavar="M", help="the new coordinator's model; needed unless --here")
     approve.add_argument("--effort", metavar="E", help="the new coordinator's effort")
     approve.add_argument("--stay", action="store_true", help="keep this session open after the handoff")
+    approve.add_argument("--here", action="store_true",
+                         help="open no session: this session goes on coordinating the plan")
     commands.add_parser("list", help="list the plans of this repository")
     status = commands.add_parser(
         "status", help="report one plan",
@@ -660,6 +663,11 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
          cwd: Path | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "approve":
+        if args.here and (args.model or args.effort or args.stay):
+            parser.error("--here opens no session, so it takes no --model, --effort or --stay")
+        if not args.here and not args.model:
+            parser.error("the following arguments are required: --model (or --here)")
     environ = os.environ if environ is None else environ
     cwd = Path.cwd() if cwd is None else cwd
     if args.command == "progress" and args.line:
@@ -672,6 +680,9 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         elif args.command == "approve":
             sys.stdout.write(cmd_approve(scope, args.name))
             sys.stdout.flush()
+            if args.here:
+                print(f"this session coordinates plan {args.name}; start with bkf plan status {args.name}")
+                return 0
             return hand_off(scope, args.name, args.model, args.effort, stay=args.stay)
         elif args.command == "list":
             output = cmd_list(scope)
