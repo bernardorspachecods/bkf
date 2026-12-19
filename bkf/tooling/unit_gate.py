@@ -152,6 +152,13 @@ def stop_group(process, process_group):
 
 
 DELEGATED_VARIABLE = "BKF_DELEGATED"
+UNIT_SANDBOX_VARIABLE = "BKF_UNIT_SANDBOX"
+
+
+def unit_sandbox_refusal(command, why, instead):
+    if not os.environ.get(UNIT_SANDBOX_VARIABLE):
+        return None
+    return f"{command}: refused inside a unit's sandbox, which {why}. Use `{instead}`."
 
 
 def delegated_environ():

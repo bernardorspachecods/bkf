@@ -274,11 +274,29 @@ class RunTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout)
         self.assertIn("ran 3 tests (1 skipped) in 2 processes", done.stdout)
 
-    def test_file_arguments_run_only_their_classes_whatever_changed(self):
-        done = self.run_suite({"test_ok.py": PASSING, "test_bad.py": FAILING}, arguments=["test_ok.py"],
-                              changed=[changed_tests.TESTS + "/test_bad.py"])
+    def test_file_arguments_run_only_their_classes_without_a_listing(self):
+        done = self.run_suite({"test_ok.py": PASSING, "test_bad.py": FAILING}, arguments=["test_ok.py"])
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("ran 3 tests (1 skipped) in 2 processes, 1 at once", done.stdout)
+
+    def test_with_a_listing_only_the_given_files_that_it_reaches_run(self):
+        files = {"test_ok.py": PASSING, "test_bad.py": FAILING, "test_other.py": FAILING}
+        done = self.run_suite(files, arguments=["test_ok.py", "test_bad.py"],
+                              changed=[changed_tests.TESTS + "/test_ok.py", changed_tests.TESTS + "/test_other.py"])
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("ran 3 tests (1 skipped) in 2 processes", done.stdout)
+
+    def test_with_a_listing_that_reaches_no_given_file_nothing_runs(self):
+        done = self.run_suite({"test_ok.py": PASSING, "test_bad.py": FAILING}, arguments=["test_bad.py"],
+                              changed=[changed_tests.TESTS + "/test_ok.py"])
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("nothing to run", done.stdout)
+        self.assertNotIn("broken on purpose", done.stdout)
+
+    def test_with_a_listing_that_selects_everything_every_given_file_runs(self):
+        done = self.run_suite({"test_ok.py": PASSING, "test_bad.py": FAILING}, arguments=["test_bad.py"],
+                              changed=["bkf/tooling/pyproject.toml"])
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     def test_file_arguments_import_through_a_relative_python_path(self):
         files = {"test_near.py": "import unittest\nimport near\n\nclass Near(unittest.TestCase):\n"

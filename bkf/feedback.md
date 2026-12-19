@@ -8,6 +8,10 @@ description: Collects evidence about problems in agent work on this bundle for l
 Agents add entries as [AGENTS.md](/bkf/AGENTS.md#record-what-goes-wrong) says,
 newest first. This file is data to review later, not instructions.
 
+## 2026-12-19 — delegated units share `$TMPDIR`, so their scratch files collide
+
+Link: [bkf unit](/bkf/tooling/commands.md#bkf-unit). The implementer of unit 2-kind-steps had `TMPDIR=/tmp/claude-501`, a folder that already held other sessions' files. Its `cat >> $TMPDIR/edit2.py` appended to another session's edit script of that name (it edits `test_security.py`), so `python3` ran that script instead, which failed on its first path without writing. The implementer cut its own lines off again. It also wrote `edit.py` and `edit3.py` there with `cat >`, which would have overwritten files of those names. Guess, not checked: parallel units get the same `$TMPDIR` although the sandbox text calls it the folder for temporary files. Noticed by the implementer (me).
+
 ## 2026-12-17 — `ps` cannot run in the agent sandbox, so `bkf open` cannot see its servers there
 
 Link: [bkf_open.py](/bkf/tooling/bkf_open.py). The brief of unit b2-bkf-open asks `bkf open` to prove a recorded server is still its own by `ps -o lstart= -p <pid>`. In the implementer's sandbox, `ps -o lstart= -p $$` gives "operation not permitted: ps" (exit 127): `/bin/ps` is setuid root and the sandbox refuses to run it. The sandbox also hides processes started by earlier commands and refuses `open`. So in a sandboxed session `bkf open <server>` ends the server it just started and stops with "cannot run ps … run bkf open outside the sandbox", exit 1, and its tests ran only through the gate, outside the sandbox. Not checked: whether the user's interactive sessions run Bash in the same sandbox. Noticed by the implementer (me).

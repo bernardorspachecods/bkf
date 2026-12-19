@@ -3,8 +3,6 @@ from __future__ import annotations
 import argparse
 import os
 import posixpath
-import re
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -12,21 +10,15 @@ from pathlib import Path
 import check_plan
 import merge_git
 from bkf_common import DECLARATION_NAME
+from unit_gate import unit_sandbox_refusal
 
 EXIT_OK = 0
 EXIT_RED = 1
 EXIT_REFUSED = 2
-GLOB_TOKENS = {"**/": "(?:[^/]+/)*", "**": ".*", "*": "[^/]*", "?": "[^/]"}
-GLOB_SPLIT = r"((?<![^/])\*\*/|\*\*|\*|\?)"
 
 
 class Refused(Exception):
     pass
-
-
-def matches(glob: str, path: str) -> bool:
-    pattern = "".join(GLOB_TOKENS.get(part, re.escape(part)) for part in re.split(GLOB_SPLIT, glob))
-    return re.fullmatch(pattern, path, re.DOTALL) is not None
 
 
 def _repo_path(root: Path, name: str) -> str:
@@ -42,9 +34,9 @@ def _repo_path(root: Path, name: str) -> str:
 
 
 def _kind_of(tests: check_plan.Tests, name: str, path: str) -> check_plan.Kind:
-    for kind in tests.kinds:
-        if any(matches(glob, path) for glob in kind.files):
-            return kind
+    found = check_plan.kind_of(tests, path)
+    if found is not None:
+        return found
     kinds = "; ".join(f"{kind.name} ({', '.join(kind.files)})" for kind in tests.kinds)
     raise Refused(f"bkf test: {name} matches no kind of check.tests in {DECLARATION_NAME}; the kinds are {kinds}")
 
@@ -79,6 +71,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    refusal = unit_sandbox_refusal("bkf test", "blocks what tests need", ".plan-porteiro/ponte bkf test FILE...")
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return EXIT_REFUSED
     top = merge_git.toplevel(os.getcwd())
     if top is None:
         print("bkf test: run it inside a git repository", file=sys.stderr)
@@ -97,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_REFUSED
     status = EXIT_OK
     for kind, files in groups:
-        command = kind.run.replace(check_plan.FILES_PLACEHOLDER, shlex.join(files))
+        command = check_plan.kind_command(kind.run, files)
         print(f"bkf test: {kind.name}: {command}", flush=True)
         if subprocess.run(["bash", "-c", command], cwd=root / kind.dir, stdin=subprocess.DEVNULL,
                           check=False).returncode != 0:

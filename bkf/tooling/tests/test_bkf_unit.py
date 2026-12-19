@@ -32,6 +32,7 @@ count = len(list(state.glob("agy-args-*.json"))) + 1
 (state / f"agy-args-{count}.json").write_text(json.dumps(args), encoding="utf-8")
 (state / f"agy-env-{count}.json").write_text(json.dumps({
     "BKF_DELEGATED": os.environ.get("BKF_DELEGATED"),
+    "BKF_UNIT_SANDBOX": os.environ.get("BKF_UNIT_SANDBOX"),
     "TMUX": os.environ.get("TMUX"),
     "TMUX_PANE": os.environ.get("TMUX_PANE"),
     "CWD": os.getcwd(),
@@ -80,6 +81,7 @@ state = pathlib.Path(os.environ["FAKE_STATE"])
 count = len(list(state.glob("codex-args-*.json"))) + 1
 (state / f"codex-args-{count}.json").write_text(json.dumps(args), encoding="utf-8")
 (state / f"codex-stdin-{count}.md").write_text(sys.stdin.read(), encoding="utf-8")
+(state / f"codex-env-{count}.json").write_text(json.dumps({"BKF_UNIT_SANDBOX": os.environ.get("BKF_UNIT_SANDBOX")}), encoding="utf-8")
 out_path = pathlib.Path(args[args.index("-o") + 1])
 out_path.write_text("codex done\\n", encoding="utf-8")
 resuming = "resume" in args
@@ -100,6 +102,7 @@ count = len(list(state.glob("claude-args-*.json"))) + 1
 (state / f"claude-stdin-{count}.md").write_text(sys.stdin.read(), encoding="utf-8")
 (state / f"claude-env-{count}.json").write_text(json.dumps({
     "BKF_DELEGATED": os.environ.get("BKF_DELEGATED"),
+    "BKF_UNIT_SANDBOX": os.environ.get("BKF_UNIT_SANDBOX"),
     "TMUX": os.environ.get("TMUX"),
     "DISABLE_TELEMETRY": os.environ.get("DISABLE_TELEMETRY"),
     "CWD": os.getcwd(),
@@ -412,6 +415,7 @@ class BkfUnitTests(unittest.TestCase):
 
         env_seen = json.loads((self.state / "agy-env-1.json").read_text(encoding="utf-8"))
         self.assertEqual(env_seen["BKF_DELEGATED"], "1")
+        self.assertEqual(env_seen["BKF_UNIT_SANDBOX"], "1")
         self.assertIsNone(env_seen["TMUX"])
         self.assertIsNone(env_seen["TMUX_PANE"])
         self.assertEqual(Path(env_seen["CWD"]).resolve(), self.repo.resolve())
@@ -489,6 +493,8 @@ class BkfUnitTests(unittest.TestCase):
         self.assertIn('model_reasoning_effort="high"', args)
         stdin_text = (self.state / "codex-stdin-1.md").read_text(encoding="utf-8")
         self.assertEqual(stdin_text, (launch_dir / "brief.md").read_text(encoding="utf-8"))
+        env_seen = json.loads((self.state / "codex-env-1.json").read_text(encoding="utf-8"))
+        self.assertEqual(env_seen["BKF_UNIT_SANDBOX"], "1")
 
     def test_silent_agent_is_stopped_with_its_children(self) -> None:
         self.install_fake("agy", _FAKE_STALLED_AGY)
@@ -558,6 +564,21 @@ class BkfUnitTests(unittest.TestCase):
                 [sys.executable, "-c", "import time; time.sleep(0.3)"], start_new_session=True
             )
             self.assertEqual(unit_launch.wait_for_agent(process, []), (0, False))
+
+    def test_the_sandbox_marker_never_reaches_the_commands_of_the_bridge(self) -> None:
+        self.install_fake("agy", _FAKE_AGY)
+        self.write_brief('test -z "$BKF_UNIT_SANDBOX"')
+        self.env.pop("BKF_UNIT_SANDBOX", None)
+        self.assertEqual(self.run_bkf_unit("begin").returncode, 0)
+
+        self.env["FAKE_CALL_PONTE_GATE"] = "1"
+        result = self.run_bkf_unit("launch", "agy")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        env_seen = json.loads((self.state / "agy-env-1.json").read_text(encoding="utf-8"))
+        self.assertEqual(env_seen["BKF_UNIT_SANDBOX"], "1")
+        ponte_res = json.loads((self.state / "ponte-gate-1.json").read_text(encoding="utf-8"))
+        self.assertEqual(ponte_res["returncode"], 0, ponte_res)
 
     def test_launch_gate_receipt_and_retry_ignores_problems_gate_block(self) -> None:
         self.install_fake("agy", _FAKE_AGY)
@@ -910,6 +931,7 @@ class BkfUnitTests(unittest.TestCase):
 
         env_seen = json.loads((self.state / "claude-env-1.json").read_text(encoding="utf-8"))
         self.assertEqual(env_seen["BKF_DELEGATED"], "1")
+        self.assertEqual(env_seen["BKF_UNIT_SANDBOX"], "1")
         self.assertEqual(env_seen["DISABLE_TELEMETRY"], "1")
         self.assertIsNone(env_seen["TMUX"])
         self.assertEqual(Path(env_seen["CWD"]).resolve(), self.repo.resolve())

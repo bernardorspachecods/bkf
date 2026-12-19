@@ -772,6 +772,7 @@ class CheckTests(SecurityFixture):
 
     def setUp(self) -> None:
         super().setUp()
+        os.environ.pop("BKF_UNIT_SANDBOX", None)
         tools = self.root / "state" / "tools"
         tools.mkdir(parents=True)
         for name in ("gitleaks", "zizmor"):

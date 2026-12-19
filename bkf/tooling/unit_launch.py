@@ -20,7 +20,7 @@ from unit_agent import STALLED_EXIT, AgentRequest, Refusal, get_backend, stall_s
 from unit_bridge import porteiro
 from unit_diffbase import snapshot_tree
 from unit_errors import RunError
-from unit_gate import declared_at_base, delegated_environ, unit_gate_commands
+from unit_gate import UNIT_SANDBOX_VARIABLE, declared_at_base, delegated_environ, unit_gate_commands
 from unit_inject import InjectionError, inject_rules
 from unit_receipt import gate_state
 
@@ -523,6 +523,7 @@ def _launch(
     env = delegated_environ()
     env.pop("TMUX", None)
     env.pop("TMUX_PANE", None)
+    env[UNIT_SANDBOX_VARIABLE] = "1"
     env = backend.environment(env)
 
     def once(auto: tuple[str, str | None] | None) -> tuple[int, Path, list[str]]:
