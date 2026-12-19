@@ -97,13 +97,32 @@ class NewApproveTests(PlanTests):
         self.assertNotIn("## Decisions", lines)
         self.assertFalse((plan / "decisions.md").exists())
 
+    def test_template_placeholders_say_what_each_section_keeps(self) -> None:
+        self.run_plan("new", "alpha")
+        lines = (self.pending_plan("alpha") / "plan.md").read_text(encoding="utf-8").splitlines()
+        expected = {
+            "In force": ("one entry per key", "a rule and its reason", "file of the plan folder",
+                         "drops it in the same call", f"at most {bkf_plan.RULE_LIMIT} characters",
+                         f"the section {bkf_plan.IN_FORCE_LIMIT}"),
+            "Waves": ("still to run", "run together", "a closed wave keeps one line, what it delivered"),
+            "Resume": ("where the run is", "the next step", "beyond plan.md", "replaced at each wave",
+                       "never added to", f"at most {bkf_plan.RESUME_LIMIT} characters"),
+        }
+        for heading, phrases in expected.items():
+            placeholder = lines[lines.index(f"## {heading}") + 2].lower()
+            for phrase in phrases:
+                with self.subTest(heading=heading, phrase=phrase):
+                    self.assertIn(phrase.lower(), placeholder)
+
     def test_each_subcommand_help_says_what_it_changes(self) -> None:
         expected = {
             "new": ("pending root", "briefs/", "units/"),
             "approve": ("running root", "new session", "--stay", "--here"),
-            "status": ("unit folders", "never runs git"),
-            "decide": ("decisions.md", "In force", "replacing"),
-            "resume": ("Resume section",),
+            "status": ("unit folders", "never runs git", "counted and not listed"),
+            "decide": ("decisions.md", "In force", "replacing", "--drop is repeatable", "combines with --rule",
+                       f"at most {bkf_plan.RULE_LIMIT} characters",
+                       f"past {bkf_plan.IN_FORCE_LIMIT} characters"),
+            "resume": ("Resume section", f"at most {bkf_plan.RESUME_LIMIT} characters"),
         }
         for command, phrases in expected.items():
             status, output, _ = self.run_plan(command, "--help")
@@ -385,6 +404,12 @@ class StatusTests(PlanTests):
         (g / "pre-integration").write_text("", encoding="utf-8")
         (g / "conflicts.txt").write_text("", encoding="utf-8")
 
+        h = self.unit(plan, "h-live")
+        (h / "base").write_text("", encoding="utf-8")
+        (h / "worktree-checkout").write_text("x", encoding="utf-8")
+        (h / "receipt").mkdir()
+        (h / "receipt" / "receipt.json").write_text(json.dumps({"red": 0}), encoding="utf-8")
+
         _, output, error = self.run_plan("status", "alpha")
         self.assertEqual(error, "")
         self.assertEqual(
@@ -395,8 +420,8 @@ class StatusTests(PlanTests):
                 "  c-review: round 1, verdict approved, receipt fail",
                 "  d-rounds: round 10, verdict approved, no receipt",
                 "  e-open: round 2, review not recorded, no receipt",
-                "  f-live: no round, receipt pass, worktree live, integrated with conflicts",
-                "  g-integrated: no round, no receipt, integrated",
+                "  h-live: no round, receipt pass, worktree live",
+                "  done: 2 units (bkf plan status --json lists every unit)",
                 "no plan.md",
             ],
         )
@@ -710,14 +735,186 @@ class DecideResumeTests(PlanTests):
         self.assertEqual(path.read_text(encoding="utf-8"), text)
         self.assertFalse((self.pending_plan("alpha") / "decisions.md").exists())
 
-    def test_rule_and_drop_together_exit_with_usage_error(self) -> None:
-        text = "# Plan: alpha\n"
-        path = self.write_plan("alpha", text)
-        status, output, error = self.decide("x", "--rule", "a", "--drop", "b")
-        self.assertEqual((status, output), (2, ""))
-        self.assertIn("not allowed with", error)
-        self.assertEqual(path.read_text(encoding="utf-8"), text)
-        self.assertFalse((self.pending_plan("alpha") / "decisions.md").exists())
+    def plan_files(self) -> tuple[bytes, bytes]:
+        plan = self.pending_plan("alpha")
+        return (plan / "plan.md").read_bytes(), (plan / "decisions.md").read_bytes()
+
+    def write_log(self) -> None:
+        (self.pending_plan("alpha") / "decisions.md").write_text("# Decisions: alpha\n\n- old\n", encoding="utf-8")
+
+    def last_log_line(self) -> str:
+        return (self.pending_plan("alpha") / "decisions.md").read_text(encoding="utf-8").splitlines()[-1]
+
+    def plan_with_rules(self, rules: dict[str, str]) -> Path:
+        entries = "".join(f"- **{key}**: {text}\n" for key, text in rules.items())
+        path = self.write_plan("alpha", f"# Plan: alpha\n\n## In force\n\n{entries}\n## Waves\n")
+        self.write_log()
+        return path
+
+    def section_size(self, rules: dict[str, str]) -> int:
+        return len("\n" + "".join(f"- **{key}**: {text}\n" for key, text in rules.items()) + "\n")
+
+    def filler_to(self, section_size: int, rules: dict[str, str]) -> str:
+        return "f" * (section_size - self.section_size({**rules, "filler": ""}))
+
+    def over_limit_rules(self) -> dict[str, str]:
+        rules = {"zeta": "z" * 30, "alpha-rule": "a" * 50}
+        return {**rules, "mid": "m" * bkf_plan.IN_FORCE_LIMIT}
+
+    def test_rule_and_drops_in_one_call_replace_the_superseded_rules(self) -> None:
+        path = self.plan_with_rules({"a": "1", "b": "2", "c": "3"})
+        status, output, error = self.decide("merged", "--rule", "d", "--drop", "a", "--drop", "c")
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(path.read_text(encoding="utf-8"),
+                         "# Plan: alpha\n\n## In force\n\n- **b**: 2\n- **d**: merged\n\n## Waves\n")
+        self.assertEqual(self.last_log_line(), "- 2026-05-01 [d] replaces [a], [c]: merged")
+
+    def test_several_drops_without_a_rule(self) -> None:
+        path = self.plan_with_rules({"a": "1", "b": "2", "c": "3"})
+        self.assertEqual(self.decide("over", "--drop", "c", "--drop", "a", "--drop", "c")[0], 0)
+        self.assertEqual(path.read_text(encoding="utf-8"),
+                         "# Plan: alpha\n\n## In force\n\n- **b**: 2\n\n## Waves\n")
+        self.assertEqual(self.last_log_line(), "- 2026-05-01 [c], [a] dropped: over")
+
+    def test_refused_drops_write_nothing(self) -> None:
+        self.plan_with_rules({"a": "1", "b": "2"})
+        before = self.plan_files()
+        cases = {
+            ("--drop", "a", "--drop", "zz"): "no rule zz in force",
+            ("--rule", "c", "--drop", "a", "--drop", "zz"): "no rule zz in force",
+            ("--drop", "a", "--drop", "Bad"): "invalid key Bad: use lowercase letters, digits and hyphens",
+            ("--rule", "a", "--drop", "a"): "--drop a names the rule being set: setting a key again already "
+                                            "replaces it, so leave that --drop out",
+        }
+        for extra, message in cases.items():
+            with self.subTest(extra=extra):
+                self.assertEqual(self.decide("x", *extra), (1, "", f"bkf plan: {message}\n"))
+                self.assertEqual(self.plan_files(), before)
+
+    def test_rule_text_over_its_limit_is_refused_and_writes_nothing(self) -> None:
+        self.plan_with_rules({"a": "1"})
+        before = self.plan_files()
+        text = "r" * (bkf_plan.RULE_LIMIT + 1)
+        status, output, error = self.decide(text, "--rule", "b")
+        self.assertEqual((status, output), (1, ""))
+        self.assertEqual(error, f"bkf plan: rule is {len(text)} characters, over {bkf_plan.RULE_LIMIT}: keep the "
+                                "rule and its reason, and put the detail in a file of the plan folder that the "
+                                "rule names\n")
+        self.assertEqual(self.plan_files(), before)
+
+    def test_rule_limit_does_not_bind_a_rule_at_it_nor_a_plain_decision_or_drop(self) -> None:
+        self.plan_with_rules({"a": "1"})
+        long_text = "r" * (bkf_plan.RULE_LIMIT + 1)
+        self.assertEqual(self.decide("r" * bkf_plan.RULE_LIMIT, "--rule", "b")[0], 0)
+        self.assertEqual(self.decide(long_text)[0], 0)
+        self.assertEqual(self.decide(long_text, "--drop", "a")[0], 0)
+
+    def test_rule_may_fill_in_force_to_its_limit_and_no_further(self) -> None:
+        for excess, status in ((1, 1), (0, 0)):
+            with self.subTest(excess=excess):
+                rules = {"a": "1"}
+                filled = bkf_plan.IN_FORCE_LIMIT - self.section_size({"new": "y"}) + len("\n\n") + excess
+                rules["filler"] = self.filler_to(filled, {"a": "1"})
+                self.assertEqual(self.section_size({**rules, "new": "y"}), bkf_plan.IN_FORCE_LIMIT + excess)
+                self.plan_with_rules(rules)
+                self.assertEqual(self.decide("y", "--rule", "new")[0], status)
+
+    def test_rule_that_grows_in_force_past_its_limit_lists_every_rule_and_writes_nothing(self) -> None:
+        rules = self.over_limit_rules()
+        self.plan_with_rules(rules)
+        before = self.plan_files()
+        status, output, error = self.decide("y", "--rule", "new")
+        self.assertEqual((status, output), (1, ""))
+        sizes = [f"  {key}: {len(f'- **{key}**: {text}')}" for key, text in rules.items()]
+        self.assertEqual(error.splitlines(), [
+            f"bkf plan: In force would be {self.section_size({**rules, 'new': 'y'})} characters, "
+            f"over {bkf_plan.IN_FORCE_LIMIT}",
+            "drop the rules that no longer bind in this same call (--drop KEY, repeatable), "
+            "or shorten one by setting its key again",
+            "each rule's full text stays in decisions.md",
+            "rules in force, with their size in characters:",
+            *sizes,
+        ])
+        self.assertEqual(self.plan_files(), before)
+
+    def test_over_limit_in_force_refuses_a_longer_rule_and_takes_one_that_does_not_grow_it(self) -> None:
+        rules = self.over_limit_rules()
+        self.plan_with_rules(rules)
+        before = self.plan_files()
+        self.assertEqual(self.decide("a" * 51, "--rule", "alpha-rule")[0], 1)
+        self.assertEqual(self.plan_files(), before)
+        self.assertEqual(self.decide("b" * 50, "--rule", "alpha-rule")[0], 0)
+        self.assertEqual(self.decide("short", "--rule", "alpha-rule")[0], 0)
+        self.assertIn("- **alpha-rule**: short\n", self.pending_plan("alpha").joinpath("plan.md").read_text())
+
+    def test_over_limit_in_force_takes_drops_that_outweigh_the_new_rule(self) -> None:
+        path = self.plan_with_rules(self.over_limit_rules())
+        self.assertEqual(self.decide("n", "--rule", "new", "--drop", "alpha-rule")[0], 0)
+        self.assertGreater(len(path.read_text(encoding="utf-8")), bkf_plan.IN_FORCE_LIMIT)
+        self.assertIn("- **new**: n\n", path.read_text(encoding="utf-8"))
+
+    def test_over_limit_in_force_takes_a_drop_alone_and_a_plain_decision(self) -> None:
+        self.plan_with_rules(self.over_limit_rules())
+        self.assertEqual(self.decide("note")[0], 0)
+        self.assertEqual(self.decide("gone", "--drop", "zeta")[0], 0)
+
+    def test_resume_may_fill_its_section_to_the_limit_and_no_further(self) -> None:
+        self.run_plan("new", "alpha")
+        self.write_log()
+        longest = "r" * (bkf_plan.RESUME_LIMIT - len("\n\n"))
+        before = self.plan_files()
+        status, output, error = self.run_plan("resume", longest + "r")
+        self.assertEqual((status, output), (1, ""))
+        self.assertEqual(error, f"bkf plan: resume is {bkf_plan.RESUME_LIMIT + 1} characters, over "
+                                f"{bkf_plan.RESUME_LIMIT}: Resume holds where the run is, the next step and the "
+                                "files to read beyond plan.md, and is replaced, not added to; record what happened "
+                                "with bkf plan decide and no key\n")
+        self.assertEqual(self.plan_files(), before)
+        self.assertEqual(self.run_plan("resume", longest)[0], 0)
+
+    def test_resume_limit_counts_the_text_under_a_heading_of_its_own(self) -> None:
+        path = self.write_plan("alpha", "# Plan: alpha\n\n## Resume\n\nOld.\n")
+        status, _, _ = self.run_plan("resume", "Next.\n## Diary\n" + "d" * bkf_plan.RESUME_LIMIT)
+        self.assertEqual(status, 1)
+        self.assertEqual(path.read_text(encoding="utf-8"), "# Plan: alpha\n\n## Resume\n\nOld.\n")
+
+    def plan_of_size(self, size: int) -> Path:
+        frame = "# Plan: alpha\n\n## Goal\n\n{}\n\n## Done when\n\nshort\n\n## Resume\n\nNext.\n"
+        return self.write_plan("alpha", frame.format("g" * (size - len(frame.format("")))))
+
+    def note_for(self, path: Path) -> str:
+        text = path.read_text(encoding="utf-8")
+        bodies = {}
+        for chunk in text.split("\n## ")[1:]:
+            name, body = chunk.split("\n", 1)
+            bodies[name] = len(body) + (0 if text.endswith(chunk) else 1)
+        listing = ", ".join(f"{name} {size}" for name, size in sorted(bodies.items(), key=lambda item: -item[1]))
+        return (f"note: plan.md is {len(text)} characters, over {bkf_plan.PLAN_NOTE_THRESHOLD}; its sections, "
+                f"largest first: {listing}; a closed wave keeps one line in Waves, and rules that no longer bind "
+                "are dropped with bkf plan decide --drop")
+
+    def test_resume_notes_a_plan_over_the_threshold(self) -> None:
+        path = self.plan_of_size(bkf_plan.PLAN_NOTE_THRESHOLD + 1)
+        status, output, error = self.run_plan("resume", "Next.")
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(len(path.read_text(encoding="utf-8")), bkf_plan.PLAN_NOTE_THRESHOLD + 1)
+        self.assertEqual(output.splitlines(), [str(path.resolve()), self.note_for(path)])
+
+    def test_decide_that_writes_plan_md_notes_a_plan_over_the_threshold(self) -> None:
+        path = self.plan_of_size(bkf_plan.PLAN_NOTE_THRESHOLD + 1)
+        log = self.pending_plan("alpha") / "decisions.md"
+        for extra in (("--rule", "a"), ("--drop", "a")):
+            with self.subTest(extra=extra):
+                status, output, error = self.decide("x", *extra)
+                self.assertEqual((status, error), (0, ""))
+                self.assertEqual(output.splitlines(),
+                                 [str(log.resolve()), str(path.resolve()), self.note_for(path)])
+        self.assertEqual(self.decide("plain"), (0, f"{log.resolve()}\n", ""))
+
+    def test_a_plan_at_the_threshold_gets_no_note(self) -> None:
+        path = self.plan_of_size(bkf_plan.PLAN_NOTE_THRESHOLD)
+        self.assertEqual(self.run_plan("resume", "Next."), (0, f"{path.resolve()}\n", ""))
+        self.assertEqual(len(path.read_text(encoding="utf-8")), bkf_plan.PLAN_NOTE_THRESHOLD)
 
     def test_invalid_key_refuses_and_writes_nothing(self) -> None:
         text = "# Plan: alpha\n\n## Decisions\n\n- old\n"
@@ -1015,29 +1212,45 @@ class ProgressTests(PlanTests):
         self.run_plan("approve", "alpha", "--model", "m", cwd=linked)
         self.assertEqual((self.running_plan("alpha") / "coordinator").read_text(), f"{linked.resolve()}\n")
 
-    def test_help_says_it_is_the_users_view_and_status_help_is_unchanged(self) -> None:
+    def test_help_says_it_is_the_users_view_and_status_help_says_done_units_are_counted(self) -> None:
         _, output, _ = self.run_plan("progress", "--help")
         self.assertIn("user's view", " ".join(output.split()))
         _, output, _ = self.run_plan("status", "--help")
-        self.assertIn("Report a plan: each unit's state, read from the unit folders, and the Resume section of "
-                      "plan.md. It never runs git or a gate.", " ".join(output.split()))
+        self.assertIn("Report a plan: the state of each unit not done, read from the unit folders, the number of "
+                      "done units, which are counted and not listed, and the Resume section of plan.md. It never "
+                      "runs git or a gate.", " ".join(output.split()))
 
-    def test_status_output_is_what_it_was_before_progress_existed(self) -> None:
+    def test_status_lists_the_units_not_done_and_counts_the_done_ones(self) -> None:
         plan = self.busy_plan()
         (plan / "plan.md").write_text("# Plan: alpha\n\n## Resume\n\nNext.\n", encoding="utf-8")
         os.utime(plan / "plan.md", (NOW, NOW))
         _, output, _ = self.run_plan("status", "alpha")
         self.assertEqual(output, f"""plan alpha (running) {plan.resolve()}
-  a-integrated: no round, no receipt, integrated
-  b-sequential: round 1, verdict pass, no receipt
   c-waiting: round 1, verdict pass, no receipt, worktree live
   d-running: no round, no receipt
   e-back: round 1, verdict back, no receipt
   wave-1: no round, no receipt
+  done: 2 units (bkf plan status --json lists every unit)
 
 Resume:
 Next.
 """)
+
+    def test_status_counts_a_done_wave_unit_and_json_lists_every_unit(self) -> None:
+        plan = self.busy_plan()
+        self.verdict(plan / "units" / "wave-1", "pass")
+        _, output, _ = self.run_plan("status", "alpha")
+        self.assertNotIn("wave-1:", output)
+        self.assertIn("  done: 3 units (bkf plan status --json lists every unit)\n", output)
+        _, output, _ = self.run_plan("status", "alpha", "--json")
+        self.assertEqual([unit["name"] for unit in json.loads(output)["units"]],
+                         ["a-integrated", "b-sequential", "c-waiting", "d-running", "e-back", "wave-1"])
+
+    def test_status_with_nothing_done_prints_no_count(self) -> None:
+        plan = self.running_plan("alpha")
+        self.begun(plan, "u1")
+        _, output, _ = self.run_plan("status", "alpha")
+        self.assertEqual(output, f"plan alpha (running) {plan.resolve()}\n  u1: no round, no receipt\nno plan.md\n")
 
 
 class CheckoutLayoutTests(PlanTests):
