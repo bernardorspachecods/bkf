@@ -112,9 +112,14 @@ class DiffBaseTests(unittest.TestCase):
         self.assertEqual(after, before)
 
     def test_snapshot_index_is_removed_when_snapshot_fails(self):
+        unreadable = self.checkout / "tracked.txt"
         before = set(Path(tempfile.gettempdir()).glob("bkf-unit-index.*"))
-        with self.assertRaises(RunError):
-            snapshot_tree(self.root / "missing")
+        unreadable.chmod(0o000)
+        try:
+            with self.assertRaises(RunError):
+                snapshot_tree(self.checkout)
+        finally:
+            unreadable.chmod(0o600)
         after = set(Path(tempfile.gettempdir()).glob("bkf-unit-index.*"))
         self.assertEqual(after, before)
 

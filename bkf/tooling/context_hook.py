@@ -88,6 +88,16 @@ def _latest_usage(transcript: Path) -> dict | None:
     return None
 
 
+def session_tokens(session_id: str, home: Path) -> int | None:
+    if not session_id:
+        return None
+    transcript = next(iter(sorted(home.glob(f".claude/projects/*/{session_id}.jsonl"))), None)
+    if transcript is None:
+        return None
+    usage = _latest_usage(transcript)
+    return None if usage is None else usage["input_tokens"]
+
+
 def _context_path(home: Path, session_id: str) -> Path:
     return hook_events._state(session_id, "md", home / ".agent-hooks" / "continue")
 

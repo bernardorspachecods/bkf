@@ -14,10 +14,10 @@ To add or change a hook:
 
 1. Register it in `registrations()` in [bkf_hooks.py](/bkf/tooling/bkf_hooks.py); a new group also goes in `HOOK_NAMES`, which sets the `--only` choices. Add a probe case in `_probe_command` if the hook needs special probe input, because `install --write` and `status` run every registered command with probe input.
 2. Handle its `bkf hooks run <event>` in [hook_events.py](/bkf/tooling/hook_events.py), as every event but `rules` is: the event name in `EVENTS`, a branch in `main`, and a case in `_probe`, which rejects an event it does not know. Put a substantial handler in its own module.
-3. Add a new module to `py-modules` in [pyproject.toml](/bkf/tooling/pyproject.toml); the installed command fails with `ModuleNotFoundError` until it is reinstalled with `--reinstall`.
+3. Add a new module to `py-modules` in [pyproject.toml](/bkf/tooling/pyproject.toml), which packaging and `tests/test_py_modules.py` check; the installed command imports it without a reinstall ([INSTALL.md](/INSTALL.md)).
 4. Add tests in `tests/test_hooks.py` and `tests/test_hook_events.py`.
 5. Record the hook's purpose and any rule it enforces in the [`bkf hooks` section](/bkf/tooling/commands.md#bkf-hooks), each group's purpose in one line and the rules it enforces; the code holds how it runs.
-6. Run the tests, reinstall, then `bkf hooks install` to preview, `bkf hooks install --write` and `bkf hooks status`.
+6. Run the tests, reinstall only if a dependency changed (see [INSTALL.md](/INSTALL.md)), then `bkf hooks install` to preview, `bkf hooks install --write` and `bkf hooks status`.
 
 To add a command, give it an entry in `COMMANDS` in [bkf_cli.py](/bkf/tooling/bkf_cli.py), which also feeds `bkf help`, and a section and a navigation-map row in [commands.md](/bkf/tooling/commands.md); steps 3, 4 and the tests of step 6 apply as for a hook.
 

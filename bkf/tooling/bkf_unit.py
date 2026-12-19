@@ -580,6 +580,14 @@ def _check(args):
 def launch(args):
     if args.unit and len(args.brief) > 1:
         raise RunError("--unit names one unit: give it with one brief")
+    import bkf_plan
+
+    for brief in args.brief:
+        folder = Path(brief).resolve().parent
+        plan_md = folder.parent / "plan.md"
+        if folder.name == "briefs" and plan_md.is_file() and not bkf_plan.plan_has_models(plan_md):
+            raise RunError("plan {0} has no models: the user chooses them; ask the user, record them with "
+                           "bkf plan models --plan {0}, then launch again".format(plan_md.parent.name))
     units = []
     for brief in args.brief:
         unit_dir = (Path(args.dir or _default_dir(brief)) / (args.unit or Path(brief).stem)).resolve()
