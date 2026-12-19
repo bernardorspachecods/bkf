@@ -487,7 +487,8 @@ class VersionTwoBridgeTests(unittest.TestCase):
         "version": 2,
         "budgets": {"fast": 60, "full": 120},
         "tests": {"max_files": 5, "kinds": {"unit": {"files": ["*.test.ts"], "run": "true {files}"}}},
-        "steps": {"db": {"run": "pnpm test:db", "inputs": ["package.json"], "slow": True}},
+        "steps": {"db": {"run": "pnpm test:db", "inputs": ["package.json"], "slow": True},
+                  "unit": {"kind": "unit", "inputs": ["package.json"]}},
     }
 
     def setUp(self):
@@ -570,7 +571,8 @@ class VersionTwoBridgeTests(unittest.TestCase):
 
     def test_an_edit_outside_the_tests_declaration_keeps_bkf_test(self):
         with self.bridge():
-            self.declare({**self.CHECK, "steps": {"other": {"run": "true", "inputs": ["package.json"]}}})
+            self.declare({**self.CHECK, "steps": {"other": {"run": "true", "inputs": ["package.json"]},
+                                                  "unit": self.CHECK["steps"]["unit"]}})
 
             result = self.ponte("bkf", "test", "a.test.ts")
 

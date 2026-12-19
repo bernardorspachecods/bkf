@@ -289,6 +289,14 @@ def _step(name: str, entry: Any, version: int, tests: Tests | None) -> Step:
                 kind=kind, dir=folder)
 
 
+def _every_kind_run(tests: Tests, steps: tuple[Step, ...]) -> None:
+    run = {step.kind for step in steps}
+    for kind in tests.kinds:
+        if kind.name not in run:
+            raise CheckError(f"{DECLARATION_NAME}: no step runs the kind {kind.name} of {SECTION}.tests.kinds: add a "
+                             f'step with "kind": "{kind.name}" to {SECTION}.steps, or remove the kind')
+
+
 def parse(text: str) -> Declaration | None:
     try:
         content = json.loads(text)
@@ -313,8 +321,11 @@ def parse(text: str) -> Declaration | None:
         raise CheckError(f"{DECLARATION_NAME}: {SECTION}.steps must name at least one step")
     budgets = None if version == 1 else _budgets(section.get("budgets"))
     tests = None if version == 1 else _tests(section.get("tests"))
+    parsed = tuple(_step(name, entry, version, tests) for name, entry in steps.items())
+    if tests is not None:
+        _every_kind_run(tests, parsed)
     return Declaration(
-        tuple(_step(name, entry, version, tests) for name, entry in steps.items()),
+        parsed,
         _paths(section.get("ignore", []), f"{SECTION}.ignore", whole=False),
         _strings(section.get("tools", []), f"{SECTION}.tools"),
         version,

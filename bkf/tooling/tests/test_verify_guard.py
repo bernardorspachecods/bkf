@@ -113,6 +113,7 @@ def declaration(version: int) -> str:
         section["budgets"] = {"fast": 60, "full": 600}
         section["tests"] = {"max_files": 5,
                             "kinds": {name: {"files": ["**/*.test.ts"], "run": run} for name, run in KINDS.items()}}
+        section["steps"].update({f"{name}-tests": {"kind": name, "inputs": ["."]} for name in KINDS})
     return json.dumps({"check": section})
 
 
@@ -233,7 +234,7 @@ class TestsByHandTests(unittest.TestCase):
         self.assert_refused(f"{root}/bkf/tooling/tests", "python3 changed_tests.py",
                             "python3 changed_tests.py --workers 4 test_a.py")
         self.assertIn("belongs to step `tooling-tests`", self.judge("python3 bkf/tooling/tests/changed_tests.py", root))
-        self.assertIn("step `unit-kind`, test kind `tooling`",
+        self.assertIn("step `unit-kind`",
                       self.judge("python3 changed_tests.py --workers 4 test_a.py", f"{root}/bkf/tooling/tests"))
         self.assert_allowed(
             root, "python3 bkf/tooling/bkf_cli.py validate .", "python3 bkf/tooling/bkf_cli.py skills",
@@ -252,13 +253,13 @@ class TestsByHandTests(unittest.TestCase):
             "bkf test $(git ls-files '*.test.ts')",
         )
 
-    def test_the_message_names_the_step_or_kind_of_a_declared_command(self) -> None:
+    def test_the_message_names_the_step_of_a_declared_command(self) -> None:
         root = self.repository(declaration(2))
         for command, named in (
             ("npm run jogo:manual", "belongs to step `jogo-manual`."),
             ("pnpm --filter @hub/api test", "belongs to step `api`."),
             ("pnpm test", "belongs to step `api`, step `web`."),
-            ("node scripts/unit-runner.mjs a.test.ts", "belongs to test kind `unit`."),
+            ("node scripts/unit-runner.mjs a.test.ts", "belongs to step `unit-tests`."),
         ):
             with self.subTest(command=command):
                 self.assertIn(named, self.judge(command, root))

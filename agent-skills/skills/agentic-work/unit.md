@@ -14,7 +14,7 @@ You are the coordinator; a unit's author is its implementer. You may hold any ot
 
 ## One unit
 
-1. **Brief.** Write it from the request; when the request already says what is wanted, there is no goal or split to confirm. The brief is all the implementer and the reviewer share, so it stands alone. For code, read `code-work` and its [design.md](../code-work/design.md) first: the implementer applies only the rules of `code-work` and stays inside the brief, so the design decisions must be in the brief.
+1. **Brief.** Write it from the request; when the request already says what is wanted, there is no goal or split to confirm. The brief is all the implementer and the reviewer share, so it stands alone. For code, read `code-work` and its [design.md](../code-work/design.md) first: the implementer applies only the rules of `code-work` and stays inside the brief, so the design decisions must be in the brief. When the brief sets a rule that sorts or cuts inputs (a pattern list that decides what is allowed, a parser's cases, a size or count limit), try it on two or three real inputs first and write in the brief what you tried and what came out: a rule that reads right on paper can admit or drop nearly every real input, and a green gate does not catch that.
 2. **Implementer and reviewer.** Decide them with the user, by the unit's difficulty: propose a model and effort for each in one line with the reason, and launch only once the user agrees. You are the reviewer unless the user names another.
 
    A unit that only reads and reports starts from the model that [reviews the briefs](plan.md): `bkf unit launch claude --model sonnet --effort high`. In a plan, agree them for every unit at the start checkpoint.

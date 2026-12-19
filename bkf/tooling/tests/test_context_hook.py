@@ -35,6 +35,23 @@ class ContextHookTest(unittest.TestCase):
         data.update(extra)
         return context_hook.handle(data, self.home)
 
+    def test_session_tokens_finds_transcript_by_id_and_sums_usage(self) -> None:
+        project = self.home / ".claude" / "projects" / "-some-project"
+        project.mkdir(parents=True)
+        (project / "sid-1.jsonl").write_text(
+            json.dumps(self.assistant(10, cache_creation_input_tokens=5, cache_read_input_tokens=7)) + "\n",
+            encoding="utf-8")
+        (project / "other.jsonl").write_text(json.dumps(self.assistant(99)) + "\n", encoding="utf-8")
+        self.assertEqual(context_hook.session_tokens("sid-1", self.home), 22)
+        self.assertIsNone(context_hook.session_tokens("missing", self.home))
+        self.assertIsNone(context_hook.session_tokens("", self.home))
+
+    def test_session_tokens_is_none_without_usage(self) -> None:
+        project = self.home / ".claude" / "projects" / "-some-project"
+        project.mkdir(parents=True)
+        (project / "sid-2.jsonl").write_text(json.dumps({"type": "user"}) + "\n", encoding="utf-8")
+        self.assertIsNone(context_hook.session_tokens("sid-2", self.home))
+
     def write_transcript(self, *entries: dict) -> None:
         self.transcript.write_text("".join(json.dumps(item) + "\n" for item in entries), encoding="utf-8")
 

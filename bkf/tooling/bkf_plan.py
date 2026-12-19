@@ -3,7 +3,7 @@
 A pending plan waits under the pending root and a running one under the runs root, each below its repository's
 folder name. The coordinator uses this command so it never builds these paths by hand. `status` and `progress` read
 the folders only: they never run git or a gate. `status` is the agent's view of a plan, `progress` the user's. `decide` appends to the decision log, decisions.md, and sets or drops the rules
-in force in the In force section of plan.md; `resume` writes the Resume section of plan.md.
+in force in the In force section of plan.md; `resume` writes the Resume section of plan.md and `models` the Models section.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from typing import Any
 
 import bkf_launch
 import bkf_store
+import context_hook
 from unit_wave import is_wave_unit
 
 
@@ -34,6 +35,11 @@ NAME_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*")
 NUMBERED_PATTERN = re.compile(r"[0-9]+")
 COORDINATOR_FILE = "coordinator"
 LINE_WIDTH = 60
+RULE_LIMIT = 600
+HANDOFF_CONTEXT_TOKENS = 80_000
+PLAN_NOTE_THRESHOLD = 20000
+RULE_PATTERN = re.compile(rf"- \*\*({NAME_PATTERN.pattern})\*\*:")
+COORDINATOR_PATTERN = re.compile(r"coordinator: (\S+)(?: (\S+))?")
 PLAN_TEMPLATE = """# Plan: {name}
 
 ## Goal
@@ -44,13 +50,17 @@ _What the plan achieves, in one or two sentences._
 
 _The checks that show the goal is met._
 
+## Models
+
+_The models the user chose for this run, written with bkf plan models: the first line is coordinator: <model> [<effort>], then the models of the units. bkf unit launch refuses a unit of this plan while this section is empty. At most {limits[Models]} characters._
+
 ## In force
 
-_Decisions, accepted limits and delivered facts that bind the rest of the run, one entry per key, written with bkf plan decide --rule. The dated log of every decision is decisions.md._
+_Decisions, accepted limits and delivered facts that bind the rest of the run, one entry per key, a rule and its reason, written with bkf plan decide --rule, with the detail in a file of the plan folder. A rule that replaces another drops it in the same call. A rule has at most {rule_limit} characters and the section {limits[In force]}. The dated log of every decision is decisions.md._
 
 ## Waves
 
-_The units in the order they run, and which run together._
+_The waves still to run and which units run together; a closed wave keeps one line, what it delivered; at most {limits[Waves]} characters._
 
 ## Gate lines
 
@@ -58,12 +68,30 @@ _The gate command of each unit, copied from its brief._
 
 ## Resume
 
-_What a new session reads first to continue the plan._
+_Where the run is, the next step and the files a new session reads beyond plan.md; replaced at each wave, never added to; at most {limits[Resume]} characters._
 """
 
 
 class PlanError(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class SectionLimit:
+    characters: int
+    hint: str
+
+
+SECTION_LIMITS = {
+    "In force": SectionLimit(8000, "drop the rules that no longer bind in the same call (--drop KEY, repeatable) or "
+                                   "shorten one by setting its key again; each rule's full text stays in decisions.md"),
+    "Waves": SectionLimit(4000, "a closed wave keeps one line, what it delivered; its detail is in its briefs and "
+                                "units. Waves is edited by hand in plan.md"),
+    "Resume": SectionLimit(2000, "Resume holds where the run is, the next step and the files to read beyond plan.md, "
+                                 "and is replaced, not added to; what happened goes to bkf plan decide with no key"),
+    "Models": SectionLimit(600, "Models holds only the models the user chose: the coordinator line and the "
+                                "models of the units"),
+}
 
 
 @dataclass(frozen=True)
@@ -79,6 +107,9 @@ class Scope:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    limits = ", ".join(f"{name} {section.characters}" for name, section in SECTION_LIMITS.items())
+    refused_over_limit = ("refused, with nothing written, while a limited section of plan.md is over its limit in "
+                          f"characters: {limits}")
     parser = argparse.ArgumentParser(prog="bkf plan", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     new = commands.add_parser(
@@ -93,16 +124,25 @@ def build_parser() -> argparse.ArgumentParser:
                     "unless --stay. With --here no session opens: this session coordinates the plan, for a "
                     "coordinator whose own brief already approved it.")
     approve.add_argument("name")
-    approve.add_argument("--model", metavar="M", help="the new coordinator's model; needed unless --here")
+    approve.add_argument("--model", metavar="M",
+                         help="the new coordinator's model; without it, the coordinator line of the Models "
+                              "section")
     approve.add_argument("--effort", metavar="E", help="the new coordinator's effort")
     approve.add_argument("--stay", action="store_true", help="keep this session open after the handoff")
     approve.add_argument("--here", action="store_true",
                          help="open no session: this session goes on coordinating the plan")
+    handoff = commands.add_parser(
+        "handoff", help="hand a running plan to a fresh coordinator session",
+        description="Open the next coordinator of a running plan in a new session, with the coordinator line of its "
+                    "Models section, and close this session. It refuses a stale Resume: write it with bkf plan "
+                    "resume first.")
+    handoff.add_argument("name", nargs="?")
     commands.add_parser("list", help="list the plans of this repository")
     status = commands.add_parser(
         "status", help="report one plan",
-        description="Report a plan: each unit's state, read from the unit folders, and the Resume section of "
-                    "plan.md. It never runs git or a gate.")
+        description="Report a plan: the state of each unit not done, read from the unit folders, the number of "
+                    "done units, which are counted and not listed, and the Resume section of plan.md. It never "
+                    "runs git or a gate.")
     status.add_argument("name", nargs="?")
     status.add_argument("--json", action="store_true", help="print the report as JSON")
     progress = commands.add_parser(
@@ -117,17 +157,27 @@ def build_parser() -> argparse.ArgumentParser:
     decide = commands.add_parser(
         "decide", help="log a decision, and set or drop a rule in force",
         description="Append the decision, dated, to decisions.md. --rule KEY also sets KEY's entry in the In force "
-                    "section of plan.md, replacing the old one; --drop KEY removes it.")
+                    "section of plan.md, replacing the old one; --drop KEY removes one. --drop is repeatable and "
+                    "combines with --rule, so a rule replaces the ones it supersedes in one call. A rule's text is "
+                    f"at most {RULE_LIMIT} characters. A --rule call is {refused_over_limit}.")
     decide.add_argument("text")
     decide.add_argument("--plan", metavar="NAME")
-    rules = decide.add_mutually_exclusive_group()
-    rules.add_argument("--rule", metavar="KEY", help="set the rule KEY in the In force section")
-    rules.add_argument("--drop", metavar="KEY", help="remove the rule KEY from the In force section")
+    decide.add_argument("--rule", metavar="KEY", help="set the rule KEY in the In force section")
+    decide.add_argument("--drop", metavar="KEY", action="append", default=[],
+                        help="remove the rule KEY from the In force section; repeatable")
     resume_parser = commands.add_parser(
         "resume", help="replace the Resume section of plan.md",
-        description="Replace the Resume section of plan.md with the text given.")
+        description="Replace the Resume section of plan.md with the text given. The call is "
+                    f"{refused_over_limit}.")
     resume_parser.add_argument("text")
     resume_parser.add_argument("--plan", metavar="NAME")
+    models_parser = commands.add_parser(
+        "models", help="set the Models section of plan.md",
+        description="Replace the Models section of plan.md with the models the user chose: the first line is "
+                    "coordinator: <model> [<effort>], then the models of the units. The choice is logged to "
+                    f"decisions.md. The call is {refused_over_limit}.")
+    models_parser.add_argument("text")
+    models_parser.add_argument("--plan", metavar="NAME")
     return parser
 
 
@@ -179,11 +229,13 @@ def cmd_new(scope: Scope, name: str) -> str:
     path = scope.folder("pending", name)
     (path / "briefs").mkdir(parents=True)
     (path / "units").mkdir()
-    (path / "plan.md").write_text(PLAN_TEMPLATE.format(name=name), encoding="utf-8")
+    limits = {heading: section.characters for heading, section in SECTION_LIMITS.items()}
+    template = PLAN_TEMPLATE.format(name=name, rule_limit=RULE_LIMIT, limits=limits)
+    (path / "plan.md").write_text(template, encoding="utf-8")
     _write_coordinator(scope, path)
     return (f"{path.resolve()}\n"
-            f"next: write plan.md and the briefs, ask the user to approve the start checkpoint, "
-            f"then bkf plan approve {name} --model M\n")
+            f"next: write plan.md and the briefs, ask the user to approve the start checkpoint and to choose "
+            f"the models, record them with bkf plan models --plan {name}, then bkf plan approve {name}\n")
 
 
 def cmd_approve(scope: Scope, name: str) -> str:
@@ -206,12 +258,25 @@ def cmd_approve(scope: Scope, name: str) -> str:
     return f"{target.resolve()}\n"
 
 
+def approve_model(scope: Scope, name: str, model: str | None, effort: str | None) -> tuple[str, str | None]:
+    check_name(name)
+    if model is not None:
+        return model, effort
+    plan_mds = [scope.folder(state, name) / "plan.md" for state in ("pending", "running")]
+    plan_md = next((path for path in plan_mds if path.is_file()), None)
+    coordinator = coordinator_of(_read(plan_md)) if plan_md is not None else None
+    if coordinator is None:
+        raise PlanError("--model is required, or a coordinator line in the plan's Models section (bkf plan models)")
+    chosen, chosen_effort = coordinator
+    return chosen, effort if effort is not None else chosen_effort
+
+
 def coordinator_prompt(name: str) -> str:
     return (f"Coordinate plan {name} with the agentic-work skill: the user already approved it. "
             f"Start with `bkf plan status {name}`, then launch the next wave.\n")
 
 
-def hand_off(scope: Scope, name: str, model: str, effort: str | None, *, stay: bool) -> int:
+def hand_off(scope: Scope, name: str, model: str, effort: str | None, *, stay: bool, retry: str) -> int:
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", prefix="bkf-plan-", suffix=".md",
                                      delete=False) as handle:
         handle.write(coordinator_prompt(name))
@@ -223,11 +288,28 @@ def hand_off(scope: Scope, name: str, model: str, effort: str | None, *, stay: b
         arguments.append("--handoff")
     status = bkf_launch.main(arguments)
     if status != 0:
-        print(f"bkf plan: plan {name} is approved, but its coordinator did not open; "
-              f"run bkf plan approve {name} again to open it", file=sys.stderr)
+        print(f"bkf plan: the coordinator of plan {name} did not open; "
+              f"run {retry} {name} again to open it", file=sys.stderr)
     elif stay:
         print("handoff: this session stays open; the new session coordinates the plan, so do not act on it here.")
     return status
+
+
+def cmd_handoff(scope: Scope, name: str | None) -> int:
+    name, path = find_coordinated_plan(scope, name)
+    if path != scope.folder("running", name):
+        raise PlanError(f"plan {name} is not running: bkf plan approve hands a pending plan off")
+    stale = _stale_unit(path)
+    if stale is not None:
+        raise PlanError(f"plan.md is older than the last change of unit {stale}: "
+                        "write Resume with bkf plan resume first, at the end of the wave")
+    plan_md = path / "plan.md"
+    coordinator = coordinator_of(_read(plan_md)) if plan_md.is_file() else None
+    if coordinator is None:
+        raise PlanError(f"plan {name} has no coordinator line in Models: "
+                        "ask the user and record it with bkf plan models")
+    model, effort = coordinator
+    return hand_off(scope, name, model, effort, stay=False, retry="bkf plan handoff")
 
 
 def cmd_list(scope: Scope) -> str:
@@ -351,8 +433,6 @@ def unit_line(unit: dict[str, Any]) -> str:
     parts.append(f"receipt {unit['receipt']}" if unit["receipt"] else "no receipt")
     if unit["worktree"]:
         parts.append("worktree live")
-    if unit["integrated"]:
-        parts.append("integrated with conflicts" if unit["conflicts"] else "integrated")
     return f"  {unit['name']}: " + ", ".join(parts)
 
 
@@ -442,8 +522,29 @@ def _section_edit(text: str, heading: str, body_of: Callable[[list[str]], list[s
     return new
 
 
-def _put_section(path: Path, heading: str, body_of: Callable[[list[str]], list[str]], before: str | None) -> None:
-    _store(path, _section_edit(_read(path), heading, body_of, before))
+def _sections(text: str) -> list[tuple[str, list[str]]]:
+    sections: list[tuple[str, list[str]]] = []
+    for line in text.splitlines(keepends=True):
+        if line.startswith("## "):
+            sections.append((line[3:].strip(), []))
+        elif sections:
+            sections[-1][1].append(line)
+    return sections
+
+
+def _section_size(body: list[str]) -> int:
+    return sum(map(len, body))
+
+
+def _size_note(text: str) -> str:
+    if len(text) <= PLAN_NOTE_THRESHOLD:
+        return ""
+    sizes = [(name, _section_size(body)) for name, body in _sections(text)]
+    largest_first = sorted(sizes, key=lambda section: section[1], reverse=True)
+    listing = ", ".join(f"{name} {size}" for name, size in largest_first)
+    return (f"note: plan.md is {len(text)} characters, over {PLAN_NOTE_THRESHOLD}; its sections, largest first: "
+            f"{listing}; a closed wave keeps one line in Waves, and rules that no longer bind are dropped with "
+            "bkf plan decide --drop\n")
 
 
 def _plan_md(scope: Scope, name: str | None) -> tuple[str, Path]:
@@ -492,11 +593,26 @@ def _without_rule(key: str) -> Callable[[list[str]], list[str]]:
     return body_of
 
 
-def _log_line(day: str, rule: str | None, drop: str | None, line: str) -> str:
+def _check_limits(plan_text: str) -> None:
+    refusals = []
+    for name, body in _sections(plan_text):
+        section = SECTION_LIMITS.get(name)
+        size = _section_size(body)
+        if section is None or size <= section.characters:
+            continue
+        keys = "".join(f"\n  {match[1]}: {len(line.rstrip())}" for line in body if (match := RULE_PATTERN.match(line)))
+        refusals.append(f"{name} would be {size} characters, over {section.characters}: {section.hint}{keys}")
+    if refusals:
+        raise PlanError("\n".join(refusals))
+
+
+def _log_line(day: str, rule: str | None, drops: list[str], line: str) -> str:
+    dropped = ", ".join(f"[{key}]" for key in drops)
     if rule is not None:
-        return f"- {day} [{rule}]: {line}"
-    if drop is not None:
-        return f"- {day} [{drop}] dropped: {line}"
+        replaced = f" replaces {dropped}" if drops else ""
+        return f"- {day} [{rule}]{replaced}: {line}"
+    if drops:
+        return f"- {day} {dropped} dropped: {line}"
     return f"- {day}: {line}"
 
 
@@ -507,27 +623,37 @@ def _append_log(path: Path, plan_name: str, entries: list[str]) -> None:
     _store(path, current + "".join(f"{entry}\n" for entry in entries))
 
 
-def cmd_decide(scope: Scope, text: str, name: str | None, rule: str | None, drop: str | None) -> str:
+def cmd_decide(scope: Scope, text: str, name: str | None, rule: str | None, drops: list[str]) -> str:
     line = text.strip()
     if not line:
         raise PlanError("decision is empty")
     if "\n" in line:
         raise PlanError("decision must be one line")
-    key = rule if rule is not None else drop
-    if key is not None:
+    drops = list(dict.fromkeys(drops))
+    keys = drops if rule is None else [rule, *drops]
+    for key in keys:
         check_key(key)
+    if rule in drops:
+        raise PlanError(f"--drop {rule} names the rule being set: setting a key again already replaces it, "
+                        "so leave that --drop out")
+    if rule is not None and len(line) > RULE_LIMIT:
+        raise PlanError(f"rule is {len(line)} characters, over {RULE_LIMIT}: keep the rule and its reason, "
+                        "and put the detail in a file of the plan folder that the rule names")
     plan_name, path = _plan_md(scope, name)
     log = path.parent / "decisions.md"
-    migrated, plan_text = _take_decisions(_read(path))
-    anchor = _in_force_anchor(plan_text)
+    migrated, old_text = _take_decisions(_read(path))
+    anchor = _in_force_anchor(old_text)
+    plan_text = old_text
+    for key in drops:
+        plan_text = _section_edit(plan_text, "## In force", _without_rule(key), anchor)
     if rule is not None:
         plan_text = _section_edit(plan_text, "## In force", _with_rule(rule, f"- **{rule}**: {line}"), anchor)
-    elif drop is not None:
-        plan_text = _section_edit(plan_text, "## In force", _without_rule(drop), anchor)
-    entries = [*(migrated or []), _log_line(today(), rule, drop, line)]
+        _check_limits(plan_text)
+    entries = [*(migrated or []), _log_line(today(), rule, drops, line)]
     _append_log(log, plan_name, entries)
     output = f"{log.resolve()}\n"
-    if migrated is not None or key is not None:
+    writes_plan = migrated is not None or bool(keys)
+    if writes_plan:
         _store(path, plan_text)
         output += f"{path.resolve()}\n"
     if migrated is not None:
@@ -535,16 +661,72 @@ def cmd_decide(scope: Scope, text: str, name: str | None, rule: str | None, drop
             f"moved {len(migrated)} decision(s) to decisions.md; plan.md now keeps only In force: "
             "set each one that still binds the run with bkf plan decide --rule <key>\n"
         )
+    if writes_plan:
+        output += _size_note(plan_text)
     return output
 
 
-def cmd_resume(scope: Scope, text: str, name: str | None) -> str:
+def _new_section_body(text: str, what: str) -> list[str]:
     if not text.strip():
-        raise PlanError("resume is empty")
+        raise PlanError(f"{what} is empty")
     body = _clean(text.strip().split("\n"))
-    _, path = _plan_md(scope, name)
-    _put_section(path, "## Resume", lambda old: body, before=None)
-    return f"{path.resolve()}\n"
+    heading_line = next((line for line in body if line.startswith("## ")), None)
+    if heading_line is not None:
+        raise PlanError(f"{what} has the line {heading_line!r}, which would start a new section of plan.md: "
+                        "write it without the ##")
+    return body
+
+
+def _models_body(plan_text: str) -> list[str] | None:
+    lines = plan_text.splitlines(keepends=True)
+    span = _section_span(lines, "## Models")
+    return None if span is None else _clean(lines[span[0] + 1:span[1]])
+
+
+def _coordinator_match(body: list[str]) -> re.Match[str] | None:
+    return COORDINATOR_PATTERN.fullmatch(body[0].strip()) if body else None
+
+
+def coordinator_of(plan_text: str) -> tuple[str, str | None] | None:
+    match = _coordinator_match(_models_body(plan_text) or [])
+    return None if match is None else (match[1], match[2])
+
+
+def plan_has_models(plan_md: Path) -> bool:
+    return plan_md.is_file() and bool(_models_body(_read(plan_md)))
+
+
+def cmd_models(scope: Scope, text: str, name: str | None) -> str:
+    body = _new_section_body(text, "models")
+    if _coordinator_match(body) is None:
+        raise PlanError("the first line of models must be coordinator: <model> [<effort>], "
+                        "the coordinator model the user chose")
+    plan_name, path = _plan_md(scope, name)
+    plan_text = _read(path)
+    lines = plan_text.splitlines(keepends=True)
+    anchor = "## In force" if _section_span(lines, "## In force") is not None else _in_force_anchor(plan_text)
+    new_text = _section_edit(plan_text, "## Models", lambda old: body, before=anchor)
+    _check_limits(new_text)
+    _store(path, new_text)
+    log = path.parent / "decisions.md"
+    summary = " / ".join(line.strip() for line in body if line.strip())
+    _append_log(log, plan_name, [f"- {today()} [models]: {summary}"])
+    return f"{log.resolve()}\n{path.resolve()}\n" + _size_note(new_text)
+
+
+def cmd_resume(scope: Scope, text: str, name: str | None, environ: Mapping[str, str]) -> str:
+    body = _new_section_body(text, "resume")
+    found_name, path = _plan_md(scope, name)
+    plan_text = _section_edit(_read(path), "## Resume", lambda old: body, before=None)
+    _check_limits(plan_text)
+    _store(path, plan_text)
+    output = f"{path.resolve()}\n" + _size_note(plan_text)
+    tokens = context_hook.session_tokens(environ.get(context_hook.SESSION_ENV, ""),
+                                         Path(environ.get("HOME") or Path.home()))
+    if tokens is not None and tokens > HANDOFF_CONTEXT_TOKENS:
+        output += (f"next: bkf plan handoff {found_name} (this session holds {tokens} tokens of context; "
+                   "a fresh coordinator starts from plan.md and Resume)\n")
+    return output
 
 
 def cmd_status(scope: Scope, name: str | None, as_json: bool) -> str:
@@ -559,7 +741,11 @@ def cmd_status(scope: Scope, name: str | None, as_json: bool) -> str:
                   "plan_stale": stale is not None}
         return json.dumps(report, indent=2, ensure_ascii=False) + "\n"
     lines = [f"plan {name} ({state}) {path.resolve()}"]
-    lines.extend(unit_line(unit) for unit in units)
+    open_units = [unit for unit in units if not is_done(unit)]
+    lines.extend(unit_line(unit) for unit in open_units)
+    done = len(units) - len(open_units)
+    if done:
+        lines.append(f"  done: {done} units (bkf plan status --json lists every unit)")
     if plan_text is None:
         lines.append("no plan.md")
     elif resume is not None:
@@ -607,6 +793,10 @@ def planned_units(plan: Path) -> list[str]:
     return [name for name in names if not is_wave_unit(plan / "units" / name)]
 
 
+def is_done(unit: dict[str, Any]) -> bool:
+    return unit["integrated"] or (unit["verdict"] == "pass" and not unit["worktree"])
+
+
 def progress_of(plan: Path, now: float) -> dict[str, Any]:
     done = 0
     running: list[tuple[str, int]] = []
@@ -614,10 +804,9 @@ def progress_of(plan: Path, now: float) -> dict[str, Any]:
     for name in names:
         unit = plan / "units" / name
         report = unit_report(unit)
-        passed = report["verdict"] == "pass"
-        if report["integrated"] or (passed and not report["worktree"]):
+        if is_done(report):
             done += 1
-        elif report["begun"] and not passed:
+        elif report["begun"] and report["verdict"] != "pass":
             running.append((name, max(0, int((now - (unit / "base").stat().st_mtime) // 60))))
     total = len(names)
     return {"done": done, "total": total, "percent": done * 100 // total if total else 0, "running": running}
@@ -666,8 +855,6 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
     if args.command == "approve":
         if args.here and (args.model or args.effort or args.stay):
             parser.error("--here opens no session, so it takes no --model, --effort or --stay")
-        if not args.here and not args.model:
-            parser.error("the following arguments are required: --model (or --here)")
     environ = os.environ if environ is None else environ
     cwd = Path.cwd() if cwd is None else cwd
     if args.command == "progress" and args.line:
@@ -678,18 +865,23 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         if args.command == "new":
             output = cmd_new(scope, args.name)
         elif args.command == "approve":
+            chosen = None if args.here else approve_model(scope, args.name, args.model, args.effort)
             sys.stdout.write(cmd_approve(scope, args.name))
             sys.stdout.flush()
-            if args.here:
+            if chosen is None:
                 print(f"this session coordinates plan {args.name}; start with bkf plan status {args.name}")
                 return 0
-            return hand_off(scope, args.name, args.model, args.effort, stay=args.stay)
+            return hand_off(scope, args.name, *chosen, stay=args.stay, retry="bkf plan approve")
+        elif args.command == "handoff":
+            return cmd_handoff(scope, args.name)
         elif args.command == "list":
             output = cmd_list(scope)
         elif args.command == "decide":
             output = cmd_decide(scope, args.text, args.plan, args.rule, args.drop)
         elif args.command == "resume":
-            output = cmd_resume(scope, args.text, args.plan)
+            output = cmd_resume(scope, args.text, args.plan, environ)
+        elif args.command == "models":
+            output = cmd_models(scope, args.text, args.plan)
         elif args.command == "progress":
             output = cmd_progress(scope, args.name, False)
         else:

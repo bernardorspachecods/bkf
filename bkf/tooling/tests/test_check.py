@@ -1118,6 +1118,10 @@ class VersionTwoParseTests(unittest.TestCase):
         self.refused("check.steps.web.run must be a command, or name a kind of check.tests in check.steps.web.kind",
                      web, {"inputs": ["apps/web"]}, drop=False)
 
+    def test_a_kind_that_no_step_runs_is_refused(self) -> None:
+        self.refused('bkf.json: no step runs the kind db of check.tests.kinds: add a step with "kind": "db" to '
+                     "check.steps, or remove the kind", ("steps", "db"), {"run": "true", "inputs": ["apps/api"]})
+
     def test_version_1_has_no_budgets_tests_or_ci(self) -> None:
         declaration = self.parse({"version": 1, "steps": {"web": {"run": "true", "inputs": ["."]}}})
         self.assertEqual((declaration.version, declaration.budgets, declaration.tests), (1, None, None))
@@ -1223,6 +1227,7 @@ class CiStepTests(CheckFixture):
         self.section.update(version=2, budgets={"fast": 120, "full": 900},
                             tests={"max_files": 10, "kinds": {"unit": {"files": ["app/*"], "run": "true {files}"}}})
         self.steps["perf"] = {**self.step("perf", ["app"]), "ci": True}
+        self.steps["units"] = {"kind": "unit", "inputs": ["app"], "ci": True}
         self.declare(self.repo)
         self.commit(self.repo)
         self.git(self.work, "merge", "-q", "main")
@@ -1261,7 +1266,8 @@ class KindStepTests(CheckFixture):
             "unit": {"files": ["app/**/*.t"], "dir": "app",
                      "run": f"echo unit >> '{self.ran}'; printf '%s\\n' \"$PWD\" {{files}} > '{self.seen}'"},
         }
-        self.steps = {"unit": {"kind": "unit", "inputs": ["app"]}}
+        self.steps = {"unit": {"kind": "unit", "inputs": ["app"]},
+                      "special": {"kind": "special", "inputs": ["app"], "ci": True}}
         self.section.update(version=2, budgets={"fast": 120, "full": 900}, steps=self.steps,
                             tests={"max_files": 1, "kinds": self.kinds}, ignore=["docs", "*.md", "bkf.json", "shared",
                                                                                  "backend"])
@@ -1548,6 +1554,7 @@ class TimesTests(CheckFixture):
         self.section.update(version=2, budgets={"fast": 120, "full": 900},
                             tests={"max_files": 10, "kinds": {"unit": {"files": ["app/*"], "run": "true {files}"}}})
         self.steps["perf"] = {**self.step("perf", ["app"]), "ci": True}
+        self.steps["units"] = {"kind": "unit", "inputs": ["app"], "ci": True}
         self.declare(self.work)
 
     def times(self) -> str:
