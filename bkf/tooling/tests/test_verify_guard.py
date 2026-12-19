@@ -41,6 +41,7 @@ class WaitingTests(unittest.TestCase):
             "cd x && sleep 60 && ls", "(sleep 60)", "echo $(sleep 60)", "sleep 60 > log 2>&1", "nohup sleep 60 &",
             "while true; do sleep 60; done", "bash -c 'sleep 60'", "zsh -lc \"bash -c 'sleep 60'\"",
             "timeout 600 sleep 240", "gtimeout -k 5 -s INT 600 sleep 240", "timeout 600 zsh -c 'sleep 240'",
+            "echo 240 | xargs sleep 240", "find . -maxdepth 0 -exec sleep 240 \\;",
         )
 
     def test_short_sleeps_and_text_about_sleeping_are_allowed(self) -> None:
@@ -174,6 +175,21 @@ class TestsByHandTests(unittest.TestCase):
             "eval 'pytest'", "echo $(pytest -q)", "(cd ui && npm test) 2>&1 | tail", "if true; then pytest; fi",
             "ls\npytest", "node scripts/bd/em-fila.mjs npm run test:anything",
             "node scripts/test-run.mjs -- pnpm -r test", "node scripts/bd/em-fila.mjs npx vitest",
+        )
+
+    def test_runners_are_found_behind_xargs_find_and_bunx(self) -> None:
+        root = self.repository(declaration(2))
+        self.assert_refused(
+            root, "ls src/*.test.ts | xargs pnpm exec vitest run", "git ls-files '*.test.ts' | xargs -0 -n 5 npx vitest run",
+            "xargs -I {} -P 4 node --test {} < files.txt", "find . -name '*.test.ts' -exec npx vitest run {} +",
+            "find src -name '*.test.mjs' -execdir node --test {} \\;", "bunx vitest run", "bunx --bun vitest",
+            "find . -name x -exec rm {} \\; -exec node --test {} \\;",
+            "find . -name x -exec rm {} \\; -o -name '*.py' -exec pytest {} +", "ls | xargs npm run jogo:manual",
+        )
+        self.assert_allowed(
+            root, "ls | xargs grep -l vitest", "find . -name '*.test.ts' -exec grep -l it.only {} +",
+            "find . -name __pycache__ -exec rm -rf {} +", "printf x | xargs", "bunx prettier --check .",
+            "git ls-files '*.ts' | xargs pnpm exec prettier --write",
         )
 
     def test_a_declared_script_is_the_same_script_however_it_is_called(self) -> None:

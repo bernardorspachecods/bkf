@@ -20,6 +20,9 @@ MANAGER_VALUE_OPTIONS = {
 }
 EXEC_COMMANDS = {"pnpm": {"exec", "dlx"}, "npm": {"exec", "x"}, "yarn": {"exec", "dlx"}}
 EXEC_VALUE_OPTIONS = {"-p", "--package"}
+XARGS_VALUE_OPTIONS = {"-n", "-I", "-i", "-L", "-l", "-P", "-s", "-E", "-e", "-d", "-a", "-J", "-R", "-S"}
+FIND_EXEC = {"-exec", "-execdir", "-ok", "-okdir"}
+FIND_EXEC_ENDS = {";", "+"}
 MANAGER_COMMANDS = {"install", "i", "add", "remove", "rm", "update", "up", "ci"}
 MANAGER_BINARIES = {"vitest", "playwright"}
 NODE_VALUE_OPTIONS = {
@@ -75,6 +78,19 @@ def _manager_words(name: str, args: list[str]) -> list[str]:
     return rest
 
 
+def _find_executes(args: list[str]) -> list[list[str]]:
+    commands, current = [], None
+    for word in args:
+        if current is None:
+            current = [] if word in FIND_EXEC else None
+        elif word in FIND_EXEC_ENDS:
+            commands.append(current)
+            current = None
+        else:
+            current.append(word)
+    return commands + ([current] if current else [])
+
+
 def _unwrapped(words: list[str]) -> Command | None:
     if any(first == "command" and second in ("-v", "-V") for first, second in zip(words, words[1:])):
         return None
@@ -83,8 +99,14 @@ def _unwrapped(words: list[str]) -> Command | None:
     if found is None:
         return None
     name, args = found
-    if name == "npx":
+    if name in ("npx", "bunx"):
         return _unwrapped(_after_options(args, EXEC_VALUE_OPTIONS))
+    if name == "xargs":
+        rest = _after_options(args, XARGS_VALUE_OPTIONS)
+        return _unwrapped(rest) if rest else found
+    if name == "find" or name.startswith("-"):
+        executed = [command for command in map(_unwrapped, _find_executes([name, *args])) if command is not None]
+        return next((command for command in executed if _runs_tests(*command)), next(iter(executed), found))
     if name in MANAGER_VALUE_OPTIONS:
         rest = _manager_words(name, args)
         if rest and rest[0] in EXEC_COMMANDS[name]:
