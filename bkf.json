@@ -11,7 +11,14 @@
       "tooling-tests": {
         "run": "PYTHONPATH=bkf/tooling \"$(uv tool dir)/bkf-tooling/bin/python3\" bkf/tooling/tests/changed_tests.py",
         "inputs": [
-          "bkf/tooling"
+          "bkf/tooling/*.py",
+          "bkf/tooling/*_rule*.txt",
+          "bkf/tooling/commands.md",
+          "bkf/tooling/pyproject.toml",
+          "bkf/updates",
+          "bkfhand/system.md",
+          ".github/workflows/release.yml",
+          "agent-skills/skills/agentic-work/roles"
         ],
         "cores": [2, 8],
         "changed": true
@@ -24,6 +31,22 @@
           "bkf",
           "bkfhand",
           "records"
+        ]
+      },
+      "agent-cli-e2e": {
+        "run": "bash agent-skills/tests/e2e-agent-cli.sh",
+        "inputs": [
+          "agent-skills/tests",
+          "bkf/tooling/*.py"
+        ],
+        "requires": "tmux",
+        "slow": true,
+        "timeout": 300
+      },
+      "skill-tests": {
+        "run": "python3 -m unittest discover -s agent-skills/skills/session-review/tests",
+        "inputs": [
+          "agent-skills/skills/session-review"
         ]
       }
     },

@@ -220,18 +220,6 @@ print(d["schema"] == 2 and [x["branch"] for x in e] == ["merge-a", "merge-b"] an
   end
 }
 
-suite() {
-  local name=$1 log
-  log=$work/suite-$(echo "$name" | tr -c 'a-z0-9' '-').log
-  shift
-  if (cd "$bkf_root" && "$@") >"$log" 2>&1; then
-    echo "PASS $name"
-  else
-    echo "FAIL $name: exit $? (last line: $(tail -n 1 "$log" | tr -d '\r'))"
-    failed=1
-  fi
-}
-
 case_no_leftovers() {
   begin "no leftovers"
   local tmux_ls_after real_store_after new_entries
@@ -250,16 +238,11 @@ if [ -n "$bkf_missing" ]; then
     "merge queue"; do
     skip "$c" "$bkf_missing"
   done
-  skip "bkf suites" "$bkf_missing"
 else
   t new-session -d -s main -n boot "sleep 3600"
   case_handoff
   case_app_style
   case_merge_queue
-
-  suite "bkf tooling tests" env PYTHONPATH=bkf/tooling "$py" -m unittest discover -s bkf/tooling/tests
-  suite "bkf skills check" bkf skills --check .
-  suite "bkf validate" bkf validate .
 fi
 
 case_no_leftovers

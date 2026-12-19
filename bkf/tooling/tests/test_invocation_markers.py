@@ -11,7 +11,6 @@ sys.path.insert(0, str(TOOLING))
 import skill_catalog_common  # noqa: E402
 from skill_catalog_common import validate_repository  # noqa: E402
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
 CODES = {"INVOCATION_MARKERS_MISMATCH", "INVOCATION_EXEMPTION_STALE", "DISABLE_MODEL_INVOCATION_INVALID"}
 OPEN_CODEX = "policy:\n  allow_implicit_invocation: false\n"
 
@@ -91,11 +90,6 @@ class InvocationMarkerTests(unittest.TestCase):
         self.assertFalse(
             any(issue["code"] == "FRONTMATTER_FIELD_UNKNOWN" for issue in report["issues"]), report["issues"]
         )
-
-    def test_repository_skills_keep_their_markers_paired(self):
-        report = validate_repository(REPO_ROOT)
-        found = [issue for issue in report["issues"] if issue["code"] in CODES]
-        self.assertEqual(found, [], found)
 
 
 if __name__ == "__main__":
