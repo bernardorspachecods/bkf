@@ -14,7 +14,7 @@
         "tooling": {
           "files": ["bkf/tooling/tests/test_*.py"],
           "dir": "bkf/tooling/tests",
-          "run": "PYTHONPATH=.. BKF_CORES=4 \"$(uv tool dir)/bkf-tooling/bin/python3\" changed_tests.py {files}"
+          "run": "PYTHONPATH=.. BKF_CORES=\"${BKF_CORES:-4}\" \"$(uv tool dir)/bkf-tooling/bin/python3\" changed_tests.py {files}"
         },
         "session-review": {
           "files": ["agent-skills/skills/session-review/tests/test_*.py"],
@@ -25,7 +25,7 @@
     },
     "steps": {
       "tooling-tests": {
-        "run": "PYTHONPATH=bkf/tooling \"$(uv tool dir)/bkf-tooling/bin/python3\" bkf/tooling/tests/changed_tests.py",
+        "kind": "tooling",
         "inputs": [
           "bkf/tooling/*.py",
           "bkf/tooling/*_rule*.txt",
@@ -61,7 +61,7 @@
         "timeout": 300
       },
       "skill-tests": {
-        "run": "python3 -m unittest discover -s agent-skills/skills/session-review/tests",
+        "kind": "session-review",
         "inputs": [
           "agent-skills/skills/session-review"
         ]

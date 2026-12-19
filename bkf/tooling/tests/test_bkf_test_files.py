@@ -77,7 +77,7 @@ class CommandTest(unittest.TestCase):
     def declare(self, max_files: int = 4, **section: object) -> None:
         content = {"version": 2, "budgets": {"fast": 10, "full": 20},
                    "tests": {"max_files": max_files, "kinds": self.kinds},
-                   "steps": {"all": {"run": "true", "inputs": ["."]}}, **section}
+                   "steps": {name: {"kind": name, "inputs": ["."]} for name in self.kinds}, **section}
         self.write("bkf.json", json.dumps({"check": content}))
 
     def enter(self, folder: Path) -> None:

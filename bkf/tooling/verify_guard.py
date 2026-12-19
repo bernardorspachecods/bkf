@@ -331,9 +331,7 @@ def _tests_by_hand(command: str, cwd: object) -> str | None:
     if found is None:
         return None
     root, declaration = found
-    named = [(f"step `{step.name}`", step.run, step.dir) for step in declaration.steps]
-    named += [(f"test kind `{kind.name}`", kind.run, kind.dir) for kind in declaration.tests.kinds]
-    runs = [(label, run, "" if folder == "." else folder) for label, run, folder in named]
+    runs = [(f"step `{step.name}`", step.run, "" if step.dir == "." else step.dir) for step in declaration.steps]
     declared = [(label, _last_commands(run), _script_of(_last_commands(run), base=folder))
                 for label, run, folder in runs]
     base = posixpath.relpath(os.path.realpath(cwd), root) if isinstance(cwd, str) else "."

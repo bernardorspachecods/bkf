@@ -145,7 +145,7 @@ VERSION_2_CHECK = {
     "budgets": {"fast": 60, "full": 120},
     "tests": {"max_files": 5, "kinds": {"unit": {"files": ["**/*.test.ts"], "run": "true {files}"}}},
     "steps": {
-        "web": {"run": "true", "inputs": ["seed.txt"]},
+        "web": {"kind": "unit", "inputs": ["seed.txt"]},
         "db": {"run": "true", "inputs": ["seed.txt"], "slow": True},
         "db-perf": {"run": "true", "inputs": ["seed.txt"], "ci": True},
     },

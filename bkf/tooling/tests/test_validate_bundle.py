@@ -59,7 +59,8 @@ class DeclarationTests(unittest.TestCase):
             "version": 2,
             "budgets": {"fast": 120, "full": 900},
             "tests": {"max_files": 10, "kinds": {"unit": {"files": ["app/**/*.test.ts"], "run": "pnpm test {files}"}}},
-            "steps": {"perf": {"run": "pnpm perf", "inputs": ["app"], "ci": True}},
+            "steps": {"unit": {"kind": "unit", "inputs": ["app"]},
+                      "perf": {"run": "pnpm perf", "inputs": ["app"], "ci": True}},
         }
         self.assertEqual(findings(json.dumps(content)), [])
 

@@ -70,7 +70,8 @@ version 1, requires `budgets` and `tests`, and allows `ci` and `kind` on a step.
     default the root.
 - `kind` on a step: the name of a kind of `tests`, instead of `run`; a step takes exactly one of the two. The step runs
   the kind's `run` in its `dir`, and `{files}` receives every tracked file whose first matching kind is that one, so the
-  line must run those files. A step whose kind has no tracked file fails.
+  line must run those files. A step whose kind has no tracked file fails. Every kind must be run by at least one
+  step, so that the gate runs every line `bkf test` uses.
 - `ci` on a step: `true` or `false`, default `false`. A `ci` step runs only with
   `bkf check --all` or by name. `ci` and `slow` cannot both be true.
 
