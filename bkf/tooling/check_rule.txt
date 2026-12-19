@@ -1,1 +1,1 @@
-checks: run `bkf check` once when the work is finished, `bkf check --fast` in the middle; do not choose tests yourself. A single test file by hand is free.
+checks: run `bkf check` once when the work is finished (`bkf merge` runs it), `bkf check --fast` in the middle; do not choose tests yourself. Run a test file you are writing with `bkf test FILE...` where `check` is version 2, else by hand; never a suite by hand. Wait for a long command with `run_in_background`, never by polling or watching the load.

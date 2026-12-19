@@ -134,6 +134,7 @@ repository gets, including checks of files git ignores.
 
 | When | Command |
 | --- | --- |
+| While you write a test, where `check` is version 2 | [`bkf test FILE...`](#bkf-test) |
 | In the middle of the work | `bkf check --fast` |
 | When the work is finished | `bkf check` |
 | At a commit | `bkf check --commit`, called by the repository's pre-commit hook |
@@ -143,8 +144,8 @@ repository gets, including checks of files git ignores.
 A step declared [`ci`](/bkf/tooling/bkf-json.md#check-version-2) runs only with `--all` or when named, so
 `bkf check`, `--fast`, `--commit` and `bkf merge verify` leave it out.
 
-One test file run while you write it needs no `bkf check`; where `bkf.json` declares
-its kind, [`bkf test`](#bkf-test) runs it.
+Where `check` is version 1, run the test file you are writing by hand: it needs no
+`bkf check`.
 
 **What runs.** A step is left alone when it is unchanged since the base or
 already passed on the same content. A pass depends on the step's `name` and `run`,
