@@ -8,13 +8,11 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from agent_modes import expansions
-from launch_guard import _deny, command_segments, program, shell_strings, top_segments
+from launch_guard import _deny, command_segments, program_inside_timeout, shell_strings, top_segments
 
 SLEEP_LIMIT = 30
 UNITS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
 DURATION = re.compile(r"(\d+(?:\.\d*)?|\.\d+|inf(?:inity)?)([smhd]?)")
-TIMEOUTS = {"timeout", "gtimeout"}
-TIMEOUT_VALUE_OPTIONS = {"-k", "--kill-after", "-s", "--signal"}
 MANAGER_VALUE_OPTIONS = {
     "pnpm": {"--filter", "-F", "--dir", "-C", "--reporter", "--loglevel", "--workspace-concurrency"},
     "npm": {"--prefix", "-C", "--workspace", "-w", "--loglevel"},
@@ -81,12 +79,10 @@ def _unwrapped(words: list[str]) -> Command | None:
     if any(first == "command" and second in ("-v", "-V") for first, second in zip(words, words[1:])):
         return None
     codes = set(shell_strings(words))
-    found = program([word for word in words if word not in codes])
+    found = program_inside_timeout([word for word in words if word not in codes])
     if found is None:
         return None
     name, args = found
-    if name in TIMEOUTS:
-        return _unwrapped(_after_options(args, TIMEOUT_VALUE_OPTIONS)[1:])
     if name == "npx":
         return _unwrapped(_after_options(args, EXEC_VALUE_OPTIONS))
     if name in MANAGER_VALUE_OPTIONS:

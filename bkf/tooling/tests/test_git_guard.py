@@ -27,6 +27,9 @@ class GitGuardTests(unittest.TestCase):
             "git push -f",
             "cd x && git branch -D old",
             "bash -c 'git branch -D old'",
+            "timeout 60 git reset --hard",
+            "timeout -k 5 60 git clean -fd",
+            "gtimeout 60 git push --force",
         ):
             result = call(command)
             self.assertIsNotNone(result, command)

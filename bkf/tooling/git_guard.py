@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from agent_modes import _without_heredoc_bodies, expansions
-from launch_guard import _expand_shell_strings, _segments, agy_tool_call, is_agy, program
+from launch_guard import _expand_shell_strings, _segments, agy_tool_call, is_agy, program_inside_timeout
 
 WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
 REASON = (
@@ -28,7 +28,7 @@ def _flags(args: list[str]) -> set[str]:
 
 
 def _discards(words: list[str]) -> bool:
-    found = program(words)
+    found = program_inside_timeout(words)
     if found is None or found[0] != "git":
         return False
     sub = _subcommand(found[1])

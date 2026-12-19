@@ -46,6 +46,7 @@ from bkf_common import (
     render_inventory_entry,
     tracking_state,
 )
+import check_plan
 from search_attached import load_search_config
 from navigation_map import GUIDANCE, LINK, WARNING_CODES, headings as bkf_headings, map_problems, navigation_rows
 
@@ -226,6 +227,15 @@ class Validator:
                 section(content, name)
             except ValueError as exc:
                 self.error("BKF_JSON_SECTION_INVALID", self.root, str(exc))
+                continue
+            if name == check_plan.SECTION:
+                self._validate_check(content)
+
+    def _validate_check(self, content: dict) -> None:
+        try:
+            check_plan.parse(json.dumps({check_plan.SECTION: content[check_plan.SECTION]}))
+        except check_plan.CheckError as exc:
+            self.error("BKF_JSON_SECTION_INVALID", self.root, str(exc))
 
     def _load_tag_vocabulary(self) -> None:
         try:

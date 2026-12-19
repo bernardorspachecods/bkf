@@ -63,6 +63,14 @@ class DeclarationTests(unittest.TestCase):
         }
         self.assertEqual(findings(json.dumps(content)), [])
 
+    def test_an_invalid_check_section_is_an_error_naming_its_key(self) -> None:
+        content = complete()
+        content["check"] = {"version": 2, "budgets": {"fast": 120}, "tests": {"max_files": 1, "kinds": {}},
+                            "steps": {"perf": {"run": "pnpm perf", "inputs": ["app"]}}}
+        found = findings(json.dumps(content))
+        self.assertEqual([code for _, code, _ in found], ["BKF_JSON_SECTION_INVALID"])
+        self.assertIn("check.budgets.full", found[0][2])
+
     def test_each_missing_section_is_one_error_saying_what_to_add(self) -> None:
         content = complete()
         del content["worktree"]

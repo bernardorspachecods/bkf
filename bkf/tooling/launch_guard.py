@@ -120,6 +120,23 @@ def _closed(words: list[str]) -> list[str]:
     return words[:-1] + ([last] if last else [])
 
 
+TIMEOUTS = {"timeout", "gtimeout"}
+TIMEOUT_VALUE_OPTIONS = {"-k", "--kill-after", "-s", "--signal"}
+
+
+def program_inside_timeout(words: list[str]) -> tuple[str, list[str]] | None:
+    found = program(words)
+    while found is not None and found[0] in TIMEOUTS:
+        rest = found[1]
+        while rest and rest[0].startswith("-"):
+            if rest[0] == "--":
+                rest = rest[1:]
+                break
+            rest = rest[2:] if rest[0] in TIMEOUT_VALUE_OPTIONS else rest[1:]
+        found = program(rest[1:])
+    return found
+
+
 def program(words: list[str]) -> tuple[str, list[str]] | None:
     rest = list(words)
     while rest:

@@ -3,11 +3,10 @@ from __future__ import annotations
 import os
 import re
 
-from launch_guard import agy_tool_call, command_segments, is_agy, program
+from launch_guard import agy_tool_call, command_segments, is_agy, program_inside_timeout
 
 CHANGING = ("enter", "wait", "verify", "land", "fail", "leave")
 READ_ONLY_ARGS = {"status", "-h", "--help"}
-DURATION = re.compile(r"\d+(\.\d+)?[smhd]?")
 PYTHON = re.compile(r"python[\d.]*")
 REASON = (
     "A delegated agent or subagent does not merge: bkf merge enter, wait, verify, land, fail and leave belong to the main agent, "
@@ -26,17 +25,12 @@ def _is_changing(args: list[str]) -> bool:
 
 
 def _runs_changing_merge(words: list[str]) -> bool:
-    found = program(words)
+    found = program_inside_timeout(words)
     if found is None:
         return False
     name, args = found
     if name == "bkf":
         return _is_changing(args)
-    if name == "timeout":
-        for index, arg in enumerate(args):
-            if DURATION.fullmatch(arg):
-                return _runs_changing_merge(args[index + 1:])
-        return False
     if PYTHON.fullmatch(name):
         for index, arg in enumerate(args):
             if not arg.startswith("-"):

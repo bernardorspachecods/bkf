@@ -129,6 +129,10 @@ class MergeGuardTest(unittest.TestCase):
             "uvx --from bkf-tooling==1.2.3 bkf merge verify",
             "/usr/bin/python3 /x/bkf_cli.py merge",
             "timeout -s KILL 60 bkf merge wait",
+            "timeout -k 5 100 bkf merge land",
+            "timeout --kill-after 5 --signal KILL 100 bkf merge land",
+            "gtimeout 60 bkf merge land",
+            "timeout 60 timeout 30 bkf merge land",
             'echo "$(bkf merge land)"',
             'echo "<<X"\nbkf merge land\nX',
         ):
