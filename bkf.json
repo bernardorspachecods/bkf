@@ -39,7 +39,8 @@
   },
   "security": {
     "version": 1,
-    "accepted": [{"rule": "unpinned-run", "path": "bkf/tooling/tests/test_security.py", "reason": "This file contains runner strings as test fixtures and expected examples; they are not commands executed by this repository."}]
+    "accepted": [{"rule": "unpinned-run", "path": "bkf/tooling/tests/test_security.py", "reason": "This file contains runner strings as test fixtures and expected examples; they are not commands executed by this repository."},
+      {"rule": "unpinned-run", "path": "bkf/tooling/tests/test_verify_guard.py", "reason": "This file holds test runner commands as guard inputs to refuse or allow; none of them is executed."}]
   },
   "visual": {
     "off": "this repository has no screens to capture"

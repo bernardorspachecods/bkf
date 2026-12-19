@@ -79,7 +79,7 @@ COMMANDS = {
         "after editing code",
     ),
     "test": (
-        "bkf_test",
+        "bkf_test_files",
         "Run the test files you are writing, each with its kind's command",
         "while writing a test or the code it covers: 'bkf test FILE...'; it takes files, never a whole suite",
         "after editing code",

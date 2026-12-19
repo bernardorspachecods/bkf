@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import bkf_test
+import bkf_test_files
 
 CLI = Path(__file__).resolve().parents[1] / "bkf_cli.py"
 AUTH = "app/(auth)/x.test.ts"
@@ -40,7 +40,7 @@ class GlobTest(unittest.TestCase):
         )
         for glob, path, expected in cases:
             with self.subTest(glob=glob, path=path):
-                self.assertEqual(bkf_test.matches(glob, path), expected)
+                self.assertEqual(bkf_test_files.matches(glob, path), expected)
 
 
 class CommandTest(unittest.TestCase):
@@ -83,7 +83,7 @@ class CommandTest(unittest.TestCase):
     def run_test(self, *files: str) -> tuple[int, str, str]:
         output, error = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(error):
-            status = bkf_test.main(list(files))
+            status = bkf_test_files.main(list(files))
         return status, output.getvalue(), error.getvalue()
 
     def runs(self) -> list[tuple[str, str, list[str]]]:
