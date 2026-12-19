@@ -7,10 +7,19 @@ import subprocess
 import tempfile
 import os
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
 import bkf_plan
+
+
+def limit(name: str) -> int:
+    return bkf_plan.SECTION_LIMITS[name].characters
+
+
+def hint(name: str) -> str:
+    return bkf_plan.SECTION_LIMITS[name].hint
 
 
 GIT_IDENTITY = ["-c", "user.email=plan@example.invalid", "-c", "user.name=test", "-c", "commit.gpgsign=false"]
@@ -103,10 +112,11 @@ class NewApproveTests(PlanTests):
         expected = {
             "In force": ("one entry per key", "a rule and its reason", "file of the plan folder",
                          "drops it in the same call", f"at most {bkf_plan.RULE_LIMIT} characters",
-                         f"the section {bkf_plan.IN_FORCE_LIMIT}"),
-            "Waves": ("still to run", "run together", "a closed wave keeps one line, what it delivered"),
+                         f"the section {limit('In force')}"),
+            "Waves": ("still to run", "run together", "a closed wave keeps one line, what it delivered",
+                      f"at most {limit('Waves')} characters"),
             "Resume": ("where the run is", "the next step", "beyond plan.md", "replaced at each wave",
-                       "never added to", f"at most {bkf_plan.RESUME_LIMIT} characters"),
+                       "never added to", f"at most {limit('Resume')} characters"),
         }
         for heading, phrases in expected.items():
             placeholder = lines[lines.index(f"## {heading}") + 2].lower()
@@ -115,14 +125,16 @@ class NewApproveTests(PlanTests):
                     self.assertIn(phrase.lower(), placeholder)
 
     def test_each_subcommand_help_says_what_it_changes(self) -> None:
+        limits = ", ".join(f"{name} {section.characters}" for name, section in bkf_plan.SECTION_LIMITS.items())
+        refused = ("refused, with nothing written, while a limited section of plan.md is over its limit in "
+                   f"characters: {limits}")
         expected = {
             "new": ("pending root", "briefs/", "units/"),
             "approve": ("running root", "new session", "--stay", "--here"),
             "status": ("unit folders", "never runs git", "counted and not listed"),
             "decide": ("decisions.md", "In force", "replacing", "--drop is repeatable", "combines with --rule",
-                       f"at most {bkf_plan.RULE_LIMIT} characters",
-                       f"past {bkf_plan.IN_FORCE_LIMIT} characters"),
-            "resume": ("Resume section", f"at most {bkf_plan.RESUME_LIMIT} characters"),
+                       f"at most {bkf_plan.RULE_LIMIT} characters", f"A --rule call is {refused}"),
+            "resume": ("Resume section", f"The call is {refused}"),
         }
         for command, phrases in expected.items():
             status, output, _ = self.run_plan(command, "--help")
@@ -759,7 +771,7 @@ class DecideResumeTests(PlanTests):
 
     def over_limit_rules(self) -> dict[str, str]:
         rules = {"zeta": "z" * 30, "alpha-rule": "a" * 50}
-        return {**rules, "mid": "m" * bkf_plan.IN_FORCE_LIMIT}
+        return {**rules, "mid": "m" * limit("In force")}
 
     def test_rule_and_drops_in_one_call_replace_the_superseded_rules(self) -> None:
         path = self.plan_with_rules({"a": "1", "b": "2", "c": "3"})
@@ -813,9 +825,9 @@ class DecideResumeTests(PlanTests):
         for excess, status in ((1, 1), (0, 0)):
             with self.subTest(excess=excess):
                 rules = {"a": "1"}
-                filled = bkf_plan.IN_FORCE_LIMIT - self.section_size({"new": "y"}) + len("\n\n") + excess
+                filled = limit("In force") - self.section_size({"new": "y"}) + len("\n\n") + excess
                 rules["filler"] = self.filler_to(filled, {"a": "1"})
-                self.assertEqual(self.section_size({**rules, "new": "y"}), bkf_plan.IN_FORCE_LIMIT + excess)
+                self.assertEqual(self.section_size({**rules, "new": "y"}), limit("In force") + excess)
                 self.plan_with_rules(rules)
                 self.assertEqual(self.decide("y", "--rule", "new")[0], status)
 
@@ -825,57 +837,120 @@ class DecideResumeTests(PlanTests):
         before = self.plan_files()
         status, output, error = self.decide("y", "--rule", "new")
         self.assertEqual((status, output), (1, ""))
-        sizes = [f"  {key}: {len(f'- **{key}**: {text}')}" for key, text in rules.items()]
+        stored = {**rules, "new": "y"}
+        sizes = [f"  {key}: {len(f'- **{key}**: {text}')}" for key, text in stored.items()]
         self.assertEqual(error.splitlines(), [
-            f"bkf plan: In force would be {self.section_size({**rules, 'new': 'y'})} characters, "
-            f"over {bkf_plan.IN_FORCE_LIMIT}",
-            "drop the rules that no longer bind in this same call (--drop KEY, repeatable), "
-            "or shorten one by setting its key again",
-            "each rule's full text stays in decisions.md",
-            "rules in force, with their size in characters:",
+            f"bkf plan: In force would be {self.section_size(stored)} characters, over {limit('In force')}: "
+            f"{hint('In force')}",
             *sizes,
         ])
         self.assertEqual(self.plan_files(), before)
 
-    def test_over_limit_in_force_refuses_a_longer_rule_and_takes_one_that_does_not_grow_it(self) -> None:
-        rules = self.over_limit_rules()
-        self.plan_with_rules(rules)
+    def test_over_limit_in_force_refuses_a_rule_even_when_it_shrinks_the_section(self) -> None:
+        self.plan_with_rules(self.over_limit_rules())
         before = self.plan_files()
-        self.assertEqual(self.decide("a" * 51, "--rule", "alpha-rule")[0], 1)
-        self.assertEqual(self.plan_files(), before)
-        self.assertEqual(self.decide("b" * 50, "--rule", "alpha-rule")[0], 0)
-        self.assertEqual(self.decide("short", "--rule", "alpha-rule")[0], 0)
-        self.assertIn("- **alpha-rule**: short\n", self.pending_plan("alpha").joinpath("plan.md").read_text())
+        for rule_text in ("a" * 51, "a" * 50, "short"):
+            with self.subTest(rule_text=rule_text):
+                self.assertEqual(self.decide(rule_text, "--rule", "alpha-rule")[0], 1)
+                self.assertEqual(self.plan_files(), before)
 
-    def test_over_limit_in_force_takes_drops_that_outweigh_the_new_rule(self) -> None:
+    def test_over_limit_in_force_takes_a_rule_only_with_drops_that_bring_it_under(self) -> None:
         path = self.plan_with_rules(self.over_limit_rules())
-        self.assertEqual(self.decide("n", "--rule", "new", "--drop", "alpha-rule")[0], 0)
-        self.assertGreater(len(path.read_text(encoding="utf-8")), bkf_plan.IN_FORCE_LIMIT)
+        before = self.plan_files()
+        self.assertEqual(self.decide("n", "--rule", "new", "--drop", "alpha-rule")[0], 1)
+        self.assertEqual(self.plan_files(), before)
+        self.assertEqual(self.decide("n", "--rule", "new", "--drop", "mid")[0], 0)
         self.assertIn("- **new**: n\n", path.read_text(encoding="utf-8"))
 
-    def test_over_limit_in_force_takes_a_drop_alone_and_a_plain_decision(self) -> None:
-        self.plan_with_rules(self.over_limit_rules())
-        self.assertEqual(self.decide("note")[0], 0)
-        self.assertEqual(self.decide("gone", "--drop", "zeta")[0], 0)
+    def over_limit_body(self, name: str, excess: int = 1) -> str:
+        entry = "- **kept**: k\n"
+        head = "\n" + (entry if name == "In force" else "")
+        return head + "x" * (limit(name) + excess - len(head) - len("\n\n")) + "\n\n"
+
+    def plan_with_bodies(self, bodies: dict[str, str]) -> Path:
+        sections = "".join(f"## {name}\n{body}" for name, body in bodies.items())
+        path = self.write_plan("alpha", f"# Plan: alpha\n\n{sections}## Gate lines\n")
+        self.write_log()
+        return path
+
+    def adding_writes(self) -> dict[str, Callable[[], tuple[int, str, str]]]:
+        return {"rule": lambda: self.decide("y", "--rule", "new"),
+                "rule with a drop": lambda: self.decide("y", "--rule", "new", "--drop", "kept"),
+                "resume": lambda: self.run_plan("resume", "Next.")}
+
+    def test_every_adding_write_is_refused_while_waves_is_over_its_limit(self) -> None:
+        self.plan_with_bodies({"In force": "\n- **kept**: k\n\n", "Waves": self.over_limit_body("Waves"),
+                               "Resume": "\nOld.\n\n"})
+        before = self.plan_files()
+        for write_name, write in self.adding_writes().items():
+            with self.subTest(write=write_name):
+                self.assertEqual(write(), (1, "", f"bkf plan: Waves would be {limit('Waves') + 1} characters, "
+                                                  f"over {limit('Waves')}: {hint('Waves')}\n"))
+                self.assertEqual(self.plan_files(), before)
+
+    def test_writes_that_only_remove_pass_with_every_limited_section_over(self) -> None:
+        bodies = {name: self.over_limit_body(name) for name in bkf_plan.SECTION_LIMITS}
+        path = self.plan_with_bodies({**bodies, "Decisions": "\n- legacy\n\n"})
+        self.assertEqual(self.decide("migrates")[0], 0)
+        self.assertNotIn("## Decisions", path.read_text(encoding="utf-8"))
+        self.assertIn("- legacy\n- 2026-05-01: migrates\n",
+                      (path.parent / "decisions.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.decide("plain")[0], 0)
+        self.assertEqual(self.decide("gone", "--drop", "kept")[0], 0)
+        self.assertNotIn("**kept**", path.read_text(encoding="utf-8"))
+
+    def test_refusal_names_every_section_over_its_limit_in_plan_order_with_keys_where_there_are_keys(self) -> None:
+        order = ["Waves", "In force", "Resume"]
+        path = self.plan_with_bodies({name: self.over_limit_body(name) for name in order})
+        before = self.plan_files()
+        status, output, error = self.decide("y", "--rule", "kept")
+        self.assertEqual((status, output), (1, ""))
+        in_force = path.read_text(encoding="utf-8").split("## In force\n")[1].split("## ")[0]
+        stored = in_force.replace("- **kept**: k\n", "- **kept**: y\n")
+        filler = stored.strip().splitlines()[1]
+        self.assertTrue(filler.startswith("x"))
+        self.assertEqual(error.splitlines(), [
+            f"bkf plan: Waves would be {limit('Waves') + 1} characters, over {limit('Waves')}: {hint('Waves')}",
+            f"In force would be {limit('In force') + 1} characters, over {limit('In force')}: {hint('In force')}",
+            f"  kept: {len('- **kept**: y')}",
+            f"Resume would be {limit('Resume') + 1} characters, over {limit('Resume')}: {hint('Resume')}",
+        ])
+        self.assertEqual(self.plan_files(), before)
+
+    def test_a_section_exactly_at_its_limit_passes_and_one_over_does_not(self) -> None:
+        for name in bkf_plan.SECTION_LIMITS:
+            for excess, status in ((1, 1), (0, 0)):
+                with self.subTest(name=name, excess=excess):
+                    self.plan_with_bodies({name: self.over_limit_body(name, excess)})
+                    write = "rule" if name == "Resume" else "resume"
+                    self.assertEqual(self.adding_writes()[write]()[0], status)
+
+    def test_a_new_entry_in_the_table_limits_its_section(self) -> None:
+        self.plan_with_bodies({"Goal": "\nA long goal.\n\n"})
+        before = self.plan_files()
+        with mock.patch.dict(bkf_plan.SECTION_LIMITS, {"Goal": bkf_plan.SectionLimit(5, "say less")}):
+            status, _, error = self.run_plan("resume", "Next.")
+        self.assertEqual((status, error), (1, "bkf plan: Goal would be 15 characters, over 5: say less\n"))
+        self.assertEqual(self.plan_files(), before)
 
     def test_resume_may_fill_its_section_to_the_limit_and_no_further(self) -> None:
         self.run_plan("new", "alpha")
         self.write_log()
-        longest = "r" * (bkf_plan.RESUME_LIMIT - len("\n\n"))
+        longest = "r" * (limit("Resume") - len("\n\n"))
         before = self.plan_files()
         status, output, error = self.run_plan("resume", longest + "r")
         self.assertEqual((status, output), (1, ""))
-        self.assertEqual(error, f"bkf plan: resume is {bkf_plan.RESUME_LIMIT + 1} characters, over "
-                                f"{bkf_plan.RESUME_LIMIT}: Resume holds where the run is, the next step and the "
-                                "files to read beyond plan.md, and is replaced, not added to; record what happened "
-                                "with bkf plan decide and no key\n")
+        self.assertEqual(error, f"bkf plan: Resume would be {limit('Resume') + 1} characters, over "
+                                f"{limit('Resume')}: {hint('Resume')}\n")
         self.assertEqual(self.plan_files(), before)
         self.assertEqual(self.run_plan("resume", longest)[0], 0)
 
-    def test_resume_limit_counts_the_text_under_a_heading_of_its_own(self) -> None:
+    def test_resume_refuses_a_heading_that_would_carry_text_past_its_limit(self) -> None:
         path = self.write_plan("alpha", "# Plan: alpha\n\n## Resume\n\nOld.\n")
-        status, _, _ = self.run_plan("resume", "Next.\n## Diary\n" + "d" * bkf_plan.RESUME_LIMIT)
-        self.assertEqual(status, 1)
+        status, output, error = self.run_plan("resume", "Next.\n## Diary\n" + "d" * limit("Resume"))
+        self.assertEqual((status, output), (1, ""))
+        self.assertEqual(error, "bkf plan: resume has the line '## Diary', which would start a new section of "
+                                "plan.md: write it without the ##\n")
         self.assertEqual(path.read_text(encoding="utf-8"), "# Plan: alpha\n\n## Resume\n\nOld.\n")
 
     def plan_of_size(self, size: int) -> Path:

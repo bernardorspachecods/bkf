@@ -35,8 +35,6 @@ NUMBERED_PATTERN = re.compile(r"[0-9]+")
 COORDINATOR_FILE = "coordinator"
 LINE_WIDTH = 60
 RULE_LIMIT = 600
-IN_FORCE_LIMIT = 8000
-RESUME_LIMIT = 2000
 PLAN_NOTE_THRESHOLD = 20000
 RULE_PATTERN = re.compile(rf"- \*\*({NAME_PATTERN.pattern})\*\*:")
 PLAN_TEMPLATE = """# Plan: {name}
@@ -51,11 +49,11 @@ _The checks that show the goal is met._
 
 ## In force
 
-_Decisions, accepted limits and delivered facts that bind the rest of the run, one entry per key, a rule and its reason, written with bkf plan decide --rule, with the detail in a file of the plan folder. A rule that replaces another drops it in the same call. A rule has at most {rule_limit} characters and the section {in_force_limit}. The dated log of every decision is decisions.md._
+_Decisions, accepted limits and delivered facts that bind the rest of the run, one entry per key, a rule and its reason, written with bkf plan decide --rule, with the detail in a file of the plan folder. A rule that replaces another drops it in the same call. A rule has at most {rule_limit} characters and the section {limits[In force]}. The dated log of every decision is decisions.md._
 
 ## Waves
 
-_The waves still to run and which units run together; a closed wave keeps one line, what it delivered._
+_The waves still to run and which units run together; a closed wave keeps one line, what it delivered; at most {limits[Waves]} characters._
 
 ## Gate lines
 
@@ -63,12 +61,28 @@ _The gate command of each unit, copied from its brief._
 
 ## Resume
 
-_Where the run is, the next step and the files a new session reads beyond plan.md; replaced at each wave, never added to; at most {resume_limit} characters._
+_Where the run is, the next step and the files a new session reads beyond plan.md; replaced at each wave, never added to; at most {limits[Resume]} characters._
 """
 
 
 class PlanError(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class SectionLimit:
+    characters: int
+    hint: str
+
+
+SECTION_LIMITS = {
+    "In force": SectionLimit(8000, "drop the rules that no longer bind in the same call (--drop KEY, repeatable) or "
+                                   "shorten one by setting its key again; each rule's full text stays in decisions.md"),
+    "Waves": SectionLimit(4000, "a closed wave keeps one line, what it delivered; its detail is in its briefs and "
+                                "units. Waves is edited by hand in plan.md"),
+    "Resume": SectionLimit(2000, "Resume holds where the run is, the next step and the files to read beyond plan.md, "
+                                 "and is replaced, not added to; what happened goes to bkf plan decide with no key"),
+}
 
 
 @dataclass(frozen=True)
@@ -84,6 +98,9 @@ class Scope:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    limits = ", ".join(f"{name} {section.characters}" for name, section in SECTION_LIMITS.items())
+    refused_over_limit = ("refused, with nothing written, while a limited section of plan.md is over its limit in "
+                          f"characters: {limits}")
     parser = argparse.ArgumentParser(prog="bkf plan", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     new = commands.add_parser(
@@ -125,8 +142,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Append the decision, dated, to decisions.md. --rule KEY also sets KEY's entry in the In force "
                     "section of plan.md, replacing the old one; --drop KEY removes one. --drop is repeatable and "
                     "combines with --rule, so a rule replaces the ones it supersedes in one call. A rule's text is "
-                    f"at most {RULE_LIMIT} characters, and a --rule call may not grow In force past "
-                    f"{IN_FORCE_LIMIT} characters.")
+                    f"at most {RULE_LIMIT} characters. A --rule call is {refused_over_limit}.")
     decide.add_argument("text")
     decide.add_argument("--plan", metavar="NAME")
     decide.add_argument("--rule", metavar="KEY", help="set the rule KEY in the In force section")
@@ -134,8 +150,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="remove the rule KEY from the In force section; repeatable")
     resume_parser = commands.add_parser(
         "resume", help="replace the Resume section of plan.md",
-        description="Replace the Resume section of plan.md with the text given, at most "
-                    f"{RESUME_LIMIT} characters.")
+        description="Replace the Resume section of plan.md with the text given. The call is "
+                    f"{refused_over_limit}.")
     resume_parser.add_argument("text")
     resume_parser.add_argument("--plan", metavar="NAME")
     return parser
@@ -189,8 +205,8 @@ def cmd_new(scope: Scope, name: str) -> str:
     path = scope.folder("pending", name)
     (path / "briefs").mkdir(parents=True)
     (path / "units").mkdir()
-    template = PLAN_TEMPLATE.format(name=name, rule_limit=RULE_LIMIT, in_force_limit=IN_FORCE_LIMIT,
-                                    resume_limit=RESUME_LIMIT)
+    limits = {heading: section.characters for heading, section in SECTION_LIMITS.items()}
+    template = PLAN_TEMPLATE.format(name=name, rule_limit=RULE_LIMIT, limits=limits)
     (path / "plan.md").write_text(template, encoding="utf-8")
     _write_coordinator(scope, path)
     return (f"{path.resolve()}\n"
@@ -452,21 +468,25 @@ def _section_edit(text: str, heading: str, body_of: Callable[[list[str]], list[s
     return new
 
 
-def _section_sizes(text: str) -> list[tuple[str, int]]:
-    sizes: list[tuple[str, int]] = []
+def _sections(text: str) -> list[tuple[str, list[str]]]:
+    sections: list[tuple[str, list[str]]] = []
     for line in text.splitlines(keepends=True):
         if line.startswith("## "):
-            sizes.append((line[3:].strip(), 0))
-        elif sizes:
-            name, size = sizes[-1]
-            sizes[-1] = (name, size + len(line))
-    return sizes
+            sections.append((line[3:].strip(), []))
+        elif sections:
+            sections[-1][1].append(line)
+    return sections
+
+
+def _section_size(body: list[str]) -> int:
+    return sum(map(len, body))
 
 
 def _size_note(text: str) -> str:
     if len(text) <= PLAN_NOTE_THRESHOLD:
         return ""
-    largest_first = sorted(_section_sizes(text), key=lambda section: section[1], reverse=True)
+    sizes = [(name, _section_size(body)) for name, body in _sections(text)]
+    largest_first = sorted(sizes, key=lambda section: section[1], reverse=True)
     listing = ", ".join(f"{name} {size}" for name, size in largest_first)
     return (f"note: plan.md is {len(text)} characters, over {PLAN_NOTE_THRESHOLD}; its sections, largest first: "
             f"{listing}; a closed wave keeps one line in Waves, and rules that no longer bind are dropped with "
@@ -519,22 +539,17 @@ def _without_rule(key: str) -> Callable[[list[str]], list[str]]:
     return body_of
 
 
-def _check_in_force_size(old_text: str, new_text: str) -> None:
-    old_size = dict(_section_sizes(old_text)).get("In force", 0)
-    new_size = dict(_section_sizes(new_text)).get("In force", 0)
-    if new_size <= IN_FORCE_LIMIT or new_size <= old_size:
-        return
-    lines = old_text.splitlines()
-    span = _section_span(lines, "## In force")
-    in_force = lines[span[0] + 1:span[1]] if span is not None else []
-    listing = "".join(f"\n  {match[1]}: {len(line)}" for line in in_force if (match := RULE_PATTERN.match(line)))
-    raise PlanError(
-        f"In force would be {new_size} characters, over {IN_FORCE_LIMIT}\n"
-        "drop the rules that no longer bind in this same call (--drop KEY, repeatable), "
-        "or shorten one by setting its key again\n"
-        "each rule's full text stays in decisions.md\n"
-        f"rules in force, with their size in characters:{listing}"
-    )
+def _check_limits(plan_text: str) -> None:
+    refusals = []
+    for name, body in _sections(plan_text):
+        section = SECTION_LIMITS.get(name)
+        size = _section_size(body)
+        if section is None or size <= section.characters:
+            continue
+        keys = "".join(f"\n  {match[1]}: {len(line.rstrip())}" for line in body if (match := RULE_PATTERN.match(line)))
+        refusals.append(f"{name} would be {size} characters, over {section.characters}: {section.hint}{keys}")
+    if refusals:
+        raise PlanError("\n".join(refusals))
 
 
 def _log_line(day: str, rule: str | None, drops: list[str], line: str) -> str:
@@ -579,7 +594,7 @@ def cmd_decide(scope: Scope, text: str, name: str | None, rule: str | None, drop
         plan_text = _section_edit(plan_text, "## In force", _without_rule(key), anchor)
     if rule is not None:
         plan_text = _section_edit(plan_text, "## In force", _with_rule(rule, f"- **{rule}**: {line}"), anchor)
-        _check_in_force_size(old_text, plan_text)
+        _check_limits(plan_text)
     entries = [*(migrated or []), _log_line(today(), rule, drops, line)]
     _append_log(log, plan_name, entries)
     output = f"{log.resolve()}\n"
@@ -601,17 +616,13 @@ def cmd_resume(scope: Scope, text: str, name: str | None) -> str:
     if not text.strip():
         raise PlanError("resume is empty")
     body = _clean(text.strip().split("\n"))
+    heading_line = next((line for line in body if line.startswith("## ")), None)
+    if heading_line is not None:
+        raise PlanError(f"resume has the line {heading_line!r}, which would start a new section of plan.md: "
+                        "write it without the ##")
     _, path = _plan_md(scope, name)
-    old_text = _read(path)
-    lines = old_text.splitlines(keepends=True)
-    span = _section_span(lines, "## Resume")
-    stored = _section_text("## Resume", body, last=span is None or span[1] == len(lines))
-    size = len(stored) - len("## Resume\n")
-    if size > RESUME_LIMIT:
-        raise PlanError(f"resume is {size} characters, over {RESUME_LIMIT}: Resume holds where the run is, the next "
-                        "step and the files to read beyond plan.md, and is replaced, not added to; record what "
-                        "happened with bkf plan decide and no key")
-    plan_text = _section_edit(old_text, "## Resume", lambda old: body, before=None)
+    plan_text = _section_edit(_read(path), "## Resume", lambda old: body, before=None)
+    _check_limits(plan_text)
     _store(path, plan_text)
     return f"{path.resolve()}\n" + _size_note(plan_text)
 
