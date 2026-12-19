@@ -50,6 +50,7 @@ class MergeFixture(unittest.TestCase):
         patcher = patch.dict(os.environ, {"HOME": str(home)})
         patcher.start()
         self.addCleanup(patcher.stop)
+        os.environ.pop("BKF_UNIT_SANDBOX", None)
         own = patch("bkf_check.own_steps", side_effect=lambda *_: self.own_steps)
         own.start()
         self.addCleanup(own.stop)

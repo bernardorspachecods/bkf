@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import bkf_test_files
+import check_plan
 
 CLI = Path(__file__).resolve().parents[1] / "bkf_cli.py"
 AUTH = "app/(auth)/x.test.ts"
@@ -40,7 +41,7 @@ class GlobTest(unittest.TestCase):
         )
         for glob, path, expected in cases:
             with self.subTest(glob=glob, path=path):
-                self.assertEqual(bkf_test_files.matches(glob, path), expected)
+                self.assertEqual(check_plan.matches(glob, path), expected)
 
 
 class CommandTest(unittest.TestCase):
@@ -60,6 +61,10 @@ class CommandTest(unittest.TestCase):
         }
         self.declare()
         self.enter(self.repo)
+        environ = patch.dict(os.environ)
+        environ.start()
+        self.addCleanup(environ.stop)
+        os.environ.pop("BKF_UNIT_SANDBOX", None)
 
     def write(self, name: str, text: str = "") -> None:
         path = self.repo / name
@@ -94,6 +99,13 @@ class CommandTest(unittest.TestCase):
             kind, folder, *files = block.splitlines()
             found.append((kind, folder, files))
         return found
+
+    def test_inside_a_unit_sandbox_it_refuses_and_runs_nothing(self) -> None:
+        os.environ["BKF_UNIT_SANDBOX"] = "1"
+        with patch.object(bkf_test_files.merge_git, "toplevel", side_effect=AssertionError("read the repository")):
+            status, _, error = self.run_test("app/a.test.ts")
+        self.assertEqual((status, self.runs()), (2, []))
+        self.assertIn("`.plan-porteiro/ponte bkf test FILE...`", error)
 
     def test_each_kind_runs_once_in_its_folder_with_its_files(self) -> None:
         status, output, error = self.run_test("db/q.db.py", "app/a.test.ts", str(self.repo / AUTH), SPACED)

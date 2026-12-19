@@ -56,7 +56,7 @@ cannot be off.
 ## Check version 2
 
 `check.version` is 1 or 2, and `bkf validate` accepts both. Version 2 has every key of
-version 1, requires `budgets` and `tests`, and allows `ci` on a step.
+version 1, requires `budgets` and `tests`, and allows `ci` and `kind` on a step.
 
 - `budgets`: required; `{"fast": S, "full": S}`, both required positive numbers of seconds. bkf has no default: the
   repository chooses.
@@ -68,6 +68,9 @@ version 1, requires `budgets` and `tests`, and allows `ci` on a step.
   - `run`: required; a command that holds `{files}` exactly once.
   - `dir`: the folder the command runs in, a relative path inside the repository;
     default the root.
+- `kind` on a step: the name of a kind of `tests`, instead of `run`; a step takes exactly one of the two. The step runs
+  the kind's `run` in its `dir`, and `{files}` receives every tracked file whose first matching kind is that one, so the
+  line must run those files. A step whose kind has no tracked file fails.
 - `ci` on a step: `true` or `false`, default `false`. A `ci` step runs only with
   `bkf check --all` or by name. `ci` and `slow` cannot both be true.
 
@@ -76,8 +79,8 @@ version 1, requires `budgets` and `tests`, and allows `ci` on a step.
  "tests": {"max_files": 10, "kinds": {
    "unit": {"files": ["apps/web/**/*.test.ts"], "dir": "apps/web", "run": "pnpm exec vitest run --maxWorkers=2 {files}"},
    "db": {"files": ["apps/api/**/*.db.test.ts"], "run": "pnpm test:db -- {files}"}}},
- "steps": {"web": {"run": "pnpm --filter web test", "inputs": ["apps/web"]},
-           "db": {"run": "pnpm test:db", "inputs": ["apps/api"], "slow": true},
+ "steps": {"web": {"kind": "unit", "inputs": ["apps/web"]},
+           "db": {"kind": "db", "inputs": ["apps/api"], "slow": true},
            "db-perf": {"run": "pnpm test:db-perf", "inputs": ["apps/api"], "ci": true}}}
 ```
 

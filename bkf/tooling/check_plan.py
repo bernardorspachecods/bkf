@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 import hashlib
 import json
 import os
 import platform
 import posixpath
+import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -31,8 +34,10 @@ SECTION_KEYS = {"version", "tools", "ignore", "steps"}
 VERSION_2_SECTION_KEYS = {"budgets", "tests"}
 STEP_KEYS = {"run", "inputs", "slow", "commit", "requires", "timeout", "cores", "memory_gib", "lock",
              "changed"}
-VERSION_2_STEP_KEYS = {"ci"}
+VERSION_2_STEP_KEYS = {"ci", "kind"}
 FILES_PLACEHOLDER = "{files}"
+GLOB_TOKENS = {"**/": "(?:[^/]+/)*", "**": ".*", "*": "[^/]*", "?": "[^/]"}
+GLOB_SPLIT = r"((?<![^/])\*\*/|\*\*|\*|\?)"
 
 
 class CheckError(Exception):
@@ -54,6 +59,8 @@ class Step:
     lock: str | None = None
     changed: bool = False
     ci: bool = False
+    kind: str | None = None
+    dir: str = WHOLE_REPOSITORY
 
 
 @dataclasses.dataclass(frozen=True)
@@ -98,6 +105,7 @@ class Plan:
     tools: str
     fast: bool = False
     changed: tuple[str, ...] = ()
+    files: dict[str, tuple[str, ...]] = dataclasses.field(default_factory=dict)
 
 
 def _git(root: Path, *arguments: str, environ: dict[str, str] | None = None) -> str:
@@ -205,6 +213,42 @@ def _tests(value: Any) -> Tests:
     return Tests(max_files, tuple(_kind(name, kind) for name, kind in kinds.items()))
 
 
+@functools.lru_cache(maxsize=None)
+def _glob_pattern(glob: str) -> re.Pattern[str]:
+    parts = re.split(GLOB_SPLIT, glob)
+    return re.compile("".join(GLOB_TOKENS.get(part, re.escape(part)) for part in parts), re.DOTALL)
+
+
+def matches(glob: str, path: str) -> bool:
+    return _glob_pattern(glob).fullmatch(path) is not None
+
+
+def kind_command(run: str, files: list[str] | tuple[str, ...]) -> str:
+    return run.replace(FILES_PLACEHOLDER, shlex.join(files))
+
+
+def kind_of(tests: Tests, path: str) -> Kind | None:
+    return next((kind for kind in tests.kinds if any(matches(glob, path) for glob in kind.files)), None)
+
+
+def _command(entry: dict[str, Any], tests: Tests | None, where: str) -> tuple[str, str | None, str]:
+    if "kind" not in entry:
+        run = entry.get("run")
+        if not isinstance(run, str) or not run.strip():
+            either = "" if tests is None else f", or name a kind of {SECTION}.tests in {where}.kind instead"
+            raise CheckError(f"{DECLARATION_NAME}: {where}.run must be a command{either}")
+        return run, None, WHOLE_REPOSITORY
+    if "run" in entry:
+        raise CheckError(f"{DECLARATION_NAME}: {where} has both run and kind: keep kind to run the kind's command on "
+                         "its files, or run for any other command")
+    kinds = {kind.name: kind for kind in tests.kinds} if tests else {}
+    name = entry["kind"]
+    if not isinstance(name, str) or name not in kinds:
+        raise CheckError(f"{DECLARATION_NAME}: {where}.kind must name a kind of {SECTION}.tests.kinds, one of: "
+                         f"{', '.join(kinds)}")
+    return kinds[name].run, name, kinds[name].dir
+
+
 def _cores(entry: dict[str, Any], where: str) -> tuple[int, int]:
     value = entry.get("cores", [1, 1])
     if not isinstance(value, list) or len(value) != 2 or not all(_whole(item) for item in value) or not 1 <= value[0] <= value[1]:
@@ -212,16 +256,14 @@ def _cores(entry: dict[str, Any], where: str) -> tuple[int, int]:
     return value[0], value[1]
 
 
-def _step(name: str, entry: Any, version: int) -> Step:
+def _step(name: str, entry: Any, version: int, tests: Tests | None) -> Step:
     where = f"{SECTION}.steps.{name}"
     if not isinstance(entry, dict):
         raise CheckError(f"{DECLARATION_NAME}: {where} must be an object")
     _versioned(entry, STEP_KEYS, VERSION_2_STEP_KEYS, version, where)
     if name.startswith(OWN_PREFIX):
         raise CheckError(f"{DECLARATION_NAME}: {where}: names that start with {OWN_PREFIX} are the steps bkf adds itself")
-    run = entry.get("run")
-    if not isinstance(run, str) or not run.strip():
-        raise CheckError(f"{DECLARATION_NAME}: {where}.run must be a command")
+    run, kind, folder = _command(entry, tests, where)
     inputs = _paths(entry.get("inputs"), f"{where}.inputs", whole=True)
     if not inputs:
         raise CheckError(f"{DECLARATION_NAME}: {where}.inputs names no path, so a change would never run it")
@@ -243,7 +285,8 @@ def _step(name: str, entry: Any, version: int) -> Step:
         raise CheckError(f"{DECLARATION_NAME}: {where}.ci and {where}.slow cannot both be true: keep ci for a step only "
                          "CI runs, or slow for one a full bkf check runs")
     return Step(name, run, inputs, slow, _flag(entry, "commit", where), requires, timeout,
-                cores=cores, memory_gib=memory_gib, lock=lock, changed=_flag(entry, "changed", where), ci=ci)
+                cores=cores, memory_gib=memory_gib, lock=lock, changed=_flag(entry, "changed", where), ci=ci,
+                kind=kind, dir=folder)
 
 
 def parse(text: str) -> Declaration | None:
@@ -268,13 +311,15 @@ def parse(text: str) -> Declaration | None:
     steps = section.get("steps")
     if not isinstance(steps, dict) or not steps:
         raise CheckError(f"{DECLARATION_NAME}: {SECTION}.steps must name at least one step")
+    budgets = None if version == 1 else _budgets(section.get("budgets"))
+    tests = None if version == 1 else _tests(section.get("tests"))
     return Declaration(
-        tuple(_step(name, entry, version) for name, entry in steps.items()),
+        tuple(_step(name, entry, version, tests) for name, entry in steps.items()),
         _paths(section.get("ignore", []), f"{SECTION}.ignore", whole=False),
         _strings(section.get("tools", []), f"{SECTION}.tools"),
         version,
-        None if version == 1 else _budgets(section.get("budgets")),
-        None if version == 1 else _tests(section.get("tests")),
+        budgets,
+        tests,
     )
 
 
@@ -322,7 +367,27 @@ def _fingerprint_undeclared(root: Path, tree: str, declaration: Declaration) -> 
                             environ=environ))
 
 
-def fingerprints(root: Path, tree: str, steps: tuple[Step, ...], *, strict: bool = False) -> dict[str, str]:
+def kind_files(root: Path, tree: str, tests: Tests | None,
+               steps: tuple[Step, ...]) -> dict[str, tuple[str, ...]]:
+    named = [step for step in steps if step.kind is not None]
+    if not named:
+        return {}
+    with _index_of(root, tree) as environ:
+        tracked = _git(root, "ls-files", "-z", environ=environ).split("\0")
+    of_kind: dict[str, list[str]] = {}
+    for path in filter(None, tracked):
+        kind = kind_of(tests, path)
+        if kind is not None:
+            of_kind.setdefault(kind.name, []).append(path)
+    return {step.name: tuple(of_kind.get(step.kind, ())) for step in named}
+
+
+def _literal(paths: tuple[str, ...]) -> list[str]:
+    return [f":(literal){path}" for path in paths]
+
+
+def fingerprints(root: Path, tree: str, steps: tuple[Step, ...], files: dict[str, tuple[str, ...]], *,
+                 strict: bool = False) -> dict[str, str]:
     found: dict[str, str] = {}
     with _index_of(root, tree) as environ:
         for step in steps:
@@ -333,8 +398,9 @@ def fingerprints(root: Path, tree: str, steps: tuple[Step, ...], *, strict: bool
                             f"{DECLARATION_NAME}: {SECTION}.steps.{step.name}.inputs names {path}, which holds no file: "
                             "fix the path, or remove it if the step no longer reads it"
                         )
-            listing = _git(root, "ls-files", "-s", "-z", "--", *step.inputs, environ=environ)
-            found[step.name] = _hashed(listing)
+            of_kind = files.get(step.name, ())
+            listing = _git(root, "ls-files", "-s", "-z", "--", *step.inputs, *_literal(of_kind), environ=environ)
+            found[step.name] = _hashed("\0".join((*of_kind, listing)))
     return found
 
 
@@ -418,7 +484,8 @@ def _changed_since_base(root: Path, target: str | None, tree: str) -> tuple[str,
 
 def build(root: Path, declaration: Declaration, target: str | None = None, fast: bool = False) -> Plan:
     tree = snapshot_tree(root)
-    current = fingerprints(root, tree, declaration.steps, strict=True)
+    files = kind_files(root, tree, declaration.tests, declaration.steps)
+    current = fingerprints(root, tree, declaration.steps, files, strict=True)
     unchanged: dict[str, str] = {}
     commits = _baseline_commits(root, target)
     unclaimed_since = [_unclaimed(root, commit, tree, declaration) for _, commit in commits]
@@ -430,19 +497,22 @@ def build(root: Path, declaration: Declaration, target: str | None = None, fast:
         if unclaimed or before is None or before.tools != declaration.tools:
             continue
         same = tuple(step for step in declaration.steps if step in before.steps)
-        for name, value in fingerprints(root, commit, same).items():
-            if value == current[name]:
+        files_before = kind_files(root, commit, before.tests, same)
+        for name, value in fingerprints(root, commit, same, files_before).items():
+            if value == current[name] and files.get(name) != ():
                 unchanged.setdefault(name, label)
     nothing_unchanged_for = unclaimed_since[0] if unclaimed_since and all(unclaimed_since) else ()
     listed = any(step.changed for step in declaration.steps)
     changed = _changed_since_base(root, target, tree) if listed else ()
     return Plan(root, declaration, tree, current, unchanged, nothing_unchanged_for,
                 _fingerprint_undeclared(root, tree, declaration), _tool_versions(root, declaration.tools),
-                fast=fast, changed=changed)
+                fast=fast, changed=changed, files=files)
 
 
 def key_of(plan: Plan, step: Step, fast: bool = False) -> str:
     parts = (step.name, step.run, plan.fingerprints[step.name], plan.undeclared, plan.tools)
+    if step.kind is not None:
+        parts = (*parts, step.dir)
     if fast and step.changed:
         parts = (*parts, FAST, _hashed("\n".join(plan.changed)))
     return hashlib.sha256("\0".join(parts).encode()).hexdigest()
@@ -452,7 +522,7 @@ def edited_since(plan: Plan, step: Step) -> tuple[str, ...]:
     tree = snapshot_tree(plan.root)
     if tree == plan.tree:
         return ()
-    read = changed_files(plan.root, plan.tree, tree, *step.inputs)
+    read = changed_files(plan.root, plan.tree, tree, *step.inputs, *_literal(plan.files.get(step.name, ())))
     undeclared = changed_files(plan.root, plan.tree, tree, WHOLE_REPOSITORY, *_undeclared(plan.declaration))
     return tuple(sorted({*read, *undeclared}))
 

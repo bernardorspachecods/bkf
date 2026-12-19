@@ -163,16 +163,18 @@ def main(files: list[str]) -> int:
             print(f"bkf test: not a test_*.py file of {TESTS}: {', '.join(refused)}; pass test files of that folder",
                   file=sys.stderr)
             return 2
-        selected = sorted({Path(name).stem for name in files})
+        given = sorted({Path(name).stem for name in files})
     else:
-        selected = select(root, changed_list(root, os.environ))
-        if selected is None:
-            selected = sorted(file.stem for file in (root / TESTS).glob("test*.py"))
-        elif not selected:
+        given = sorted(file.stem for file in (root / TESTS).glob("test*.py"))
+    reaching = select(root, changed_list(root, os.environ))
+    if reaching is None:
+        selected = given
+    else:
+        selected = [name for name in given if name in reaching]
+        if not selected:
             print("bkf check: no tooling test reaches the changed files; nothing to run")
             return 0
-        else:
-            print(f"bkf check: running the tooling tests that reach the changed files: {', '.join(selected)}")
+        print(f"bkf check: running the tooling tests that reach the changed files: {', '.join(selected)}")
     environ_before_test_imports = dict(os.environ)
     inherited = os.environ.get("PYTHONPATH", "").split(os.pathsep)
     environ_before_test_imports["PYTHONPATH"] = os.pathsep.join(

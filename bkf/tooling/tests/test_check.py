@@ -57,6 +57,7 @@ class CheckFixture(unittest.TestCase):
         environ.start()
         self.addCleanup(environ.stop)
         os.environ.pop("BKF_DELEGATED", None)
+        os.environ.pop("BKF_UNIT_SANDBOX", None)
         own = patch.object(bkf_check, "own_steps", lambda *_: ())
         own.start()
         self.addCleanup(own.stop)
@@ -183,6 +184,17 @@ class CopiedRepositoryFixture(CheckFixture):
     def relink_absolute_worktree_paths(self) -> None:
         (self.work / ".git").write_text(f"gitdir: {self.repo}/.git/worktrees/work\n", encoding="utf-8")
         (self.repo / ".git" / "worktrees" / "work" / "gitdir").write_text(f"{self.work}/.git\n", encoding="utf-8")
+
+
+class UnitSandboxTests(CheckFixture):
+    def test_inside_a_unit_sandbox_it_refuses_and_runs_nothing(self) -> None:
+        os.environ["BKF_UNIT_SANDBOX"] = "1"
+        for arguments in ((), ("--fast",), ("--times",), ("--list",)):
+            with self.subTest(arguments=arguments), \
+                    patch.object(bkf_check.merge_git, "toplevel", side_effect=AssertionError("read the repository")), \
+                    contextlib.redirect_stderr(io.StringIO()) as error:
+                self.assertEqual(bkf_check.main(list(arguments), self.work), 2)
+                self.assertIn("`.plan-porteiro/ponte gate`", error.getvalue())
 
 
 class SelectionTests(CheckFixture):
@@ -1057,8 +1069,8 @@ VERSION_2 = """
  "tests": {"max_files": 10, "kinds": {
    "unit": {"files": ["apps/web/**/*.test.ts"], "dir": "apps/web", "run": "pnpm exec vitest run --maxWorkers=2 {files}"},
    "db": {"files": ["apps/api/**/*.db.test.ts"], "run": "pnpm test:db -- {files}"}}},
- "steps": {"web": {"run": "pnpm --filter web test", "inputs": ["apps/web"]},
-           "db": {"run": "pnpm test:db", "inputs": ["apps/api"], "slow": true},
+ "steps": {"web": {"kind": "unit", "inputs": ["apps/web"]},
+           "db": {"kind": "db", "inputs": ["apps/api"], "slow": true},
            "db-perf": {"run": "pnpm test:db-perf", "inputs": ["apps/api"], "ci": true}}}
 """
 
@@ -1094,6 +1106,17 @@ class VersionTwoParseTests(unittest.TestCase):
         )
         self.assertEqual([(step.name, step.slow, step.ci) for step in declaration.steps],
                          [("web", False, False), ("db", True, False), ("db-perf", False, True)])
+        self.assertEqual([(step.kind, step.run, step.dir) for step in declaration.steps],
+                         [("unit", "pnpm exec vitest run --maxWorkers=2 {files}", "apps/web"),
+                          ("db", "pnpm test:db -- {files}", "."), (None, "pnpm test:db-perf", ".")])
+
+    def test_a_step_takes_exactly_one_of_run_and_a_kind_of_the_tests(self) -> None:
+        web = ("steps", "web")
+        self.refused("check.steps.web has both run and kind: keep", (*web, "run"), "true", drop=False)
+        self.refused("check.steps.web.kind must name a kind of check.tests.kinds, one of: unit, db", (*web, "kind"),
+                     "e2e", "", 3, None, ["unit"], drop=False)
+        self.refused("check.steps.web.run must be a command, or name a kind of check.tests in check.steps.web.kind",
+                     web, {"inputs": ["apps/web"]}, drop=False)
 
     def test_version_1_has_no_budgets_tests_or_ci(self) -> None:
         declaration = self.parse({"version": 1, "steps": {"web": {"run": "true", "inputs": ["."]}}})
@@ -1105,7 +1128,8 @@ class VersionTwoParseTests(unittest.TestCase):
         step = {"run": "true", "inputs": ["."]}
         for key, extra in (("check.budgets", {"budgets": example["budgets"]}),
                            ("check.tests", {"tests": example["tests"]}),
-                           ("check.steps.web.ci", {"steps": {"web": {**step, "ci": False}}})):
+                           ("check.steps.web.ci", {"steps": {"web": {**step, "ci": False}}}),
+                           ("check.steps.web.kind", {"steps": {"web": {"kind": "unit", "inputs": ["."]}}})):
             with self.subTest(key=key):
                 with self.assertRaises(check_plan.CheckError) as raised:
                     self.parse({"version": 1, "steps": {"web": step}, **extra})
@@ -1224,6 +1248,115 @@ class CiStepTests(CheckFixture):
         output = self.check("--list")[2]
         self.assertIn("left out   perf: CI runs it", output)
         self.assertNotIn("SKIPPED", output)
+
+
+class KindStepTests(CheckFixture):
+    SPACED = "a folder/it's $HOME.t"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.seen = self.root / "seen"
+        self.kinds = {
+            "special": {"files": ["app/special/*"], "run": "true {files}"},
+            "unit": {"files": ["app/**/*.t"], "dir": "app",
+                     "run": f"echo unit >> '{self.ran}'; printf '%s\\n' \"$PWD\" {{files}} > '{self.seen}'"},
+        }
+        self.steps = {"unit": {"kind": "unit", "inputs": ["app"]}}
+        self.section.update(version=2, budgets={"fast": 120, "full": 900}, steps=self.steps,
+                            tests={"max_files": 1, "kinds": self.kinds}, ignore=["docs", "*.md", "bkf.json", "shared",
+                                                                                 "backend"])
+        for name in ("app/a.t", f"app/{self.SPACED}", "app/special/s.t", "shared/b.t"):
+            self.write(self.repo, name, "one")
+        self.declare(self.repo)
+        self.commit(self.repo)
+        self.git(self.work, "merge", "-q", "main")
+
+    def touch(self) -> None:
+        self.write(self.work, "app/file.txt", "two")
+
+    def files_run(self) -> list[str]:
+        return self.seen.read_text().splitlines()[1:]
+
+    def test_it_runs_the_kind_line_in_its_folder_with_the_tracked_files_of_the_kind(self) -> None:
+        self.touch()
+        self.write(self.work, "app/new.t", "untracked counts")
+        self.write(self.work, ".gitignore", "app/ignored.t")
+        self.write(self.work, "app/ignored.t", "one")
+
+        self.assertEqual(self.check()[:2], (0, ["unit"]))
+
+        self.assertEqual(self.seen.read_text().splitlines()[0], str(self.work / "app"))
+        self.assertEqual(sorted(self.files_run()), [self.SPACED, "a.t", "new.t"])
+
+    def test_a_broken_kind_line_makes_the_step_fail_and_shows_it_with_the_placeholder(self) -> None:
+        self.kinds["unit"]["run"] = "bkf-no-such-program {files}"
+        self.declare(self.work)
+
+        code, _, output = self.check()
+
+        self.assertEqual(code, 1, output)
+        self.assertIn("command: cd app && bkf-no-such-program {files}\n", output)
+        self.assertIn("command not found", output)
+        self.assertNotIn(self.SPACED, output)
+
+    def test_list_shows_the_command_without_the_files(self) -> None:
+        self.kinds["unit"]["run"] = "t {files}"
+        self.declare(self.work)
+
+        output = self.check("--list")[2]
+
+        self.assertIn("would run  unit: cd app && t {files}\n", output)
+        self.assertNotIn("a.t", output)
+
+    def test_editing_the_kind_line_or_its_folder_runs_it_again(self) -> None:
+        self.touch()
+        self.assertEqual(self.check()[1], ["unit"])
+        self.assertEqual(self.check()[1], [])
+        self.kinds["unit"]["run"] += " # edited"
+        self.declare(self.work)
+        self.assertEqual(self.check()[1], ["unit"])
+        self.kinds["unit"]["dir"] = "shared"
+        self.declare(self.work)
+        self.assertEqual(self.check()[1], ["unit"])
+
+    def test_an_earlier_kind_that_takes_other_files_runs_it_again(self) -> None:
+        self.assertEqual(self.check()[:2], (0, []))
+        self.kinds["special"]["files"] = ["app/a.t"]
+        self.declare(self.work)
+
+        self.assertEqual(self.check()[:2], (0, ["unit"]))
+
+        self.assertEqual(sorted(self.files_run()), [self.SPACED, "special/s.t"])
+
+    def test_a_kind_file_outside_the_inputs_runs_it_again_when_it_changes(self) -> None:
+        self.steps["unit"]["inputs"] = ["app/file.txt"]
+        self.section["ignore"].append("app")
+        self.declare(self.work)
+        self.assertEqual(self.check()[1], ["unit"])
+        self.assertEqual(self.check()[1], [])
+        self.write(self.work, "app/a.t", "two")
+        self.assertEqual(self.check()[1], ["unit"])
+
+    def test_a_kind_file_outside_the_inputs_edited_while_it_runs_voids_the_pass(self) -> None:
+        self.steps["unit"]["inputs"] = ["app/file.txt"]
+        self.section["ignore"].append("app")
+        self.kinds["unit"]["run"] += "; echo more >> a.t"
+        self.declare(self.work)
+
+        code, _, output = self.check()
+
+        self.assertEqual(code, 1, output)
+        self.assertIn("app/a.t", output)
+
+    def test_a_kind_with_no_tracked_file_fails_even_when_nothing_changed(self) -> None:
+        self.kinds["unit"]["files"] = ["app/**/*.gone", "app/special/*"]
+        self.declare(self.repo)
+        self.commit(self.repo)
+        self.git(self.work, "merge", "-q", "main")
+        for _ in range(2):
+            code, ran, output = self.check()
+            self.assertEqual((code, ran), (1, []), output)
+            self.assertIn("no tracked file belongs to the kind unit (app/**/*.gone, app/special/*)", output)
 
 
 class FastTests(CopiedRepositoryFixture):

@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import os
+import posixpath
 import shlex
 import signal
 import statistics
@@ -24,7 +25,7 @@ import unit_checkout
 from check_plan import Budgets, CheckError, Declaration, Plan, Step
 from check_store import Store
 from unit_errors import RunError
-from unit_gate import DELEGATED_VARIABLE, stop_group, tail_of
+from unit_gate import DELEGATED_VARIABLE, stop_group, tail_of, unit_sandbox_refusal
 
 EXIT_OK = 0
 EXIT_RED = 1
@@ -169,15 +170,36 @@ def _release(store: Store, claim: Claim) -> None:
         claim.hold.release()
 
 
-def _start(root: Path, step: Step, log: Path, claim: Claim, changed: Path | None, waited: float) -> Running:
+def shown_command(step: Step) -> str:
+    return step.run if step.dir == check_plan.WHOLE_REPOSITORY else f"cd {shlex.quote(step.dir)} && {step.run}"
+
+
+def _no_file(step: Step, tests: check_plan.Tests) -> str:
+    globs = next(kind.files for kind in tests.kinds if kind.name == step.kind)
+    return (f"{check_plan.DECLARATION_NAME}: check.steps.{step.name}: no tracked file belongs to the kind {step.kind} "
+            f"({', '.join(globs)}): fix its globs or those of an earlier kind that takes its files, or remove the step")
+
+
+def _argv(plan: Plan, step: Step) -> tuple[list[str], Path]:
+    if step.kind is None:
+        return ["bash", "-c", step.run], plan.root
+    files = plan.files[step.name]
+    if not files:
+        return ["bash", "-c", 'printf "%s\\n" "$1"; exit 1', "bash", _no_file(step, plan.declaration.tests)], plan.root
+    command = check_plan.kind_command(step.run, [posixpath.relpath(path, step.dir) for path in files])
+    return ["bash", "-c", command], plan.root / step.dir
+
+
+def _start(plan: Plan, step: Step, log: Path, claim: Claim, changed: Path | None, waited: float) -> Running:
     environ = {name: value for name, value in os.environ.items() if name != CHANGED_VARIABLE}
     if changed is not None and step.changed:
         environ[CHANGED_VARIABLE] = str(changed)
     environ.update(claim.env)
     environ[CORES_VARIABLE] = str(claim.cores)
+    argv, folder = _argv(plan, step)
     with open(log, "wb") as output:
         process = subprocess.Popen(
-            ["bash", "-c", step.run], cwd=root, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+            argv, cwd=folder, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
             start_new_session=True, env=environ,
         )
     return Running(step, process, log, claim, time.monotonic(), waited)
@@ -255,7 +277,7 @@ class Schedule:
 
     def _launch(self, step: Step, claim: Claim) -> None:
         try:
-            self.running.append(_start(self.plan.root, step, self.logs / f"{step.name.replace('/', '-')}.log", claim,
+            self.running.append(_start(self.plan, step, self.logs / f"{step.name.replace('/', '-')}.log", claim,
                                        self.changed, time.monotonic() - self.turns[step.name]))
         except BaseException:
             _release(self.store, claim)
@@ -374,7 +396,7 @@ def _report_failures(results: list[Result]) -> None:
                   f"{_some(result.edited)}. If you edited them, run bkf check again; if the step writes them, have git "
                   "ignore them.")
             continue
-        print(f"\n== {result.step.name}: {result.status}\n   command: {result.step.run}\n   whole log: {result.log}\n")
+        print(f"\n== {result.step.name}: {result.status}\n   command: {shown_command(result.step)}\n   whole log: {result.log}\n")
         print(tail_of(result.log, FAILURE_LINES))
 
 
@@ -390,7 +412,7 @@ def check(root: Path, declaration: Declaration, args: argparse.Namespace, landin
         print(note)
     if args.list:
         for step in chosen:
-            print(f"would run  {step.name}: {step.run}")
+            print(f"would run  {step.name}: {shown_command(step)}")
         return EXIT_OK
     if landing_on and skipped:
         print(f"Nothing lands with a step it needs left out: {', '.join(skipped)}. Install what is missing.")
@@ -499,6 +521,11 @@ def _open_store(root: Path) -> Store:
 
 def main(argv: list[str] | None = None, directory: str | Path | None = None, landing_on: str | None = None) -> int:
     args = build_parser().parse_args(argv)
+    refusal = unit_sandbox_refusal(
+        "bkf check", "blocks what checks need, and a gate run here leaves no receipt", ".plan-porteiro/ponte gate")
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return EXIT_REFUSED
     if args.steps and (args.fast or args.commit or args.all):
         print("bkf check: name steps, or pass --fast, --commit or --all, not both", file=sys.stderr)
         return EXIT_REFUSED

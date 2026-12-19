@@ -214,6 +214,7 @@ class TestsByHandTests(unittest.TestCase):
                 "documents": {"run": "python3 bkf/tooling/bkf_cli.py validate . && "
                                      "python3 bkf/tooling/bkf_cli.py skills --check", "inputs": ["."]},
                 "e2e": {"run": "bash agent-skills/tests/e2e-agent-cli.sh", "inputs": ["."]},
+                "unit-kind": {"kind": "tooling", "inputs": ["."]},
             },
             "tests": {"max_files": 5, "kinds": {"tooling": {
                 "files": ["bkf/tooling/tests/test_*.py"], "dir": "bkf/tooling/tests",
@@ -232,7 +233,7 @@ class TestsByHandTests(unittest.TestCase):
         self.assert_refused(f"{root}/bkf/tooling/tests", "python3 changed_tests.py",
                             "python3 changed_tests.py --workers 4 test_a.py")
         self.assertIn("belongs to step `tooling-tests`", self.judge("python3 bkf/tooling/tests/changed_tests.py", root))
-        self.assertIn("test kind `tooling`",
+        self.assertIn("step `unit-kind`, test kind `tooling`",
                       self.judge("python3 changed_tests.py --workers 4 test_a.py", f"{root}/bkf/tooling/tests"))
         self.assert_allowed(
             root, "python3 bkf/tooling/bkf_cli.py validate .", "python3 bkf/tooling/bkf_cli.py skills",

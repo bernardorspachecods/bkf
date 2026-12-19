@@ -131,6 +131,9 @@ meaning and structure; uncertain fixes must not silently change behavior.
 `bkf check` runs the tests and checks the current work needs, so an agent does
 not choose them. It also runs the [security](#bkf-security) checks every
 repository gets, including checks of files git ignores.
+Inside a launched unit's sandbox it refuses and runs nothing, because the sandbox
+blocks what tests need and a gate run there leaves no receipt: the unit runs
+`.plan-porteiro/ponte gate`.
 
 | When | Command |
 | --- | --- |
@@ -149,7 +152,8 @@ Where `check` is version 1, run the test file you are writing by hand: it needs 
 
 **What runs.** A step is left alone when it is unchanged since the base or
 already passed on the same content. A pass depends on the step's `name` and `run`,
-its inputs, the files no step declares and the `tools`, so one made by `--fast`
+its inputs, the files no step declares and the `tools` (for a step with a
+[`kind`](/bkf/tooling/bkf-json.md#check-version-2), also on the kind's `run`, `dir` and files), so one made by `--fast`
 serves the full check too. The exception is a step that declares
 [`changed`](/bkf/tooling/bkf-json.md#check-step-changed-files): its `--fast` pass
 serves only later `--fast` runs with the same list of changed files. `bkf check
@@ -233,7 +237,11 @@ prepare` or rerun `bkf check` before relying on the checks.
 is one command for the single test files of every stack, one that cannot run a
 suite: it takes files, never folders, and no more than the repository's
 [`tests.max_files`](/bkf/tooling/bkf-json.md#check-version-2). A whole kind is
-`bkf check STEP`.
+`bkf check STEP`, a step that declares that
+[`kind`](/bkf/tooling/bkf-json.md#check-version-2) and so runs the same line.
+
+Inside a launched unit's sandbox it refuses and runs nothing, because the sandbox
+blocks what tests need: the unit runs `.plan-porteiro/ponte bkf test FILE...`.
 
 It does not ask the queue or the [machine broker](#bkf-check) for cores and sets no
 worker count, so each kind's `run` command limits its own.
