@@ -14,7 +14,7 @@ import session_tmux
 from session_tmux import Result, TmuxError, default_runner, open_window, repo_session_name
 from unittest.mock import patch
 
-from throwaway_tmux import requires_tmux_server
+from throwaway_tmux import kill_server, requires_tmux_server
 
 
 ENV = {"TERM_PROGRAM": "other"}
@@ -448,7 +448,7 @@ class RealTmuxTests(unittest.TestCase):
         self.environ = {"BKF_TMUX_SOCKET": self.sock, "TERM_PROGRAM": "other"}
 
     def tearDown(self):
-        subprocess.run(["tmux", "-L", self.sock, "kill-server"], capture_output=True, check=False)
+        kill_server(self.sock)
         self.tmp.cleanup()
 
     def tmux(self, *args: str) -> str:

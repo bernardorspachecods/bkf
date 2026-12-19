@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import functools
+import os
 import shutil
 import subprocess
 import unittest
@@ -10,6 +11,16 @@ from typing import Any, Callable, TypeVar
 
 FORMAT = "#{window_id}\t#{pane_id}"
 T = TypeVar("T", bound=Callable[..., Any])
+
+
+def kill_server(socket: str) -> None:
+    """Stop the server of a throwaway socket and delete its socket file, which the stopped server can leave behind."""
+    subprocess.run(["tmux", "-L", socket, "kill-server"], capture_output=True, check=False)
+    folder = os.path.join(os.environ.get("TMUX_TMPDIR") or "/tmp", f"tmux-{os.getuid()}")
+    try:
+        os.unlink(os.path.join(folder, socket))
+    except OSError:
+        pass
 
 
 @functools.lru_cache(maxsize=None)
@@ -23,7 +34,7 @@ def skip_reason() -> str | None:
     except (OSError, subprocess.TimeoutExpired) as error:
         return f"tmux cannot start a server here ({error})"
     finally:
-        subprocess.run(["tmux", "-L", socket, "kill-server"], capture_output=True, check=False)
+        kill_server(socket)
     if started.returncode != 0:
         detail = (started.stderr or started.stdout).strip() or f"exit {started.returncode}"
         return (f"tmux cannot start a server here ({detail}; for example a sandbox that denies Unix "
@@ -62,4 +73,4 @@ class ThrowawayTmux:
         return {**self.environ, "TMUX_PANE": pane, **{key: str(value) for key, value in extra.items()}}
 
     def close(self) -> None:
-        subprocess.run(["tmux", "-L", self.socket, "kill-server"], capture_output=True, check=False)
+        kill_server(self.socket)

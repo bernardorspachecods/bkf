@@ -204,6 +204,43 @@ class TestsByHandTests(unittest.TestCase):
             'node scripts/bd/em-fila.mjs bash -c "npm run bd:reset"', "node -e 'x' scripts/testes.mjs",
         )
 
+    def test_a_declared_file_run_by_python_or_a_shell_is_the_step_with_its_arguments(self) -> None:
+        tool = '"$(uv tool dir)/bkf-tooling/bin/python3"'
+        section = {
+            "version": 2, "budgets": {"fast": 60, "full": 600},
+            "steps": {
+                "tooling-tests": {"run": f"PYTHONPATH=bkf/tooling {tool} bkf/tooling/tests/changed_tests.py",
+                                  "inputs": ["."]},
+                "documents": {"run": "python3 bkf/tooling/bkf_cli.py validate . && "
+                                     "python3 bkf/tooling/bkf_cli.py skills --check", "inputs": ["."]},
+                "e2e": {"run": "bash agent-skills/tests/e2e-agent-cli.sh", "inputs": ["."]},
+            },
+            "tests": {"max_files": 5, "kinds": {"tooling": {
+                "files": ["bkf/tooling/tests/test_*.py"], "dir": "bkf/tooling/tests",
+                "run": "PYTHONPATH=.. python3 changed_tests.py --workers 4 {files}"}}},
+        }
+        root = self.repository(json.dumps({"check": section}))
+        (Path(root) / "bkf" / "tooling" / "tests").mkdir(parents=True)
+        self.assert_refused(
+            root, "python3 bkf/tooling/tests/changed_tests.py", "python bkf/tooling/tests/changed_tests.py -v",
+            "PYTHONPATH=bkf/tooling uv run python3 -B bkf/tooling/tests/changed_tests.py",
+            f"{tool} {root}/bkf/tooling/tests/changed_tests.py", "python3 ./bkf/tooling/tests/changed_tests.py",
+            "python3 bkf/tooling/bkf_cli.py skills --check", "bash agent-skills/tests/e2e-agent-cli.sh",
+            "sh -e agent-skills/tests/e2e-agent-cli.sh x", "zsh -c 'bash agent-skills/tests/e2e-agent-cli.sh'",
+            "timeout 600 python3 bkf/tooling/tests/changed_tests.py",
+        )
+        self.assert_refused(f"{root}/bkf/tooling/tests", "python3 changed_tests.py",
+                            "python3 changed_tests.py --workers 4 test_a.py")
+        self.assertIn("belongs to step `tooling-tests`", self.judge("python3 bkf/tooling/tests/changed_tests.py", root))
+        self.assertIn("test kind `tooling`",
+                      self.judge("python3 changed_tests.py --workers 4 test_a.py", f"{root}/bkf/tooling/tests"))
+        self.assert_allowed(
+            root, "python3 bkf/tooling/bkf_cli.py validate .", "python3 bkf/tooling/bkf_cli.py skills",
+            "python3 bkf/tooling/bkf_cli.py search check", "python3 -c 'print(1)' bkf/tooling/tests/changed_tests.py",
+            "python3 -m json.tool bkf.json", "bash agent-skills/tests/other.sh", "python3 changed_tests.py",
+            "bash -lc 'echo agent-skills/tests/e2e-agent-cli.sh'",
+        )
+
     def test_commands_that_only_mention_or_ask_about_tests_are_allowed(self) -> None:
         self.assert_allowed(
             self.repository(declaration(2)),

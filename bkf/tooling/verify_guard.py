@@ -39,6 +39,10 @@ TEST_SUBCOMMAND_PROGRAMS = {"playwright", "flutter", "dart", "deno", "swift"}
 SUBCOMMAND_VALUE_OPTIONS = {"-c", "--config", "-d", "--device-id", "--package-path"}
 PYTHON = re.compile(r"python[\d.]*")
 PYTHON_MODULE_OPTION = re.compile(r"-[bBdEiIOPqRsSuvx]*m(.*)")
+PYTHON_VALUE_OPTIONS = {"-W", "-X"}
+SHELLS = {"bash", "sh", "zsh", "dash"}
+SHELL_VALUE_OPTIONS = {"-o", "-O", "+o", "+O"}
+FILES_PLACEHOLDER = "{files"  # the segmenter drops the closing brace
 XCODE_TEST_ACTIONS = {"test", "test-without-building"}
 XCODE_NAME_OPTIONS = {"-scheme", "-target", "-project", "-workspace", "-configuration"}
 CHAIN_SEPARATORS = {"&&", ";", "\n"}
@@ -99,6 +103,8 @@ def _unwrapped(words: list[str]) -> Command | None:
     if found is None:
         return None
     name, args = found
+    if args is not None and (shell := _shell_running(words, name, args)) is not None:
+        return shell
     if name in ("npx", "bunx"):
         return _unwrapped(_after_options(args, EXEC_VALUE_OPTIONS))
     if name == "xargs":
@@ -114,6 +120,18 @@ def _unwrapped(words: list[str]) -> Command | None:
         if rest and name != "npm" and rest[0] in MANAGER_BINARIES:
             return _unwrapped(rest)
     return found
+
+
+def _shell_running(words: list[str], name: str, args: list[str]) -> Command | None:
+    """`bash FILE`, which launch_guard.program reads as the program FILE, back as the shell with its file."""
+    position = len(words) - len(args) - 1
+    if position < 1 or os.path.basename(words[position]) != name:
+        return None
+    before = position - 1
+    while before >= 0 and words[before].startswith(("-", "+")):
+        before -= 1
+    shell = os.path.basename(words[before]) if before >= 0 else ""
+    return (shell, words[before + 1:]) if shell in SHELLS else None
 
 
 def _sleeps_too_long(words: list[str]) -> bool:
@@ -212,14 +230,55 @@ def _commands_unless_passing(words: list[str]) -> list[Command] | None:
     return [found]
 
 
-def _script_of(commands: list[Command], root: str = "") -> tuple[str, str] | None:
+def _file_position(name: str, args: list[str]) -> int | None:
+    if name == "node":
+        position = _node_file(args)
+    elif PYTHON.fullmatch(name) or name in SHELLS:
+        valued = PYTHON_VALUE_OPTIONS if name not in SHELLS else SHELL_VALUE_OPTIONS
+        position = 0
+        while position < len(args) and args[position].startswith(("-", "+")) and args[position] != "--":
+            option = args[position]
+            if name in SHELLS and not option.startswith("--") and "c" in option[1:]:
+                return None
+            if name not in SHELLS and (option == "-c" or PYTHON_MODULE_OPTION.fullmatch(option)):
+                return None
+            position += 2 if option in valued else 1
+        position += position < len(args) and args[position] == "--"
+    else:
+        return None
+    return position if position < len(args) else None
+
+
+def _script_of(commands: list[Command], root: str = "", base: str = "") -> tuple[str, str, list[str]] | None:
+    """The declared-script identity of a command: a package script, or a file run by node, python or a shell
+    with the arguments after it. A relative file is read from `base`, a folder relative to `root`."""
     for name, args in reversed(commands):
         script = _manager_script(name, args)
         if script:
-            return "script", script
-        if name == "node" and (position := _node_file(args)) < len(args):
-            return "node", posixpath.normpath(args[position]).removeprefix(f"{root}/")
+            return "script", script, []
+        if (position := _file_position(name, args)) is not None:
+            path = args[position]
+            if posixpath.isabs(path):
+                path = path.removeprefix(f"{root}/") if root else path
+            else:
+                path = posixpath.normpath(posixpath.join(base, path))
+            return ("node" if name == "node" else "file"), path, args[position + 1:]
     return None
+
+
+def _same_script(given: tuple[str, str, list[str]] | None, declared: tuple[str, str, list[str]] | None) -> bool:
+    """A file run by python or a shell is the declared one only with the declared arguments in front, since
+    such a file is often a general tool (a CLI) of which a step runs one subcommand."""
+    if given is None or declared is None or given[:2] != declared[:2]:
+        return False
+    if given[0] != "file":
+        return True
+    fixed = []
+    for word in declared[2]:
+        if FILES_PLACEHOLDER in word:
+            break
+        fixed.append(word)
+    return given[2][:len(fixed)] == fixed
 
 
 def _every_command(script: str) -> Iterator[tuple[list[Command], bool]]:
@@ -277,12 +336,17 @@ def _tests_by_hand(command: str, cwd: object) -> str | None:
     if found is None:
         return None
     root, declaration = found
-    runs = [(f"step `{step.name}`", step.run) for step in declaration.steps]
-    runs += [(f"test kind `{kind.name}`", kind.run) for kind in declaration.tests.kinds]
-    declared = [(label, _last_commands(run)) for label, run in runs]
+    runs = [(f"step `{step.name}`", step.run, "") for step in declaration.steps]
+    runs += [(f"test kind `{kind.name}`", kind.run, "" if kind.dir == "." else kind.dir)
+             for kind in declaration.tests.kinds]
+    declared = [(label, _last_commands(run), _script_of(_last_commands(run), base=folder))
+                for label, run, folder in runs]
+    base = posixpath.relpath(os.path.realpath(cwd), root) if isinstance(cwd, str) else "."
+    base = "" if base == "." or base.startswith("..") else base
     for commands, wraps in suspects:
-        script = None if wraps else _script_of(commands, root)
-        same = [(label, last) for label, last in declared if script and _script_of(last) == script]
+        scripts = [] if wraps else [_script_of(commands, root, base), _script_of(commands, root)]
+        same = [(label, last) for label, last, theirs in declared
+                if any(_same_script(script, theirs) for script in scripts)]
         if same or any(_runs_tests(*each) for each in commands):
             labels = [label for label, last in same if last[-1] == commands[-1]] or [label for label, _ in same]
             return f"{TESTS_REASON} This command belongs to {', '.join(labels)}." if labels else TESTS_REASON

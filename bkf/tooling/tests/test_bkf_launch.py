@@ -24,7 +24,7 @@ import session_prepare
 import session_tmux
 import session_worktree
 from session_tmux import TmuxError, Window
-from throwaway_tmux import requires_tmux_server
+from throwaway_tmux import kill_server, requires_tmux_server
 
 TOOLING = str(Path(__file__).resolve().parents[1])
 
@@ -852,8 +852,7 @@ class RealTmuxLaunchTests(unittest.TestCase):
         self.addCleanup(environment.stop)
         for name in ("TMUX", "TMUX_PANE"):
             os.environ.pop(name, None)
-        self.addCleanup(subprocess.run, ["tmux", "-L", self.socket, "kill-server"],
-                        capture_output=True, check=False)
+        self.addCleanup(kill_server, self.socket)
 
     @requires_tmux_server
     def test_close_pane_later_kills_the_pane_after_the_delay(self) -> None:
