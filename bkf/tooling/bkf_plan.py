@@ -3,7 +3,7 @@
 A pending plan waits under the pending root and a running one under the runs root, each below its repository's
 folder name. The coordinator uses this command so it never builds these paths by hand. `status` and `progress` read
 the folders only: they never run git or a gate. `status` is the agent's view of a plan, `progress` the user's. `decide` appends to the decision log, decisions.md, and sets or drops the rules
-in force in the In force section of plan.md; `resume` writes the Resume section of plan.md.
+in force in the In force section of plan.md; `resume` writes the Resume section of plan.md and `models` the Models section.
 """
 
 from __future__ import annotations
@@ -37,6 +37,7 @@ LINE_WIDTH = 60
 RULE_LIMIT = 600
 PLAN_NOTE_THRESHOLD = 20000
 RULE_PATTERN = re.compile(rf"- \*\*({NAME_PATTERN.pattern})\*\*:")
+COORDINATOR_PATTERN = re.compile(r"coordinator: (\S+)(?: (\S+))?")
 PLAN_TEMPLATE = """# Plan: {name}
 
 ## Goal
@@ -46,6 +47,10 @@ _What the plan achieves, in one or two sentences._
 ## Done when
 
 _The checks that show the goal is met._
+
+## Models
+
+_The models the user chose for this run, written with bkf plan models: the first line is coordinator: <model> [<effort>], then the models of the units. bkf unit launch refuses a unit of this plan while this section is empty. At most {limits[Models]} characters._
 
 ## In force
 
@@ -82,6 +87,8 @@ SECTION_LIMITS = {
                                 "units. Waves is edited by hand in plan.md"),
     "Resume": SectionLimit(2000, "Resume holds where the run is, the next step and the files to read beyond plan.md, "
                                  "and is replaced, not added to; what happened goes to bkf plan decide with no key"),
+    "Models": SectionLimit(600, "Models holds only the models the user chose: the coordinator line and the "
+                                "models of the units"),
 }
 
 
@@ -115,7 +122,9 @@ def build_parser() -> argparse.ArgumentParser:
                     "unless --stay. With --here no session opens: this session coordinates the plan, for a "
                     "coordinator whose own brief already approved it.")
     approve.add_argument("name")
-    approve.add_argument("--model", metavar="M", help="the new coordinator's model; needed unless --here")
+    approve.add_argument("--model", metavar="M",
+                         help="the new coordinator's model; without it, the coordinator line of the Models "
+                              "section")
     approve.add_argument("--effort", metavar="E", help="the new coordinator's effort")
     approve.add_argument("--stay", action="store_true", help="keep this session open after the handoff")
     approve.add_argument("--here", action="store_true",
@@ -154,6 +163,13 @@ def build_parser() -> argparse.ArgumentParser:
                     f"{refused_over_limit}.")
     resume_parser.add_argument("text")
     resume_parser.add_argument("--plan", metavar="NAME")
+    models_parser = commands.add_parser(
+        "models", help="set the Models section of plan.md",
+        description="Replace the Models section of plan.md with the models the user chose: the first line is "
+                    "coordinator: <model> [<effort>], then the models of the units. The choice is logged to "
+                    f"decisions.md. The call is {refused_over_limit}.")
+    models_parser.add_argument("text")
+    models_parser.add_argument("--plan", metavar="NAME")
     return parser
 
 
@@ -210,8 +226,8 @@ def cmd_new(scope: Scope, name: str) -> str:
     (path / "plan.md").write_text(template, encoding="utf-8")
     _write_coordinator(scope, path)
     return (f"{path.resolve()}\n"
-            f"next: write plan.md and the briefs, ask the user to approve the start checkpoint, "
-            f"then bkf plan approve {name} --model M\n")
+            f"next: write plan.md and the briefs, ask the user to approve the start checkpoint and to choose "
+            f"the models, record them with bkf plan models --plan {name}, then bkf plan approve {name}\n")
 
 
 def cmd_approve(scope: Scope, name: str) -> str:
@@ -232,6 +248,19 @@ def cmd_approve(scope: Scope, name: str) -> str:
     shutil.move(str(source), str(target))
     _write_coordinator(scope, target)
     return f"{target.resolve()}\n"
+
+
+def approve_model(scope: Scope, name: str, model: str | None, effort: str | None) -> tuple[str, str | None]:
+    check_name(name)
+    if model is not None:
+        return model, effort
+    plan_mds = [scope.folder(state, name) / "plan.md" for state in ("pending", "running")]
+    plan_md = next((path for path in plan_mds if path.is_file()), None)
+    coordinator = coordinator_of(_read(plan_md)) if plan_md is not None else None
+    if coordinator is None:
+        raise PlanError("--model is required, or a coordinator line in the plan's Models section (bkf plan models)")
+    chosen, chosen_effort = coordinator
+    return chosen, effort if effort is not None else chosen_effort
 
 
 def coordinator_prompt(name: str) -> str:
@@ -612,14 +641,56 @@ def cmd_decide(scope: Scope, text: str, name: str | None, rule: str | None, drop
     return output
 
 
-def cmd_resume(scope: Scope, text: str, name: str | None) -> str:
+def _new_section_body(text: str, what: str) -> list[str]:
     if not text.strip():
-        raise PlanError("resume is empty")
+        raise PlanError(f"{what} is empty")
     body = _clean(text.strip().split("\n"))
     heading_line = next((line for line in body if line.startswith("## ")), None)
     if heading_line is not None:
-        raise PlanError(f"resume has the line {heading_line!r}, which would start a new section of plan.md: "
+        raise PlanError(f"{what} has the line {heading_line!r}, which would start a new section of plan.md: "
                         "write it without the ##")
+    return body
+
+
+def _models_body(plan_text: str) -> list[str] | None:
+    lines = plan_text.splitlines(keepends=True)
+    span = _section_span(lines, "## Models")
+    return None if span is None else _clean(lines[span[0] + 1:span[1]])
+
+
+def _coordinator_match(body: list[str]) -> re.Match[str] | None:
+    return COORDINATOR_PATTERN.fullmatch(body[0].strip()) if body else None
+
+
+def coordinator_of(plan_text: str) -> tuple[str, str | None] | None:
+    match = _coordinator_match(_models_body(plan_text) or [])
+    return None if match is None else (match[1], match[2])
+
+
+def plan_has_models(plan_md: Path) -> bool:
+    return plan_md.is_file() and bool(_models_body(_read(plan_md)))
+
+
+def cmd_models(scope: Scope, text: str, name: str | None) -> str:
+    body = _new_section_body(text, "models")
+    if _coordinator_match(body) is None:
+        raise PlanError("the first line of models must be coordinator: <model> [<effort>], "
+                        "the coordinator model the user chose")
+    plan_name, path = _plan_md(scope, name)
+    plan_text = _read(path)
+    lines = plan_text.splitlines(keepends=True)
+    anchor = "## In force" if _section_span(lines, "## In force") is not None else _in_force_anchor(plan_text)
+    new_text = _section_edit(plan_text, "## Models", lambda old: body, before=anchor)
+    _check_limits(new_text)
+    _store(path, new_text)
+    log = path.parent / "decisions.md"
+    summary = " / ".join(line.strip() for line in body if line.strip())
+    _append_log(log, plan_name, [f"- {today()} [models]: {summary}"])
+    return f"{log.resolve()}\n{path.resolve()}\n" + _size_note(new_text)
+
+
+def cmd_resume(scope: Scope, text: str, name: str | None) -> str:
+    body = _new_section_body(text, "resume")
     _, path = _plan_md(scope, name)
     plan_text = _section_edit(_read(path), "## Resume", lambda old: body, before=None)
     _check_limits(plan_text)
@@ -753,8 +824,6 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
     if args.command == "approve":
         if args.here and (args.model or args.effort or args.stay):
             parser.error("--here opens no session, so it takes no --model, --effort or --stay")
-        if not args.here and not args.model:
-            parser.error("the following arguments are required: --model (or --here)")
     environ = os.environ if environ is None else environ
     cwd = Path.cwd() if cwd is None else cwd
     if args.command == "progress" and args.line:
@@ -765,18 +834,21 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         if args.command == "new":
             output = cmd_new(scope, args.name)
         elif args.command == "approve":
+            chosen = None if args.here else approve_model(scope, args.name, args.model, args.effort)
             sys.stdout.write(cmd_approve(scope, args.name))
             sys.stdout.flush()
-            if args.here:
+            if chosen is None:
                 print(f"this session coordinates plan {args.name}; start with bkf plan status {args.name}")
                 return 0
-            return hand_off(scope, args.name, args.model, args.effort, stay=args.stay)
+            return hand_off(scope, args.name, *chosen, stay=args.stay)
         elif args.command == "list":
             output = cmd_list(scope)
         elif args.command == "decide":
             output = cmd_decide(scope, args.text, args.plan, args.rule, args.drop)
         elif args.command == "resume":
             output = cmd_resume(scope, args.text, args.plan)
+        elif args.command == "models":
+            output = cmd_models(scope, args.text, args.plan)
         elif args.command == "progress":
             output = cmd_progress(scope, args.name, False)
         else:

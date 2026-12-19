@@ -90,14 +90,14 @@ class NewApproveTests(PlanTests):
         plan = self.pending_plan("alpha")
         self.assertEqual(output.splitlines(), [
             str(plan.resolve()),
-            "next: write plan.md and the briefs, ask the user to approve the start checkpoint, "
-            "then bkf plan approve alpha --model M",
+            "next: write plan.md and the briefs, ask the user to approve the start checkpoint and to choose "
+            "the models, record them with bkf plan models --plan alpha, then bkf plan approve alpha",
         ])
         self.assertTrue((plan / "briefs").is_dir())
         self.assertTrue((plan / "units").is_dir())
         lines = (plan / "plan.md").read_text(encoding="utf-8").splitlines()
         self.assertEqual(lines[0], "# Plan: alpha")
-        headings = ["Goal", "Done when", "In force", "Waves", "Gate lines", "Resume"]
+        headings = ["Goal", "Done when", "Models", "In force", "Waves", "Gate lines", "Resume"]
         for heading in headings:
             with self.subTest(heading=heading):
                 index = lines.index(f"## {heading}")
@@ -110,6 +110,9 @@ class NewApproveTests(PlanTests):
         self.run_plan("new", "alpha")
         lines = (self.pending_plan("alpha") / "plan.md").read_text(encoding="utf-8").splitlines()
         expected = {
+            "Models": ("written with bkf plan models", "coordinator: <model> [<effort>]",
+                       "then the models of the units", "refuses a unit of this plan while this section is empty",
+                       f"at most {limit('Models')} characters"),
             "In force": ("one entry per key", "a rule and its reason", "file of the plan folder",
                          "drops it in the same call", f"at most {bkf_plan.RULE_LIMIT} characters",
                          f"the section {limit('In force')}"),
@@ -135,6 +138,8 @@ class NewApproveTests(PlanTests):
             "decide": ("decisions.md", "In force", "replacing", "--drop is repeatable", "combines with --rule",
                        f"at most {bkf_plan.RULE_LIMIT} characters", f"A --rule call is {refused}"),
             "resume": ("Resume section", f"The call is {refused}"),
+            "models": ("Models section", "coordinator: <model> [<effort>]", "the models of the units", "decisions.md",
+                       f"The call is {refused}"),
         }
         for command, phrases in expected.items():
             status, output, _ = self.run_plan(command, "--help")
@@ -216,11 +221,12 @@ class NewApproveTests(PlanTests):
         self.assertTrue(self.pending_plan("alpha").is_dir())
         self.assertEqual(self.launches, [])
 
-    def test_approve_needs_a_model(self) -> None:
+    def test_approve_needs_a_model_or_a_coordinator_line(self) -> None:
         self.run_plan("new", "alpha")
-        status, _, error = self.run_plan("approve", "alpha")
-        self.assertEqual(status, 2)
-        self.assertIn("--model", error)
+        status, output, error = self.run_plan("approve", "alpha")
+        self.assertEqual((status, output), (1, ""))
+        self.assertEqual(error, "bkf plan: --model is required, or a coordinator line in the plan's Models section "
+                                "(bkf plan models)\n")
         self.assertTrue(self.pending_plan("alpha").is_dir())
         self.assertEqual(self.launches, [])
 
@@ -1106,6 +1112,129 @@ class DecideResumeTests(PlanTests):
         status, _, error = self.run_plan("resume", "x", "--plan", "alpha")
         self.assertEqual(status, 1)
         self.assertEqual(error, "bkf plan: plan alpha has no plan.md\n")
+
+
+PLAN_WITH_IN_FORCE = "# Plan: alpha\n\n## Goal\n\nG.\n\n## In force\n\n- **a**: x\n\n## Waves\n\nW.\n"
+
+
+class ModelsTests(PlanTests):
+    def write_plan(self, text: str) -> Path:
+        plan = self.pending_plan("alpha")
+        plan.mkdir(parents=True, exist_ok=True)
+        (plan / "plan.md").write_text(text, encoding="utf-8")
+        return plan / "plan.md"
+
+    def models(self, text: str) -> tuple[int, str, str]:
+        with mock.patch.object(bkf_plan, "today", return_value="2026-05-01"):
+            return self.run_plan("models", text, "--plan", "alpha")
+
+    def assert_refused(self, text: str, message: str) -> None:
+        path = self.write_plan(PLAN_WITH_IN_FORCE)
+        log = self.pending_plan("alpha") / "decisions.md"
+        log.write_text("# Decisions: alpha\n\n- old\n", encoding="utf-8")
+        before = (path.read_bytes(), log.read_bytes())
+        status, output, error = self.models(text)
+        self.assertEqual((status, output), (1, ""))
+        self.assertTrue(error.startswith("bkf plan: "))
+        self.assertIn(message, error)
+        self.assertEqual((path.read_bytes(), log.read_bytes()), before)
+
+    def test_models_writes_section_before_in_force_and_replaces_it_on_a_second_call(self) -> None:
+        path = self.write_plan(PLAN_WITH_IN_FORCE)
+        status, _, error = self.models("coordinator: opus high\nsonnet")
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(
+            path.read_text(encoding="utf-8"),
+            "# Plan: alpha\n\n## Goal\n\nG.\n\n## Models\n\ncoordinator: opus high\nsonnet\n\n"
+            "## In force\n\n- **a**: x\n\n## Waves\n\nW.\n",
+        )
+        self.assertEqual(self.models("coordinator: haiku")[0], 0)
+        self.assertEqual(
+            path.read_text(encoding="utf-8"),
+            "# Plan: alpha\n\n## Goal\n\nG.\n\n## Models\n\ncoordinator: haiku\n\n"
+            "## In force\n\n- **a**: x\n\n## Waves\n\nW.\n",
+        )
+
+    def test_models_on_fresh_plan_replaces_the_template_placeholder(self) -> None:
+        self.assertEqual(self.run_plan("new", "alpha")[0], 0)
+        path = self.pending_plan("alpha") / "plan.md"
+        self.assertEqual(self.run_plan("models", "coordinator: opus", "--plan", "alpha")[0], 0)
+        lines = path.read_text(encoding="utf-8").splitlines()
+        models = lines[lines.index("## Models") + 1:lines.index("## In force")]
+        self.assertEqual([line for line in models if line], ["coordinator: opus"])
+
+    def test_models_logs_one_line_joined_with_slashes(self) -> None:
+        path = self.write_plan(PLAN_WITH_IN_FORCE)
+        status, output, error = self.models("coordinator: opus high\nsonnet\n\nhaiku")
+        self.assertEqual((status, error), (0, ""))
+        log = self.pending_plan("alpha") / "decisions.md"
+        self.assertEqual(output, f"{log.resolve()}\n{path.resolve()}\n")
+        self.assertEqual(
+            log.read_text(encoding="utf-8"),
+            "# Decisions: alpha\n\n- 2026-05-01 [models]: coordinator: opus high / sonnet / haiku\n",
+        )
+
+    def test_models_refuses_empty_text(self) -> None:
+        self.assert_refused(" \n ", "models is empty")
+
+    def test_models_refuses_a_first_line_that_is_not_a_coordinator_line(self) -> None:
+        for text in ("sonnet\ncoordinator: opus", "coordinator:", "coordinator: opus high extra", "_placeholder_"):
+            with self.subTest(text=text):
+                self.assert_refused(text, "the first line of models must be coordinator: <model> [<effort>]")
+
+    def test_models_refuses_a_line_that_starts_a_section(self) -> None:
+        self.assert_refused("coordinator: opus\n## Extra", "which would start a new section of plan.md")
+
+    def test_models_refuses_a_body_over_its_limit(self) -> None:
+        self.assert_refused("coordinator: opus\n" + "x" * limit("Models"), "Models would be")
+
+    def test_coordinator_of_reads_model_with_and_without_effort(self) -> None:
+        with_effort = "# Plan\n\n## Models\n\ncoordinator: opus high\nsonnet\n\n## In force\n"
+        without_effort = "# Plan\n\n## Models\n\ncoordinator: sonnet\n\n## In force\n"
+        self.assertEqual(bkf_plan.coordinator_of(with_effort), ("opus", "high"))
+        self.assertEqual(bkf_plan.coordinator_of(without_effort), ("sonnet", None))
+
+    def test_coordinator_of_is_none_for_a_placeholder_only_section(self) -> None:
+        plan_text = "# Plan\n\n## Models\n\n_The models the user chose._\n\n## In force\n"
+        self.assertIsNone(bkf_plan.coordinator_of(plan_text))
+
+    def test_coordinator_of_is_none_without_a_models_section(self) -> None:
+        self.assertIsNone(bkf_plan.coordinator_of("# Plan\n\n## In force\n\n- **a**: x\n"))
+
+    def test_plan_has_models_tells_a_filled_section_from_a_missing_file_or_placeholder(self) -> None:
+        plan_md = self.pending_plan("alpha") / "plan.md"
+        self.assertFalse(bkf_plan.plan_has_models(plan_md))
+        self.write_plan("# Plan\n\n## Models\n\n_The models the user chose._\n\n## In force\n")
+        self.assertFalse(bkf_plan.plan_has_models(plan_md))
+        self.write_plan("# Plan\n\n## Models\n\ncoordinator: opus\n\n## In force\n")
+        self.assertTrue(bkf_plan.plan_has_models(plan_md))
+
+    def test_approve_without_model_hands_off_with_the_coordinator_model_and_effort(self) -> None:
+        self.run_plan("new", "alpha")
+        self.assertEqual(self.run_plan("models", "coordinator: opus high", "--plan", "alpha")[0], 0)
+        status, _, error = self.run_plan("approve", "alpha")
+        self.assertEqual((status, error), (0, ""))
+        arguments, _ = self.launches[0]
+        self.assertEqual(arguments[arguments.index("--model") + 1], "opus")
+        self.assertEqual(arguments[arguments.index("--effort") + 1], "high")
+
+    def test_approving_a_running_plan_again_reopens_with_the_coordinator_model(self) -> None:
+        self.run_plan("new", "alpha")
+        self.run_plan("models", "coordinator: opus high", "--plan", "alpha")
+        self.run_plan("approve", "alpha", "--here")
+        status, _, error = self.run_plan("approve", "alpha")
+        self.assertEqual((status, error), (0, ""))
+        arguments, _ = self.launches[0]
+        self.assertEqual(arguments[arguments.index("--model") + 1], "opus")
+
+    def test_explicit_model_wins_over_the_coordinator_line(self) -> None:
+        self.run_plan("new", "alpha")
+        self.run_plan("models", "coordinator: opus high", "--plan", "alpha")
+        status, _, error = self.run_plan("approve", "alpha", "--model", "sonnet")
+        self.assertEqual((status, error), (0, ""))
+        arguments, _ = self.launches[0]
+        self.assertEqual(arguments[arguments.index("--model") + 1], "sonnet")
+        self.assertNotIn("--effort", arguments)
 
 
 NOW = 1_800_000_000.0
