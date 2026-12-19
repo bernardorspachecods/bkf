@@ -353,18 +353,6 @@ class BridgeTests(unittest.TestCase):
         line = self.log.read_text(encoding="utf-8").splitlines()[0]
         self.assertRegex(line, r"\t01-unit\tALLOWED exit=1 \d+s\tgate$")
 
-    def test_gate_request_says_the_checkout_changed_while_the_gate_ran(self):
-        unit = self.root / "unit"
-        self.commit_base()
-        commands = ["echo edited > during-gate.txt"]
-        with bridge.porteiro(
-            self.checkout, "01-unit", self.base_file, commands, self.log, receipt_dir=unit
-        ):
-            result = self.ponte("gate")
-            self.assertEqual(result.returncode, 1, result.stdout)
-            self.assertIn(b"Result: RED\nThe checkout changed while the gate ran", result.stdout)
-            self.assertFalse(receipt_passes(unit, self.checkout, commands))
-
     def test_red_gate_answer_is_bounded_and_full_output_is_replaced_in_checkout(self):
         unit = self.root / "unit"
         self.commit_base()

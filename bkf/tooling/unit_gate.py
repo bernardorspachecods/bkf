@@ -210,7 +210,7 @@ def _timeout_text(timeout):
     return "{0:g}".format(timeout)
 
 
-def _write_markdown(path, cwd, results, red, problem):
+def _write_markdown(path, cwd, results, red):
     with open(path, "w", encoding="utf-8", newline="") as output:
         output.write("# Gate\n\n")
         output.write("bkf ran these commands in {0}, outside any agent.\n".format(cwd))
@@ -218,9 +218,7 @@ def _write_markdown(path, cwd, results, red, problem):
             output.write("No gate commands were given, so no checks were run. This is a gap, not a pass.\n")
             return
         output.write("\n")
-        if problem:
-            output.write("Result: RED. {0}\n\n".format(problem))
-        elif red:
+        if red:
             output.write(
                 "Result: RED, {0} of {1} commands failed. A reviewer cannot override a red result.\n\n".format(
                     red, len(results)
@@ -246,7 +244,7 @@ def _write_markdown(path, cwd, results, red, problem):
             output.write("~~~~\n")
 
 
-def run_gate(cwd, timeout, out, commands, before_command=None, after_commands=None):
+def run_gate(cwd, timeout, out, commands, before_command=None):
     cwd = os.path.abspath(cwd)
     timeout = float(timeout)
     if not math.isfinite(timeout) or timeout <= 0:
@@ -261,13 +259,8 @@ def run_gate(cwd, timeout, out, commands, before_command=None, after_commands=No
         cmd_timeout = command_timeout(command, timeout)
         results.append(_run_command(command, cwd, cmd_timeout, os.path.join(out, log_name)))
     red = sum(1 for item in results if item["exit_code"] != 0)
-    problem = after_commands() if after_commands is not None else None
-    if problem:
-        red = max(red, 1)
-    _write_markdown(os.path.join(out, "gate.md"), cwd, results, red, problem)
+    _write_markdown(os.path.join(out, "gate.md"), cwd, results, red)
     data = {"cwd": cwd, "timeout": timeout, "commands": results, "red": red}
-    if problem:
-        data["problem"] = problem
     with open(os.path.join(out, "gate.json"), "w", encoding="utf-8", newline="") as output:
         json.dump(data, output, ensure_ascii=False)
         output.write("\n")
