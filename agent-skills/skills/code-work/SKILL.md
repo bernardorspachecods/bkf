@@ -22,7 +22,7 @@ These are the rules for every change to code. **When you decide the shape of cod
 
 - Code decides what code can decide: every required behavior has a test, type check or script. Reading code is not evidence.
 - A test does not wait in real time: use simulated time, or wait for the event.
-- A check must be able to fail: show it failing once before relying on it. Never weaken an existing one, nor silence a lint rule that catches real bugs.
+- A check must be able to fail: break the behavior it guards once and watch it fail before relying on it. That proves the test; it does not call for a new one. Tests come from the required behaviors, one per rule, and a planted bug no test catches calls for a test only if it breaks one of those rules. Never weaken an existing one, nor silence a lint rule that catches real bugs.
 - A check's failure message says where, what is wrong and how to fix it.
 - Prove a class, not only the case: a test that finds every instance in the code and asserts the rule on each, so a new instance is covered on its own. Prove the join between two real layers, not only each layer against a double.
 - A test must also survive a change that only touches internals: assert what the code's users can observe, with the expected value taken from the requirement.

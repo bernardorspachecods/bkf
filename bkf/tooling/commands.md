@@ -385,7 +385,7 @@ The declared preparation commands must be safe to run again, because `bkf prepar
 
 Unit state is read from the unit folders rather than copied into `plan.md`, so the two never disagree.
 There are two views of a plan because they serve different readers: the agent needs each unit's state and the Resume section to act, so `status` gives those; the user needs how far the plan is and what runs for how long, so `progress` gives that. Each view leaves out what the other needs.
-Approval hands the plan to a new coordinator session rather than keeping the planning context: a coordinator that kept it reached its first wave with a median of 138k tokens of context, against about 40k for a fresh one. `--stay` keeps the planning session open instead.
+Approval hands the plan to a new coordinator session rather than keeping the planning context: a coordinator that kept it reached its first wave with a median of 138k tokens of context, against about 40k for a fresh one. `--stay` keeps the planning session open instead. `--here` opens no session and leaves the plan with this one, for a coordinator launched with an approved brief and no planning context to drop.
 
 
 ## bkf unit
