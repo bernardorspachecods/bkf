@@ -38,7 +38,7 @@ Then stop. Change nothing. Write to `feedback.md` or `ideas.md`, whichever the u
 
 ## Changing the script
 
-Its rules are pinned by [tests/test_session_review.py](tests/test_session_review.py), which uses made-up records only. Run `python3 -m unittest discover -s <base>/tests` after each change, and never copy a real session into a test.
+Its rules are pinned by [tests/test_session_review.py](tests/test_session_review.py), which uses made-up records only. Run `bkf test agent-skills/skills/session-review/tests/test_session_review.py` from the bkf repository after each change, and never copy a real session into a test.
 
 ## Privacy
 

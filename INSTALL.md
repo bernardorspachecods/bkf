@@ -34,10 +34,9 @@ BKF keeps its local state (the merge queues, the preparation notices and their l
 
    ```sh
    bkf validate .
-   bkf inventory . --check
    ```
 
-   Expected result: both checks succeed.
+   Expected result: the check succeeds.
 
 ## Optional: bkfhand
 

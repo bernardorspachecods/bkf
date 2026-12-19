@@ -7,15 +7,8 @@ description: Defines the BKF command interfaces and implements tools that genera
 Start with `bkf help` for the usage of each command and `commands.md` for why it exists
 and the rules it enforces. The implementation files are linked below.
 
-To run the tests, use the commands below from the repository root; they assume
-`bkf` is installed per `INSTALL.md`. The tooling tests need the dependencies in
-the installed tool's environment, so plain `python3` does not run them. The
-installed tool imports the checkout it was installed from: in another checkout
-or a linked worktree, set `PYTHONPATH=bkf/tooling` so the tests run this code.
-
-```sh
-PYTHONPATH=bkf/tooling "$(uv tool dir)/bkf-tooling/bin/python3" -m unittest discover -s bkf/tooling/tests
-```
+To run the test file you are writing, use `bkf test bkf/tooling/tests/test_x.py`;
+for the whole, `bkf check`.
 
 To add or change a hook:
 
