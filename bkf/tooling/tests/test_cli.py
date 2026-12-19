@@ -45,6 +45,7 @@ class CliTests(unittest.TestCase):
             with self.subTest(command=name):
                 self.assertTrue(when.strip())
                 self.assertIn(group, bkf_cli.HELP_GROUPS)
+        self.assertIn(bkf_cli.HELP_GROUP, bkf_cli.HELP_GROUPS)
         for group in bkf_cli.HELP_GROUPS:
             with self.subTest(group=group):
                 self.assertTrue(

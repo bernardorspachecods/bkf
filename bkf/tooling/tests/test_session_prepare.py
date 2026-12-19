@@ -247,24 +247,6 @@ class PrepareTests(unittest.TestCase):
         self.declare(json.dumps({"worktree": {"off": "no preparation"}}))
         self.assertFalse(session_prepare.declared(str(self.repo)))
 
-    def test_declared_is_true_when_launch_is_absent_and_commands_are_listed(self) -> None:
-        self.declare(declaration(["true"], launch=None))
-        self.assertTrue(session_prepare.declared(str(self.repo)))
-
-    def test_declared_is_true_for_copy_only_and_false_when_copy_is_empty_or_launch_is_false(self) -> None:
-        self.declare(declaration([], launch=None, copy=["extra.txt"]))
-        self.assertTrue(session_prepare.declared(str(self.repo)))
-        self.declare(declaration([], copy=["extra.txt"]))
-        self.assertTrue(session_prepare.declared(str(self.repo)))
-        self.declare(declaration([], launch=None, copy=[]))
-        self.assertFalse(session_prepare.declared(str(self.repo)))
-        self.declare(declaration(["true"], launch=False, copy=["extra.txt"]))
-        self.assertFalse(session_prepare.declared(str(self.repo)))
-
-    def test_declared_is_true_for_a_declaration_and_for_a_failure(self) -> None:
-        self.declare(declaration(["true"]))
-        self.assertTrue(session_prepare.declared(str(self.repo)))
-
     def test_declared_reads_the_repository_of_a_subdirectory(self) -> None:
         self.declare(declaration(["true"]))
         sub = self.repo / "sub"

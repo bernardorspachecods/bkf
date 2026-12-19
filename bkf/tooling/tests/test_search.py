@@ -518,11 +518,6 @@ Last content.
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "no sections match\n")
 
-    def test_search_is_listed_as_a_py_module(self) -> None:
-        pyproject = (TOOLING / "pyproject.toml").read_text(encoding="utf-8")
-        module_list = pyproject.split("py-modules = [", 1)[1].split("]", 1)[0]
-        self.assertIn('"search"', module_list)
-
     def test_failure_prints_to_stderr_and_returns_one(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

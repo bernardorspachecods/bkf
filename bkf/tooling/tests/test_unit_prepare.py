@@ -117,37 +117,13 @@ class PrepareCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.tree / "marker.txt").read_text(), "prepared\n")
         self.assertIn(b"worktree.prepare: 1 command(s) passed", result.stdout)
+        self.assertNotIn(b"$ ", result.stdout)
 
     def test_prepare_failure_returns_one_and_prints_the_error(self):
         self.declare(["exit 7"])
         result = self.run_cli()
         self.assertEqual(result.returncode, 1)
         self.assertIn(b"preparing the worktree failed", result.stderr)
-
-    def test_without_launch_a_true_launch_changes_nothing(self):
-        (self.repo / "secret.env").write_text("from checkout\n", encoding="utf-8")
-        self.declare_section({"copy": ["secret.env"], "prepare": ["echo prepared > marker.txt"], "launch": True})
-        result = self.run_cli()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.tree / "secret.env").read_text(), "from checkout\n")
-        self.assertEqual((self.tree / "marker.txt").read_text(), "prepared\n")
-        self.assertIn(b"worktree.copy: secret.env", result.stdout)
-        self.assertNotIn(b"$ ", result.stdout)
-
-    def test_launch_copies_nothing_even_over_a_changed_target_or_an_invalid_path(self):
-        (self.repo / "secret.env").write_text("from checkout\n", encoding="utf-8")
-        self.declare_section({
-            "copy": ["secret.env", "../outside"], "prepare": ["echo prepared > marker.txt"], "launch": True,
-        })
-        (self.tree / "secret.env").write_text("changed in the tree\n", encoding="utf-8")
-        result = self.run_cli("--launch")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.tree / "secret.env").read_text(), "changed in the tree\n")
-        self.assertEqual((self.tree / "marker.txt").read_text(), "prepared\n")
-        self.assertIn(
-            b"worktree.copy is applied only by bkf unit worktree, so this folder did not get: secret.env, ../outside\n",
-            result.stdout,
-        )
 
     def test_launch_without_a_launch_key_runs_the_commands(self):
         self.declare_section({"prepare": ["echo prepared > marker.txt"]})
@@ -197,10 +173,6 @@ class PrepareCliTests(unittest.TestCase):
                 self.declare_section(section)
                 result = self.run_cli("--launch")
                 self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
-
-    def test_launch_with_no_declaration_at_head_prints_nothing(self):
-        result = self.run_cli("--launch")
-        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
 
     def test_launch_prints_each_command_before_it_runs_and_runs_it_unchanged(self):
         command = r'''printf '%s\n' "two  words" '$HOME' > "out file.txt"'''

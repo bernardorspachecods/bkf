@@ -4,6 +4,8 @@ import contextlib
 import io
 import json
 import os
+import shlex
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -14,6 +16,19 @@ from unittest.mock import patch
 TOOLING = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLING))
 import bkf_hooks
+
+STUB_SOURCE = (
+    "import os, sys, time\n"
+    "args = sys.argv[1:]\n"
+    "mode = os.environ.get('BKF_STUB_MODE', 'ok')\n"
+    "if args[:2] == ['hooks', 'run']:\n"
+    "    if args[2:3] in (['rules'], ['task'], ['merge']): raise SystemExit(0)\n"
+    "    if mode == 'sleep': time.sleep(1)\n"
+    "    if mode == 'traceback': print('Traceback (most recent call last):')\n"
+    "    elif mode == 'none': pass\n"
+    "    elif mode == 'nonzero': raise SystemExit(7)\n"
+    "    else: print('{\"probe\":\"ok\"}')\n"
+)
 
 
 def run(*args: object) -> tuple[int, str]:
@@ -33,17 +48,7 @@ class HooksTest(unittest.TestCase):
         (self.home / ".codex").mkdir()
         self.stub = self.home / "bkf"
         self.stub.write_text(
-            "#!" + sys.executable + "\n"
-            "import os, sys, time\n"
-            "args = sys.argv[1:]\n"
-            "mode = os.environ.get('BKF_STUB_MODE', 'ok')\n"
-            "if args[:2] == ['hooks', 'run']:\n"
-            "    if args[2:3] in (['rules'], ['task'], ['merge']): raise SystemExit(0)\n"
-            "    if mode == 'sleep': time.sleep(1)\n"
-            "    if mode == 'traceback': print('Traceback (most recent call last):')\n"
-            "    elif mode == 'none': pass\n"
-            "    elif mode == 'nonzero': raise SystemExit(7)\n"
-            "    else: print('{\"probe\":\"ok\"}')\n",
+            "#!" + sys.executable + "\n" + STUB_SOURCE,
             encoding="utf-8",
         )
         self.stub.chmod(0o755)
@@ -51,6 +56,26 @@ class HooksTest(unittest.TestCase):
         patcher = patch("bkf_hooks.shutil.which", return_value=self.command)
         patcher.start()
         self.addCleanup(patcher.stop)
+        launcher = patch.object(bkf_hooks.subprocess, "run", self.launch_healthy_stub_in_process(subprocess.run))
+        launcher.start()
+        self.addCleanup(launcher.stop)
+
+    def launch_healthy_stub_in_process(self, real_run):
+        code = compile(STUB_SOURCE, str(self.stub), "exec")
+
+        def fake_run(command, *args, **kwargs):
+            healthy = "BKF_STUB_MODE" not in os.environ
+            if not (healthy and isinstance(command, str) and command.startswith(self.command + " ")):
+                return real_run(command, *args, **kwargs)
+            output, returncode = io.StringIO(), 0
+            with contextlib.redirect_stdout(output), patch.object(sys, "argv", shlex.split(command)):
+                try:
+                    exec(code, {})
+                except SystemExit as exit_:
+                    returncode = exit_.code
+            return subprocess.CompletedProcess(command, returncode, output.getvalue(), "")
+
+        return fake_run
 
     def config(self, directory: str, name: str) -> dict:
         return json.loads((self.home / directory / name).read_text())

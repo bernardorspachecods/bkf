@@ -6,7 +6,6 @@ import os
 import pathlib
 import re
 import shutil
-import signal
 import subprocess
 import threading
 import time
@@ -15,12 +14,11 @@ import bkf_common
 import check_plan
 from bkf_common import DECLARATION_NAME
 from unit_errors import RunError
-from unit_gate import command_timeout, declared_at_base, delegated_environ, is_bkf_test, _timeout_text
+from unit_gate import command_timeout, declared_at_base, delegated_environ, is_bkf_test, stop_group, _timeout_text
 from unit_receipt import receipt_gate_file, receipt_path, write_receipt
 
 
 _POLL_SECONDS = 0.3
-_TERM_GRACE_SECONDS = 2.0
 _OUTPUT_LIMIT = 200000
 
 
@@ -33,10 +31,10 @@ id=$(date +%s)-$$-$RANDOM
 mkdir -p "$d/req" "$d/res"
 printf '%s\\0' "$@" >"$d/req/.$id.tmp"
 mv "$d/req/.$id.tmp" "$d/req/$id"
-limit=$(( ${PORTEIRO_WAIT:-15000} * 2 )); n=0
+limit=${PORTEIRO_WAIT:-15000}; SECONDS=0
 while [ ! -e "$d/res/$id.done" ]; do
-  sleep 0.5; n=$((n + 1))
-  [ "$n" -lt "$limit" ] || { echo "ponte: no answer from the runner" >&2; exit 124; }
+  sleep "${PORTEIRO_POLL:-0.5}"
+  [ "$SECONDS" -le "$limit" ] || { echo "ponte: no answer from the runner" >&2; exit 124; }
 done
 cat "$d/res/$id.out"
 code=$(cat "$d/res/$id.done")
@@ -180,34 +178,6 @@ def porteiro_allowed(checkout, base_file, gate_commands, argv, receipt_dir=None,
     ) + _gate_hint(gate_commands, argv)
 
 
-def _group_exists(process_group):
-    try:
-        os.killpg(process_group, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
-def _stop_group(process, process_group):
-    try:
-        os.killpg(process_group, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
-    deadline = time.monotonic() + _TERM_GRACE_SECONDS
-    while _group_exists(process_group) and time.monotonic() < deadline:
-        time.sleep(0.05)
-    if _group_exists(process_group):
-        try:
-            os.killpg(process_group, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        except PermissionError:
-            pass
-    process.wait()
-
-
 def _timeout_value():
     value = os.environ.get("PLAN_PORTEIRO_TIMEOUT", "900")
     try:
@@ -346,14 +316,14 @@ def porteiro_handle(checkout, unit, base_file, gate_commands, request_file, log_
                 try:
                     exit_code = process.wait(timeout=effective_timeout)
                 except subprocess.TimeoutExpired:
-                    _stop_group(process, process.pid)
+                    stop_group(process, process.pid)
                     exit_code = 142
                     with output_path.open("ab") as output:
                         output.write(
                             "ponte: timed out after {0}s\n".format(_timeout_text(effective_timeout)).encode("utf-8")
                         )
                 else:
-                    _stop_group(process, process.pid)
+                    stop_group(process, process.pid)
         elapsed = int(time.time() - started)
         response_path.write_bytes(_tail(output_path))
         output_path.unlink()

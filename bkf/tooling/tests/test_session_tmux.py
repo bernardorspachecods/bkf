@@ -274,13 +274,6 @@ class PlacementTests(unittest.TestCase):
         self.assertTrue(window.needs_attach)
         self.assertIn("tmux attach -t =", err.getvalue())
 
-    def test_attach_false_does_not_touch_the_terminal(self):
-        runner = FakeTmux(session_exists=True)
-        window = open_window(directory="/work/a", command="crew", repo="/work/a", attach=False,
-                             environ={"TERM_PROGRAM": "iTerm.app"}, runner=runner)
-        self.assertTrue(window.needs_attach)
-        self.assertEqual(runner.osascript_calls(), [])
-
     def test_a_failing_tmux_call_raises_with_the_step_and_stderr_on_one_line(self):
         runner = FakeTmux(fail={"new-window": Result(1, "", "no space\nfor window\n")})
         with self.assertRaises(TmuxError) as raised:

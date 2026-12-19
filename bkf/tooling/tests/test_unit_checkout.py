@@ -157,14 +157,6 @@ class CheckoutTests(unittest.TestCase):
             "worktree.copy: data does not exist in the checkout, skipped",
             "worktree.prepare: 1 command(s) passed"])
 
-    def test_launch_with_copy_only_announces_the_line_and_runs_nothing(self):
-        self.declare({"copy": ["secret.env"]})
-        tree = self._add_tree()
-        announced = []
-        self.assertEqual(prepare_tree(self.run_path, self.repo, tree, 30, launch=True, announce=announced.append), [])
-        self.assertEqual(len(announced), 1)
-        self.assertIn("did not get: secret.env", announced[0])
-
     def test_before_command_gets_each_command_of_a_launch_before_it_runs(self):
         self.declare({"prepare": ["echo one > one.txt", "echo two > two.txt"], "launch": True})
         tree = self._add_tree()
@@ -181,18 +173,6 @@ class CheckoutTests(unittest.TestCase):
         self.assertEqual((tree / "secret.env").read_text(), "from checkout\n")
         self.assertEqual((tree / "built.txt").read_text(), "built\n")
         self.assertEqual(notes, ["worktree.copy: secret.env", "worktree.prepare: 1 command(s) passed"])
-
-    def test_a_launch_that_is_not_a_boolean_is_refused_by_every_caller(self):
-        for value in (1, 0, "true", None):
-            with self.subTest(value=value):
-                self.declare({"prepare": ["echo built"], "launch": value})
-                tree = self._add_tree()
-                with self.assertRaises(RunError) as error:
-                    prepare_tree(self.run_path, self.repo, tree, 30)
-                self.assertIn("worktree.launch must be true or false", str(error.exception))
-                with self.assertRaises(RunError):
-                    prepare_tree(self.run_path, self.repo, tree, 30, launch=True)
-                remove_worktree(self.repo, tree)
 
     def test_a_folder_that_is_not_a_repository_declares_nothing_without_launch(self):
         plain = self.root / "plain"

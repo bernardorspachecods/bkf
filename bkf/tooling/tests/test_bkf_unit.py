@@ -237,26 +237,45 @@ class BkfUnitTests(unittest.TestCase):
             "check|db|", "check|db-perf|", "test|app/(auth)/x.test.ts|a b.test.ts|", "check|--fast|",
         ])
 
-    def test_version_2_refuses_other_gate_lines_before_anything_runs(self) -> None:
+    def assert_refusal(self, message: str, line: str) -> None:
+        self.assertIn("gate line refused: {0}".format(line), message)
+        self.assertIn("slow: db; ci: db-perf", message)
+        self.assertIn("bkf test FILE...", message)
+
+    def test_version_2_refuses_other_gate_lines(self) -> None:
+        import unit_gate
+        from unit_errors import RunError
+
         self.declare_check(VERSION_2_CHECK)
+        unit_dir = self.state / "base-only"
+        unit_dir.mkdir()
+        (unit_dir / "base").write_text("HEAD\n", encoding="utf-8")
         lines = (
             "pnpm --filter x test", "bkf check web", "bkf check --again db", "bkf check db && rm -rf x",
             "scripts/x.sh", "bkf check", "bkf check --fast db", "bkf test", "bkf test --help",
             "bkf test /etc/x.test.ts", "bkf test a.test.ts; rm x", "bkf test $(echo a).test.ts",
             "bkf test app/(auth)/x.test.ts",
         )
+        for line in lines:
+            with self.subTest(line=line):
+                self.write_brief(line)
+
+                with self.assertRaises(RunError) as refused:
+                    unit_gate.unit_gate_commands(self.brief, self.repo, unit_dir)
+
+                self.assert_refusal(str(refused.exception), line)
+
+    def test_version_2_refused_gate_line_stops_begin_and_worktree_before_anything_runs(self) -> None:
+        self.declare_check(VERSION_2_CHECK)
+        line = "pnpm --filter x test"
+        self.write_brief(line)
         for command in ("worktree", "begin"):
-            for line in lines:
-                with self.subTest(command=command, line=line):
-                    self.write_brief(line)
+            with self.subTest(command=command):
+                result = self.run_bkf_unit(command)
 
-                    result = self.run_bkf_unit(command)
-
-                    self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
-                    self.assertIn("gate line refused: {0}".format(line), result.stderr)
-                    self.assertIn("slow: db; ci: db-perf", result.stderr)
-                    self.assertIn("bkf test FILE...", result.stderr)
-                    self.assertFalse((self.out / "unit").exists())
+                self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+                self.assert_refusal(result.stderr, line)
+                self.assertFalse((self.out / "unit").exists())
 
     def test_version_2_gate_check_and_launch_refuse_an_edited_brief(self) -> None:
         self.declare_check(VERSION_2_CHECK)
@@ -476,7 +495,7 @@ class BkfUnitTests(unittest.TestCase):
         self.brief.write_text("## Result\nDo work.\n", encoding="utf-8")
         self.assertEqual(self.run_bkf_unit("begin").returncode, 0)
 
-        self.env["BKF_AGENT_STALL_TIMEOUT"] = "2"
+        self.env["BKF_AGENT_STALL_TIMEOUT"] = "0.9"
         started = time.monotonic()
         result = self.run_bkf_unit("launch", "agy")
         self.assertLess(time.monotonic() - started, 60, result.stderr)
@@ -510,21 +529,21 @@ class BkfUnitTests(unittest.TestCase):
         script = (
             "import pathlib, time\n"
             f"path = pathlib.Path({str(watched)!r})\n"
-            "for index in range(8):\n"
+            "for index in range(40):\n"
             "    with path.open('a', encoding='utf-8') as output:\n"
             "        output.write('x' * (index + 1) + '\\n')\n"
-            "    time.sleep(0.5)\n"
+            "    time.sleep(0.05)\n"
         )
-        with mock.patch.dict(os.environ, {"BKF_AGENT_STALL_TIMEOUT": "2"}):
+        with mock.patch.dict(os.environ, {"BKF_AGENT_STALL_TIMEOUT": "0.9"}):
             process = subprocess.Popen([sys.executable, "-c", script], start_new_session=True)
             self.assertEqual(unit_launch.wait_for_agent(process, [watched]), (0, False))
 
     def test_wait_for_agent_keeps_a_silent_agent_while_the_bridge_is_busy(self) -> None:
         import unit_launch
 
-        with mock.patch.dict(os.environ, {"BKF_AGENT_STALL_TIMEOUT": "2"}):
+        with mock.patch.dict(os.environ, {"BKF_AGENT_STALL_TIMEOUT": "0.2"}):
             process = subprocess.Popen(
-                [sys.executable, "-c", "import time; time.sleep(3)"], start_new_session=True
+                [sys.executable, "-c", "import time; time.sleep(1)"], start_new_session=True
             )
             code, stalled = unit_launch.wait_for_agent(
                 process, [self.state / "missing.log"], busy=lambda: True
@@ -536,7 +555,7 @@ class BkfUnitTests(unittest.TestCase):
 
         with mock.patch.dict(os.environ, {"BKF_AGENT_STALL_TIMEOUT": "0"}):
             process = subprocess.Popen(
-                [sys.executable, "-c", "import time; time.sleep(3)"], start_new_session=True
+                [sys.executable, "-c", "import time; time.sleep(0.3)"], start_new_session=True
             )
             self.assertEqual(unit_launch.wait_for_agent(process, []), (0, False))
 

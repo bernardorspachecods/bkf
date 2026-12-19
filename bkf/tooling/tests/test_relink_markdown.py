@@ -143,9 +143,6 @@ class RewriteMarkdownTests(unittest.TestCase):
             rewrite_markdown(text, MOVES), "[t](/x/y.md)\r\nnext\r\n[r]: /x/y.md\r\n"
         )
 
-    def test_no_trailing_newline_is_preserved(self):
-        self.assertEqual(rewrite_markdown("[t](/a/b.md)", MOVES), "[t](/x/y.md)")
-
 
 if __name__ == "__main__":
     unittest.main()

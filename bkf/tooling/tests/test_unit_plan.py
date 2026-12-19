@@ -166,6 +166,7 @@ class PlanUnitTests(unittest.TestCase):
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("gate: pass (receipt, 1 command(s))", result.stdout)
+        self.assertNotIn("VERDICT", result.stdout)
         self.assertEqual(self.runs(), 1)
 
     def test_edit_after_gate_makes_check_run_the_gate_again(self):
@@ -222,17 +223,6 @@ class PlanUnitTests(unittest.TestCase):
         result = self.gate()
         self.assertEqual(result.returncode, 3)
         self.assertIn("run begin first", result.stderr)
-
-    def test_green_receipt_also_skips_the_gate(self):
-        self.write_brief(gate=self.counted_gate())
-        self.begin()
-        self.implement()
-        self.assertEqual(self.gate().returncode, 0)
-        result = self.check()
-        self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn("gate: pass (receipt, 1 command(s))", result.stdout)
-        self.assertNotIn("VERDICT", result.stdout)
-        self.assertEqual(self.runs(), 1)
 
     def test_unreadable_receipt_is_ignored_and_the_gate_runs(self):
         self.write_brief(gate=self.counted_gate())

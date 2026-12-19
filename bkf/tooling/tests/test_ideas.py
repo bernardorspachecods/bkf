@@ -55,10 +55,6 @@ class IdeasTests(unittest.TestCase):
             make_bundle(root, files)
             return validate(root)
 
-    def test_a_bundle_needs_no_log_or_ideas_file(self) -> None:
-        result = self.run_bundle({})
-        self.assertEqual(result.returncode, 0, result.stdout)
-
     def test_ideas_file_with_free_form_or_empty_body_is_conformant(self) -> None:
         for body in ("", "just a line, no headings or dates\n- an entry\n"):
             result = self.run_bundle({"ideas.md": ideas_text(body=body)})

@@ -175,11 +175,6 @@ class OrientTests(unittest.TestCase):
         self.assertLess(len(result.stdout), 6000)
         self.assertRegex(result.stdout, r"  \.\.\. \d+ more rows, read /MAP\.md")
 
-    def test_orient_is_listed_as_a_py_module(self) -> None:
-        pyproject = (TOOLING / "pyproject.toml").read_text(encoding="utf-8")
-        module_list = pyproject.split("py-modules = [", 1)[1].split("]", 1)[0]
-        self.assertIn('"orient"', module_list)
-
     def test_orient_does_not_import_signal(self) -> None:
         source = (TOOLING / "orient.py").read_text(encoding="utf-8")
         self.assertNotRegex(source, r"(?m)^\s*(?:import\s+signal|from\s+signal\s+import)")

@@ -377,30 +377,39 @@ class WaveTests(unittest.TestCase):
         self.assertEqual((self.briefs / "wave-2.md").read_text().splitlines()[0], "## Result")
         self.assertEqual((self.out / "wave-2" / "units.txt").read_text(), "third\n")
 
-    def test_only_files_the_integration_would_write_are_checked_for_markers(self):
-        markers = ("<<<<<<< main checkout\n", "||||||| base\n", "=======\n", ">>>>>>> earlier unit\n")
-        for number, marker in enumerate(markers):
+    def test_each_conflict_marker_is_found_only_in_the_checked_files(self):
+        checkout = self.repo.resolve()
+        (checkout / "nearby.txt").write_text("======= heading\nA line with <<<<<<< inside it\n")
+        for marker in ("<<<<<<< main checkout\n", "||||||| base\n", "=======\n", ">>>>>>> earlier unit\n"):
             with self.subTest(marker=marker):
-                name = "marker-" + str(number)
-                nearby = "other-" + str(number) + ".txt"
-                (self.repo / nearby).write_text("======= heading\nA line with <<<<<<< inside it\n")
                 self.implement(marker)
-                brief, tree = self.start(name)
-                (tree / "seed.txt").write_text("replacement\n")
-                self.review(brief)
 
-                blocked = self.wave(brief)
-                self.assertEqual(blocked.returncode, 3, blocked.stdout)
-                self.assertIn("seed.txt", blocked.stderr)
-                self.assertEqual((self.repo / "seed.txt").read_text(), marker)
+                with self.assertRaisesRegex(bkf_unit.RunError, "(?m)^seed.txt$"):
+                    bkf_unit._check_integration_paths(checkout, ["nearby.txt", "seed.txt"])
 
-                (tree / "seed.txt").write_text(marker)
-                (tree / nearby).write_text("new content\n")
-                self.review(brief)
-                integrated = self.wave(brief)
-                self.assertEqual(integrated.returncode, 0, integrated.stderr)
-                self.assertEqual((self.repo / "seed.txt").read_text(), marker)
-                self.assertEqual((self.repo / nearby).read_text(), "new content\n")
+                bkf_unit._check_integration_paths(checkout, ["nearby.txt"])
+                self.assertEqual((checkout / "seed.txt").read_text(), marker)
+
+    def test_only_files_the_integration_would_write_are_checked_for_markers(self):
+        marker = "<<<<<<< main checkout\n"
+        (self.repo / "nearby.txt").write_text("======= heading\nA line with <<<<<<< inside it\n")
+        self.implement(marker)
+        brief, tree = self.start("marker")
+        (tree / "seed.txt").write_text("replacement\n")
+        self.review(brief)
+
+        blocked = self.wave(brief)
+        self.assertEqual(blocked.returncode, 3, blocked.stdout)
+        self.assertIn("seed.txt", blocked.stderr)
+        self.assertEqual((self.repo / "seed.txt").read_text(), marker)
+
+        (tree / "seed.txt").write_text(marker)
+        (tree / "nearby.txt").write_text("new content\n")
+        self.review(brief)
+        integrated = self.wave(brief)
+        self.assertEqual(integrated.returncode, 0, integrated.stderr)
+        self.assertEqual((self.repo / "seed.txt").read_text(), marker)
+        self.assertEqual((self.repo / "nearby.txt").read_text(), "new content\n")
 
     def test_joined_insertion_and_real_conflict_in_the_same_file(self):
         unchanged = "line two\nline three\nlast line\n\n"

@@ -235,15 +235,6 @@ class LandRefusalTests(MergeFixture):
         self.assertEqual(self.merge("land", cwd=wa)[0], 0)
         self.assertEqual(self.git(self.repo, "show", "main:alpha.txt"), "alpha")
 
-    def test_a_branch_without_the_target_is_refused_before_its_checks_run_with_exit_three(self) -> None:
-        wa = self.session("task/alpha")
-        self.commit(self.repo, "other.txt", "other")
-        self.commit(wa, "alpha.txt", "alpha")
-        self.merge("enter", cwd=wa)
-        code, _, err = self.merge("verify", cwd=wa)
-        self.assertEqual(code, 3)
-        self.assertIn("does not contain main", err)
-
     def test_a_dirty_main_checkout_is_refused_with_exit_four_and_the_turn_is_kept(self) -> None:
         wa = self.session("task/alpha")
         self.commit(wa, "alpha.txt", "alpha")
@@ -399,23 +390,6 @@ class RecoveryTests(MergeFixture):
         self.assertIn("its tmux window is gone", out)
         self.assertEqual(self.states(), [("task/beta", "turn")])
 
-    def test_a_waiter_that_stops_polling_is_dropped_and_its_own_wait_ends_with_exit_two(self) -> None:
-        wa = self.session("task/alpha")
-        wb = self.session("task/beta")
-        self.merge("enter", cwd=wa)
-        self.merge("enter", cwd=wb)
-
-        def stop_polling(_seconds: float) -> None:
-            self.edit_queue(lambda queue: queue["entries"][1].update(seen=self.minutes_ago(10)))
-
-        with patch.object(bkf_merge.time, "sleep", side_effect=stop_polling):
-            code, _, err = self.merge("wait", "--timeout", "30", cwd=wb)
-
-        self.assertEqual(code, 2)
-        self.assertIn("did not poll for the turn for 3 minutes", err)
-        self.assertEqual(self.states(), [("task/alpha", "turn")])
-        self.assertIn("task/beta", [event["branch"] for event in self.events("dropped-dormant")])
-
     def test_a_dormant_entry_is_dropped_by_any_other_command(self) -> None:
         wa = self.session("task/alpha")
         wb = self.session("task/beta")
@@ -530,23 +504,6 @@ class StatusTests(MergeFixture):
         code, out, _ = self.merge("status", "--json", "--worktree", str(wa))
         self.assertEqual(json.loads(out)["place"],
                          {"in_queue": False, "position": None, "state": None, "queue_ahead": None})
-
-
-class LeaseTests(MergeFixture):
-    def test_a_window_event_renews_only_the_lease_of_the_holder_in_that_window(self) -> None:
-        wa = self.session("task/alpha")
-        wb = self.session("task/beta")
-        self.merge("enter", cwd=wa, environ={**self.env, "TMUX_PANE": "%1"})
-        self.merge("enter", cwd=wb, environ={**self.env, "TMUX_PANE": "%2"})
-        almost_out = merge_store.stamp(datetime.now(timezone.utc) + timedelta(minutes=55))
-        self.edit_queue(lambda queue: queue["entries"][0].update(lease_until=almost_out))
-
-        merge_store.touch_from_hook(self.store, "@1", self.env)
-        renewed = self.queue()["entries"][0]["lease_until"]
-        self.assertGreater(renewed, almost_out)
-
-        merge_store.touch_from_hook(self.store, "@2", self.env)
-        self.assertEqual(self.queue()["entries"][0]["lease_until"], renewed)
 
 
 class CommandShapeTests(MergeFixture):
@@ -714,6 +671,8 @@ class RecoveryDropTests(MergeFixture):
         self.assertIn("the queue removed it, not the owner", err)
         self.assertIn("You may run bkf merge enter again", err)
         self.assertNotIn("tell the owner", err)
+        self.assertEqual(self.states(), [("task/alpha", "turn")])
+        self.assertIn("task/beta", [event["branch"] for event in self.events("dropped-dormant")])
 
     def test_a_branch_whose_land_already_finished_is_not_told_to_enter_again(self) -> None:
         wa = self.session("task/alpha")

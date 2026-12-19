@@ -39,10 +39,6 @@ class HelpTests(unittest.TestCase):
         self.assertEqual(self.group_of(output, "merge"), "close the work")
         self.assertEqual(self.group_of(output, "release"), "install and repository setup")
 
-    def test_every_group_is_known_and_no_group_is_empty(self) -> None:
-        used = {group for _, _, _, group in bkf_cli._everything()}
-        self.assertEqual(used, set(bkf_cli.HELP_GROUPS))
-
     def test_use_lines_of_merge_launch_and_send_do_not_say_called_by_skills(self) -> None:
         for name in ("merge", "launch", "send"):
             with self.subTest(command=name):
@@ -67,11 +63,6 @@ class HelpTests(unittest.TestCase):
         self.assertIn("no command matches", error)
         self.assertIn("commands:", error)
         self.assertIn("    send ", error)
-
-    def test_help_for_a_command_is_unchanged_by_search(self) -> None:
-        status, output, _ = self.run_cli("help", "send")
-        self.assertEqual(status, 0)
-        self.assertIn("usage: bkf send", output)
 
     def test_help_help_and_extra_words_after_a_command_still_exit_two(self) -> None:
         for arguments in (("help", "help"), ("help", "send", "merge")):

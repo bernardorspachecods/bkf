@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import bkf_release
 import release_runs
+from test_security import copy_fixture
 
 EMAIL = "release@example.invalid"
 DECLARATION = {"release": {"version": 1, "environments": {"prod": {"run": "make deploy"}}}}
@@ -109,10 +110,23 @@ class ReleaseFixture(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name).resolve()
-        self.origin = self.root / "origin.git"
-        self.repo = self.root / "repo"
-        self.keys = self.root / "keys"
+        self.locate(Path(directory.name).resolve())
+        self.build()
+        moments = iter([f"202601{day:02d}T000000Z" for day in range(1, 31)])
+        self.gh = FakeGh(self.root)
+        for name, value in (("stamp", patch.object(bkf_release, "stamp", side_effect=lambda: next(moments))),
+                            ("GH", patch.object(bkf_release, "GH", str(self.gh.script)))):
+            value.start()
+            self.addCleanup(value.stop)
+        self.addCleanup(self.assert_only_gets)
+
+    def locate(self, root: Path) -> None:
+        self.root = root
+        self.origin = root / "origin.git"
+        self.repo = root / "repo"
+        self.keys = root / "keys"
+
+    def build(self) -> None:
         self.repo.mkdir()
         self.keys.mkdir()
         subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.origin)], check=True)
@@ -132,13 +146,6 @@ class ReleaseFixture(unittest.TestCase):
         self.git("remote", "add", "origin", GITHUB)
         self.git("config", f"url.{self.origin}.insteadOf", GITHUB)
         self.git("push", "-q", "origin", "main")
-        moments = iter([f"202601{day:02d}T000000Z" for day in range(1, 31)])
-        self.gh = FakeGh(self.root)
-        for name, value in (("stamp", patch.object(bkf_release, "stamp", side_effect=lambda: next(moments))),
-                            ("GH", patch.object(bkf_release, "GH", str(self.gh.script)))):
-            value.start()
-            self.addCleanup(value.stop)
-        self.addCleanup(self.assert_only_gets)
 
     def assert_only_gets(self) -> None:
         for call in self.gh.calls():
@@ -174,12 +181,18 @@ class ReleaseFixture(unittest.TestCase):
         return self.git("tag", "--list", f"release/{environment}/*").splitlines()[-1]
 
     def forge(self, published_as: str, tag_header: str, signed: bool) -> None:
+        self.forge_locally(published_as, tag_header, signed)
+        self.push_tags(published_as)
+
+    def forge_locally(self, published_as: str, tag_header: str, signed: bool) -> None:
         self.git("tag", "-s" if signed else "-a", "-m", "forged", tag_header, "HEAD")
         target = self.git("rev-parse", f"refs/tags/{tag_header}")
         if published_as != tag_header:
             self.git("update-ref", f"refs/tags/{published_as}", target)
             self.git("tag", "-d", tag_header)
-        self.git("push", "-q", "origin", f"refs/tags/{published_as}")
+
+    def push_tags(self, *names: str) -> None:
+        self.git("push", "-q", "origin", *(f"refs/tags/{name}" for name in names))
 
     def local_tags(self) -> str:
         return self.git("tag", "--list", "release/*")
@@ -352,6 +365,17 @@ class PromotionTests(ReleaseFixture):
 
 
 class SuccessSummaryTests(ReleaseFixture):
+    @classmethod
+    def setUpClass(cls) -> None:
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        cls.template = cls()
+        cls.template.locate(Path(directory.name).resolve())
+        ReleaseFixture.build(cls.template)
+
+    def build(self) -> None:
+        copy_fixture(self.template.root, self.root)
+
     def change(self, subject: str) -> None:
         self.write(subject.replace(" ", "-") + ".txt", subject + "\n")
         self.publish_commit(subject)
@@ -397,8 +421,9 @@ class SuccessSummaryTests(ReleaseFixture):
     def test_ten_failed_releases_say_no_success_and_older_ones_are_not_asked(self) -> None:
         tags = [f"release/prod/202512{day:02d}T000000Z" for day in range(1, 12)]
         for tag in tags:
-            self.forge(tag, tag, signed=True)
+            self.forge_locally(tag, tag, signed=True)
             self.gh.run(tag, self.head(), conclusion="success" if tag == tags[0] else "failure")
+        self.push_tags(*tags)
         self.change("second change")
         output = self.summary()
         self.assertIn(f"Last release: {tags[-1]}\nNot succeeded:\n", output)

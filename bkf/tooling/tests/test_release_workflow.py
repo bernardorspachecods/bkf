@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from ruamel.yaml import YAML
 
-from test_security import GIT_IDENTITY
+from test_security import GIT_IDENTITY, copy_fixture
 
 WORKFLOW = Path(__file__).resolve().parents[3] / ".github" / "workflows" / "release.yml"
 RELEASE_RUNS = Path(__file__).resolve().parents[1] / "release_runs.py"
@@ -90,7 +90,7 @@ def with_rule(script: str, program: str) -> str:
 def serve(test: unittest.TestCase, handler: type[BaseHTTPRequestHandler]) -> str:
     server = HTTPServer(("127.0.0.1", 0), handler)
     test.addCleanup(server.server_close)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     test.addCleanup(server.shutdown)
     return f"http://127.0.0.1:{server.server_address[1]}"
@@ -153,15 +153,21 @@ class ReleaseFixture(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name).resolve()
-        self.repo = self.root / "repo"
-        self.origin = self.root / "origin.git"
+        self.locate(Path(directory.name).resolve())
+        self.build()
+
+    def locate(self, root: Path) -> None:
+        self.root = root
+        self.repo = root / "repo"
+        self.origin = root / "origin.git"
+        self.signers = root / "signers.sh"
+        self.runner_temp = root / "runner"
+        self.output = root / "output"
+
+    def build(self) -> None:
         self.keys = {name: self.keygen(name) for name in ("signer", "other")}
-        self.signers = self.root / "signers.sh"
         self.signers.write_text(self.script_with_key(self.keys["signer"][1]), encoding="utf-8")
-        self.runner_temp = self.root / "runner"
         self.runner_temp.mkdir()
-        self.output = self.root / "output"
         self.output.write_text("", encoding="utf-8")
 
         subprocess.run(["git", "init", "-q", "--bare", str(self.origin)], check=True)
@@ -314,6 +320,18 @@ class VerifyTests(ReleaseFixture):
 class PromotionTests(ReleaseFixture):
     OLDER = "release/test/20260101T000000Z"
     NEWER = "release/test/20260102T000000Z"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        cls.template = cls()
+        cls.template.locate(Path(directory.name).resolve())
+        ReleaseFixture.build(cls.template)
+
+    def build(self) -> None:
+        copy_fixture(self.template.root, self.root)
+        self.keys = {name: (self.root / name, public) for name, (_, public) in self.template.keys.items()}
 
     def setUp(self) -> None:
         super().setUp()

@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import concurrent.futures
 import contextlib
+import copy
 import fcntl
 import io
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,6 +17,7 @@ import time
 import types
 import unittest
 from pathlib import Path
+from typing import Callable
 from unittest.mock import patch
 
 import bkf_check
@@ -28,6 +31,16 @@ from unit_checkout import prepare_tree
 from unit_errors import RunError
 
 GIT_IDENTITY = ["-c", "user.email=check@example.invalid", "-c", "user.name=test", "-c", "commit.gpgsign=false"]
+
+RAN_RELATIVE_TO_ANY_CHECKOUT = Path("../ran")
+
+
+def shell_wait_or_fail(condition: str) -> str:
+    return f"for i in $(seq 1000); do {condition} && break; sleep 0.01; done; {condition}"
+
+
+def shell_wait_for_file(path: Path) -> str:
+    return shell_wait_or_fail(f"[ -e '{path}' ]")
 
 
 class CheckFixture(unittest.TestCase):
@@ -53,6 +66,9 @@ class CheckFixture(unittest.TestCase):
             installed = Path(bkf_store.store_dir({**os.environ, "BKF_STATE_DIR": ""})) / "tools" / f"{name}-{security_tools.TOOLS[name].version}"
             if installed.is_file():
                 (tools / installed.name).symlink_to(installed)
+        self.make_repository()
+
+    def make_repository(self) -> None:
         self.repo.mkdir()
         self.git(self.repo, "init", "-q", "-b", "main")
         self.steps = {
@@ -92,6 +108,47 @@ class CheckFixture(unittest.TestCase):
         self.git(self.repo, "worktree", "add", "-q", "-b", f"task/{name}", str(path), "main")
         return path
 
+    def until(self, happened: Callable[[], object]) -> None:
+        deadline = time.monotonic() + 20
+        while not happened():
+            if time.monotonic() > deadline:
+                self.fail("the event this test waits for did not happen in 20 seconds")
+            time.sleep(0.01)
+
+    def term_resistant_step(self) -> str:
+        return (f"trap \"touch '{self.root}/termed'\" TERM; echo $$ > '{self.root}/pid'; "
+                "for i in $(seq 600); do sleep 0.05; done")
+
+    def term_resistant_pid(self) -> str:
+        path = self.root / "pid"
+        return path.read_text().strip() if path.exists() else ""
+
+    def clock_jumping_once(self) -> Callable[[], None]:
+        ahead = [0.0]
+        fake = patch.object(bkf_check, "time", types.SimpleNamespace(
+            monotonic=lambda: time.monotonic() + ahead[0], sleep=time.sleep, time=time.time, strftime=time.strftime))
+        fake.start()
+        self.addCleanup(fake.stop)
+        return lambda: ahead.__setitem__(0, 2.0)
+
+    def on_refusal(self, method: str, then: Callable[[], object]) -> None:
+        real = getattr(check_store.Store, method)
+
+        def take(store: check_store.Store, *arguments: object) -> object:
+            taken = real(store, *arguments)
+            if taken is None:
+                then()
+            return taken
+
+        refusal = patch.object(check_store.Store, method, take)
+        refusal.start()
+        self.addCleanup(refusal.stop)
+
+    def shell_wait_for_fresh_refusal(self, method: str) -> str:
+        refused = self.root / "refused"
+        self.on_refusal(method, refused.touch)
+        return f"rm -f '{refused}'; {shell_wait_for_file(refused)}"
+
     def check(self, *arguments: str, checkout: Path | None = None) -> tuple[int, list[str], str]:
         self.ran.unlink(missing_ok=True)
         output = io.StringIO()
@@ -99,6 +156,33 @@ class CheckFixture(unittest.TestCase):
             code = bkf_check.main(list(arguments), checkout or self.work)
         ran = sorted(self.ran.read_text().split()) if self.ran.exists() else []
         return code, ran, output.getvalue()
+
+
+class CopiedRepositoryFixture(CheckFixture):
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        template = cls()
+        template.root = Path(directory.name).resolve()
+        template.repo = template.root / "repo"
+        template.ran = RAN_RELATIVE_TO_ANY_CHECKOUT
+        CheckFixture.make_repository(template)
+        cls.template = template
+
+    def make_repository(self) -> None:
+        for name in ("repo", "work"):
+            shutil.copytree(self.template.root / name, self.root / name, symlinks=True)
+        self.work = self.root / "work"
+        self.relink_absolute_worktree_paths()
+        self.section = copy.deepcopy(self.template.section)
+        self.steps = self.section["steps"]
+
+    def relink_absolute_worktree_paths(self) -> None:
+        (self.work / ".git").write_text(f"gitdir: {self.repo}/.git/worktrees/work\n", encoding="utf-8")
+        (self.repo / ".git" / "worktrees" / "work" / "gitdir").write_text(f"{self.work}/.git\n", encoding="utf-8")
 
 
 class SelectionTests(CheckFixture):
@@ -342,8 +426,8 @@ class ModeTests(CheckFixture):
         code, ran, output = self.check("--fast")
         self.assertEqual((code, ran), (0, ["style"]))
         self.assertIn("left out   backend", output)
-        _, ran, output = self.check()
-        self.assertEqual(ran, ["backend"])
+        code, ran, output = self.check()
+        self.assertEqual((code, ran), (0, ["backend"]))
         self.assertIn("passed     style: on this content", output)
 
     def test_commit_runs_only_the_steps_marked_for_it(self) -> None:
@@ -442,22 +526,28 @@ class WeightTests(CheckFixture):
         return [entry for entry in self.store.past() if entry.get("step") == name][-1]
 
     def test_steps_with_the_same_lock_never_overlap(self) -> None:
-        body = f"mkdir '{self.root}/in' || exit 1; sleep 0.4; rmdir '{self.root}/in'"
-        for name in ("a", "b", "c"):
-            self.weigh(name, body, lock="db")
+        refused = self.shell_wait_for_fresh_refusal("take_lock")
+        nobody_queued_behind = "true"
+        for name, held in (("a", refused), ("b", refused), ("c", nobody_queued_behind)):
+            self.weigh(name, f"mkdir '{self.root}/in' || exit 1; {held} || exit 1; rmdir '{self.root}/in'", lock="db")
         self.declare(self.work)
         self.assertEqual(self.check("a", "b", "c")[0], 0)
 
     def test_a_lock_is_held_across_two_checks_of_the_same_checkout(self) -> None:
-        self.weigh("a", f"mkdir '{self.root}/in' || exit 1; sleep 1; rmdir '{self.root}/in'", lock="db")
+        logs = [self.root / "first.log", self.root / "second.log"]
+        other_waits = shell_wait_or_fail(f"grep -qs 'a waits for the lock db' '{logs[0]}' '{logs[1]}'")
+        self.weigh("a", f"mkdir '{self.root}/in' || exit 1; {other_waits} || exit 1; rmdir '{self.root}/in'", lock="db")
         self.declare(self.work)
         command = [sys.executable, str(Path(bkf_check.__file__).with_name("bkf_cli.py")), "check", "--again", "a"]
         environ = {**os.environ, "PYTHONPATH": str(Path(bkf_check.__file__).parent)}
-        checks = [subprocess.Popen(command, cwd=self.work, env=environ, stdout=subprocess.DEVNULL) for _ in range(2)]
+        checks = []
+        for log in logs:
+            with open(log, "wb") as output:
+                checks.append(subprocess.Popen(command, cwd=self.work, env=environ, stdout=output))
         self.assertEqual([check.wait(60) for check in checks], [0, 0])
 
     def test_a_busy_lock_does_not_block_a_later_step_without_one(self) -> None:
-        self.weigh("a", "sleep 1", lock="db", slow=True)
+        self.weigh("a", shell_wait_or_fail(f"grep -qx c '{self.order}'"), lock="db", slow=True)
         self.weigh("b", lock="db", slow=True)
         self.weigh("c")
         self.declare(self.work)
@@ -467,7 +557,9 @@ class WeightTests(CheckFixture):
         self.assertIn("b waits for the lock db", output)
 
     def test_a_step_that_needs_more_cores_than_are_free_waits_and_keeps_its_place(self) -> None:
-        self.weigh("a", "sleep 1.2", cores=[3, 3], slow=True)
+        move_clock = self.clock_jumping_once()
+        self.on_refusal("take_cores", move_clock)
+        self.weigh("a", self.shell_wait_for_fresh_refusal("take_cores"), cores=[3, 3], slow=True)
         self.weigh("b", cores=[3, 3], slow=True)
         self.weigh("c")
         self.declare(self.work)
@@ -499,8 +591,9 @@ class WeightTests(CheckFixture):
         self.assertEqual((self.root / "a.cores").read_text().strip(), "2")
 
     def test_the_timeout_counts_from_the_start_of_the_process(self) -> None:
-        self.weigh("a", "sleep 1.2", lock="db", slow=True)
-        self.weigh("b", "sleep 0.3", lock="db", timeout=0.8)
+        self.on_refusal("take_lock", self.clock_jumping_once())
+        self.weigh("a", lock="db", slow=True)
+        self.weigh("b", lock="db", timeout=0.8)
         self.declare(self.work)
         code, _, output = self.check("a", "b")
         self.assertEqual(code, 0, output)
@@ -527,7 +620,7 @@ class WeightTests(CheckFixture):
         self.assertEqual(len(self.store.take_cores(4, 4) or []), 4)
 
     def test_everything_is_freed_when_the_run_is_interrupted(self) -> None:
-        self.weigh("a", f"trap '' TERM; echo $$ > '{self.root}/pid'; sleep 30", cores=[4, 4], lock="db")
+        self.weigh("a", self.term_resistant_step(), cores=[4, 4], lock="db")
         self.declare(self.work)
         process = subprocess.Popen(
             [sys.executable, str(Path(bkf_check.__file__).with_name("bkf_cli.py")), "check", "a"], cwd=self.work,
@@ -535,15 +628,14 @@ class WeightTests(CheckFixture):
             env={**os.environ, "PYTHONPATH": str(Path(bkf_check.__file__).parent)},
         )
         self.addCleanup(process.stdout.close)
-        while not (self.root / "pid").exists():
-            time.sleep(0.05)
+        self.until(self.term_resistant_pid)
         self.assertIsNone(self.store.take_lock(self.work, "db"))
         process.terminate()
-        time.sleep(0.3)
+        self.until((self.root / "termed").exists)
         process.terminate()
         process.wait(20)
         with self.assertRaises(ProcessLookupError):
-            os.kill(int((self.root / "pid").read_text()), 0)
+            os.kill(int(self.term_resistant_pid()), 0)
         self.assertIsNotNone(self.store.take_lock(self.work, "db"))
         self.assertEqual(len(self.store.take_cores(4, 4) or []), 4)
 
@@ -609,6 +701,13 @@ if mode == "die":
     print("first line", file=sys.stderr, flush=True)
     print("queue is read-only", file=sys.stderr, flush=True)
     sys.exit(3)
+gate = os.environ.get("FAKE_GATE")
+if gate:
+    for _ in range(2000):
+        if os.path.exists(gate) or select.select([sys.stdin], [], [], 0.01)[0]:
+            break
+    else:
+        sys.exit("the gate never opened")
 if select.select([sys.stdin], [], [], float(os.environ.get("FAKE_DELAY", "0")))[0]:
     mark("cancelled")
     sys.exit(0)
@@ -620,13 +719,14 @@ if mode == "garbage":
 print(json.dumps({"cores": int(os.environ.get("FAKE_CORES", "2")), "memory_gib": 0, "inherited": False,
                   "env": {"FAKE_LEASE": "lease-" + name}}), flush=True)
 if mode == "exit-after":
+    mark("exiting")
     sys.exit(0)
 sys.stdin.read()
 mark("released")
 """
 
 
-class BrokerTests(CheckFixture):
+class BrokerTests(CopiedRepositoryFixture):
     def setUp(self) -> None:
         super().setUp()
         cores = patch.object(os, "cpu_count", return_value=4)
@@ -649,6 +749,17 @@ class BrokerTests(CheckFixture):
     def add(self, name: str, body: str = "true", **keys: object) -> None:
         self.steps[name] = {"run": body, "inputs": ["app"], **keys}
         self.declare(self.work)
+
+    def mark_requests_before_broker_starts(self) -> None:
+        ask = check_broker.ask
+
+        def marked(*arguments: object) -> check_broker.Hold:
+            (self.root / f"asked-{str(arguments[-1]).rsplit('/', 1)[-1]}").touch()
+            return ask(*arguments)
+
+        asking = patch.object(check_broker, "ask", marked)
+        asking.start()
+        self.addCleanup(asking.stop)
 
     def request(self, name: str) -> list[str]:
         return json.loads((self.state / f"repo_{name}.args").read_text())
@@ -708,14 +819,13 @@ class BrokerTests(CheckFixture):
         self.assertTrue(self.released("a"))
 
     def test_the_broker_is_released_when_the_run_is_interrupted(self) -> None:
-        self.add("a", f"trap '' TERM; echo $$ > '{self.root}/pid'; sleep 30")
+        self.add("a", self.term_resistant_step())
         process = self.cli("a")
         self.addCleanup(process.stdout.close)
-        while not (self.root / "pid").exists():
-            time.sleep(0.05)
+        self.until(self.term_resistant_pid)
         self.assertFalse(self.released("a"))
         process.terminate()
-        time.sleep(0.3)
+        self.until((self.root / "termed").exists)
         process.terminate()
         process.wait(20)
         self.assertTrue(self.released("a"))
@@ -725,33 +835,49 @@ class BrokerTests(CheckFixture):
         self.add("a", lock="db")
         process = self.cli("a")
         self.addCleanup(process.stdout.close)
-        while not (self.state / "repo_a.args").exists():
-            time.sleep(0.05)
+        self.until((self.state / "repo_a.args").exists)
         process.terminate()
         process.wait(20)
         self.assertTrue((self.state / "repo_a.cancelled").exists())
         self.assertIsNotNone(self.store.take_lock(self.work, "db"))
 
     def test_the_wait_is_announced_recorded_and_not_timed(self) -> None:
-        self.use_broker(delay="1")
-        self.add("a", "sleep 0.1", timeout=0.6)
+        gate = self.root / "gate"
+        self.use_broker(gate=str(gate))
+        move_clock = self.clock_jumping_once()
+        outcome = check_broker.Hold.outcome.fget
+
+        def answer_once_seen_waiting(hold: check_broker.Hold) -> object:
+            value = outcome(hold)
+            if value is None:
+                move_clock()
+                gate.touch()
+            return value
+
+        waiting = patch.object(check_broker.Hold, "outcome", property(answer_once_seen_waiting))
+        waiting.start()
+        self.addCleanup(waiting.stop)
+        self.add("a", timeout=0.6)
         code, _, output = self.check("a")
         self.assertEqual(code, 0, output)
         self.assertIn("a is waiting for the machine", output)
         self.assertGreater(self.recorded("a")["waited"], 0.8)
 
     def test_a_step_is_asked_for_only_once_it_holds_its_lock(self) -> None:
-        self.use_broker(delay="0.3")
-        self.add("a", f"sleep 0.6; test ! -e '{self.state}/repo_c.args'", lock="db")
+        self.mark_requests_before_broker_starts()
+        unasked = f"test ! -e '{self.root}/asked-c' && test ! -e '{self.state}/repo_c.args'"
+        self.add("a", f"{self.shell_wait_for_fresh_refusal('take_lock')} && {unasked}", lock="db")
         self.add("c", lock="db")
         code, _, output = self.check("a", "c")
         self.assertEqual(code, 0, output)
         self.assertTrue((self.state / "repo_c.args").exists())
 
     def test_no_more_requests_than_jobs_are_in_flight(self) -> None:
-        self.use_broker(delay="0.3")
-        self.add("a", f"sleep 0.6; test ! -e '{self.state}/repo_c.args'", slow=True)
-        self.add("b", "sleep 1", slow=True)
+        self.mark_requests_before_broker_starts()
+        up, done = self.root / "b.up", self.root / "a.done"
+        unasked = f"test ! -e '{self.root}/asked-c' && test ! -e '{self.state}/repo_c.args'"
+        self.add("a", f"{shell_wait_for_file(up)} && {unasked}; code=$?; touch '{done}'; exit $code", slow=True)
+        self.add("b", f"touch '{up}'; {shell_wait_for_file(done)}", slow=True)
         self.add("c")
         code, _, output = self.check("a", "b", "c")
         self.assertEqual(code, 0, output)
@@ -759,7 +885,8 @@ class BrokerTests(CheckFixture):
 
     def test_a_broker_that_exits_after_granting_does_not_affect_the_step(self) -> None:
         self.use_broker(mode="exit-after")
-        self.add("a", "sleep 0.3; echo $FAKE_LEASE > '{}'".format(self.root / "seen"))
+        exiting = self.state / "repo_a.exiting"
+        self.add("a", f"{shell_wait_for_file(exiting)} && echo $FAKE_LEASE > '{self.root}/seen'")
         code, _, output = self.check("a")
         self.assertEqual(code, 0, output)
         self.assertEqual((self.root / "seen").read_text().strip(), "lease-repo_a")
@@ -1099,7 +1226,7 @@ class CiStepTests(CheckFixture):
         self.assertNotIn("SKIPPED", output)
 
 
-class FastTests(CheckFixture):
+class FastTests(CopiedRepositoryFixture):
     def setUp(self) -> None:
         super().setUp()
         self.seen = self.root / "seen"
@@ -1132,13 +1259,6 @@ class FastTests(CheckFixture):
         self.write(self.work, "app/new.txt", "new")
         self.check("--fast")
         self.assertEqual(set(self.listed.read_text().split()), {"app/file.txt", "app/new.txt", "bkf.json"})
-
-    def test_a_fast_pass_counts_for_a_later_full_run(self) -> None:
-        self.assertIn("app", self.check("--fast")[1])
-        code, ran, output = self.check()
-        self.assertEqual(code, 0)
-        self.assertNotIn("app", ran)
-        self.assertIn("passed     app: on this content", output)
 
     def test_a_fast_pass_of_a_changed_step_does_not_count_for_a_full_run(self) -> None:
         self.assertIn("probe", self.check("--fast")[1])

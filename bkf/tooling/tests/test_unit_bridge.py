@@ -29,6 +29,12 @@ class BridgeTests(unittest.TestCase):
         self.base_file = self.root / "base"
         self.base_file.write_text(self.base + "\n", encoding="utf-8")
         self.log = self.root / "porteiro.log"
+        poll = mock.patch.object(bridge, "_POLL_SECONDS", 0.01)
+        poll.start()
+        self.addCleanup(poll.stop)
+        client_poll = mock.patch.dict(os.environ, {"PORTEIRO_POLL": "0.01"})
+        client_poll.start()
+        self.addCleanup(client_poll.stop)
 
     def tearDown(self):
         self.temp.cleanup()
@@ -219,6 +225,21 @@ class BridgeTests(unittest.TestCase):
         time.sleep(1.1)
         self.assertFalse(marker.exists())
 
+    def test_timeout_stop_does_not_wait_out_the_grace_for_a_command_that_exits_on_sigterm(self):
+        request_dir = self.checkout / ".plan-porteiro" / "req"
+        response_dir = self.checkout / ".plan-porteiro" / "res"
+        request_dir.mkdir(parents=True)
+        response_dir.mkdir()
+        request = request_dir / "slow-command"
+        request.write_bytes(b"\0".join([b"sleep", b"30", b""]))
+        with mock.patch.dict(os.environ, {"PLAN_PORTEIRO_TIMEOUT": "0.1"}), \
+             mock.patch.object(bridge, "porteiro_allowed", return_value=("argv", "")):
+            started = time.monotonic()
+            bridge.porteiro_handle(self.checkout, "01-unit", self.base_file, [], request, self.log)
+            elapsed = time.monotonic() - started
+        self.assertEqual((response_dir / "slow-command.done").read_text(), "142\n")
+        self.assertLess(elapsed, 1.0, "the stop waited out the grace: the stopped child was not reaped")
+
     def test_missing_executable_publishes_failure_response_and_log(self):
         request_dir = self.checkout / ".plan-porteiro" / "req"
         response_dir = self.checkout / ".plan-porteiro" / "res"
@@ -306,6 +327,7 @@ class BridgeTests(unittest.TestCase):
             result = self.ponte("gate")
             self.assertEqual(result.returncode, 0, result.stdout)
             self.assertIn(b"Result: all green", result.stdout)
+            self.assertIn(b".plan-porteiro/gate.log", result.stdout)
             self.assertLessEqual(len(result.stdout.splitlines()), 5)
             receipt = json.loads(receipt_path(unit).read_text(encoding="utf-8"))
             self.assertEqual(receipt["red"], 0)
@@ -355,19 +377,6 @@ class BridgeTests(unittest.TestCase):
             replaced = log_file.read_text(encoding="utf-8")
             self.assertIn("replacement-output", replaced)
             self.assertNotIn("long-output-2999", replaced)
-
-    def test_green_gate_answer_is_short_and_names_log(self):
-        unit = self.root / "unit"
-        self.commit_base()
-        commands = ["printf gate-ok"]
-        with bridge.porteiro(
-            self.checkout, "01-unit", self.base_file, commands, self.log, receipt_dir=unit
-        ):
-            result = self.ponte("gate")
-            self.assertEqual(result.returncode, 0)
-            self.assertLessEqual(len(result.stdout.splitlines()), 5)
-            self.assertIn(b"all green", result.stdout)
-            self.assertIn(b".plan-porteiro/gate.log", result.stdout)
 
     def test_gate_request_is_refused_without_a_receipt_folder(self):
         unit = self.root / "unit"
@@ -449,6 +458,17 @@ class BridgeTests(unittest.TestCase):
             )
         self.assertEqual(result.returncode, 142)
         self.assertTrue(result.stdout.endswith(b"ponte: timed out after 0.3s\n"))
+
+    def test_ponte_gives_up_after_porteiro_wait_seconds(self):
+        script = self.root / "ponte"
+        script.write_text(bridge.porteiro_ponte_script(), encoding="utf-8")
+        environ = {**os.environ, "PORTEIRO_WAIT": "2", "PORTEIRO_POLL": "0.05"}
+        started = time.monotonic()
+        result = subprocess.run(["bash", str(script), "anything"], capture_output=True, env=environ, timeout=10)
+        elapsed = time.monotonic() - started
+        self.assertEqual(result.returncode, 124)
+        self.assertGreaterEqual(elapsed, 2.0)
+        self.assertLess(elapsed, 4.0)
 
     def test_porteiro_ponte_default_wait_outlasts_ceiling(self):
         script = bridge.porteiro_ponte_script()

@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -25,6 +26,15 @@ REAL_STATE = {key: os.environ.get(key) for key in ("BKF_STATE_DIR", "XDG_STATE_H
 GIT_IDENTITY = ["-c", "user.email=security@example.invalid", "-c", "user.name=test", "-c", "commit.gpgsign=false"]
 RANDOM = hashlib.sha256(b"not a real secret").hexdigest()
 STRIPE = "sk_" + "live_" + hashlib.sha256(b"not a real key").hexdigest()[:40]
+
+
+def copy_fixture(template: Path, root: Path) -> None:
+    shutil.copytree(template, root, dirs_exist_ok=True)
+    config = root / "repo" / ".git" / "config"
+    text = config.read_text(encoding="utf-8")
+    if str(template) not in text:
+        raise AssertionError(f"{config} does not name {template}: point the copied repository at its own origin")
+    config.write_text(text.replace(str(template), str(root)), encoding="utf-8")
 
 
 @functools.cache
