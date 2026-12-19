@@ -208,6 +208,15 @@ class PlanUnitTests(unittest.TestCase):
         self.assertIn("VERDICT: back", result.stdout)
         self.assertEqual(self.runs(), 2)
 
+    def test_tree_changed_during_the_gate_is_reported_as_such(self):
+        self.write_brief(gate="echo made > during-gate.txt")
+        self.begin()
+        self.implement()
+        receipt = self.gate()
+        self.assertEqual(receipt.returncode, 1, receipt.stderr)
+        self.assertIn("receipt: FAIL (The checkout changed while the gate ran", receipt.stdout)
+        self.assertIn("stop editing the checkout", receipt.stdout)
+
     def test_failing_gate_in_check_deletes_an_old_receipt(self):
         self.write_brief(gate=self.counted_gate())
         self.begin()

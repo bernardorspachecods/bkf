@@ -77,10 +77,16 @@ class ReceiptTests(unittest.TestCase):
         self.record_green(("true", "true"))
         self.assertTrue(receipt_passes(self.unit, str(self.checkout), ["true", "true"]))
 
-    def test_receipt_tree_is_taken_after_the_gate(self):
-        self.record_green(("echo made > generated.txt",))
-        self.assertTrue((self.checkout / "generated.txt").is_file())
-        self.assertTrue(receipt_passes(self.unit, str(self.checkout), ["echo made > generated.txt"]))
+    def test_a_tree_changed_during_the_gate_never_passes(self):
+        for command in ("echo edited > tracked.txt", "echo made > generated.txt"):
+            with self.subTest(command=command):
+                data = write_receipt(self.unit, str(self.checkout), [command], 5)
+                self.assertGreater(data["red"], 0)
+                self.assertFalse(receipt_passes(self.unit, str(self.checkout), [command]))
+                report = receipt_gate_file(self.unit).read_text()
+                self.assertIn("Result: RED. The checkout changed while the gate ran", report)
+                self.assertNotIn("all green", report)
+                self.assertIn("run the gate again", data["problem"])
 
     def test_edited_tree_fails(self):
         self.record_green()

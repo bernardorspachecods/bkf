@@ -44,9 +44,8 @@ tags: [bkf, tooling, installation, validation, map-inventory]
 
 ## Install
 
-After adding or renaming a module in `py-modules` in
-[`pyproject.toml`](/bkf/tooling/pyproject.toml), reinstall each install so the
-command can import it.
+The install runs in compat editable mode, so a new module in `bkf/tooling` needs no
+reinstall. A new dependency or command entry point does; see [INSTALL.md](/INSTALL.md).
 
 ## bkf help
 

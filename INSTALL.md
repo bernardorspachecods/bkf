@@ -7,10 +7,10 @@ Run core setup from the repository root. Requirements are `uv` and Python 3.12 o
 1. Install the editable command:
 
    ```sh
-   uv tool install --editable ./bkf/tooling
+   uv tool install --editable ./bkf/tooling -C editable_mode=compat
    ```
 
-   Expected result: `bkf` is installed from this checkout, with its executable under `~/.local/bin`. If `bkf` is not found, run `uv tool update-shell` and reopen the shell. If the checkout moves, reinstall from its new location. After pulling a checkout that adds commands or dependencies, run the same install command with `--reinstall` so the new command is picked up.
+   Expected result: `bkf` is installed from this checkout, with its executable under `~/.local/bin`. If `bkf` is not found, run `uv tool update-shell` and reopen the shell. If the checkout moves, reinstall from its new location. The compat mode writes a `.pth` file that points at `bkf/tooling`, so a new module there needs no reinstall. A new dependency in `pyproject.toml` or a new command entry point still needs the same command with `--reinstall`. To move an install made without `-C editable_mode=compat` to this mode, run the same command with `--reinstall`.
 
 BKF keeps its local state (the merge queues, the preparation notices and their lock) in `$XDG_STATE_HOME/bkf`, else `~/.local/state/bkf`. Set `BKF_STATE_DIR` to use another folder. Earlier versions used a `tasks` folder under that path; BKF does not move or delete it.
 

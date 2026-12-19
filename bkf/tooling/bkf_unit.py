@@ -527,8 +527,12 @@ def gate(args):
         return PASS
     data = write_receipt(unit_dir, checkout, commands, unit_review.gate_timeout())
     if data["red"]:
-        print("receipt: FAIL ({0} of {1})".format(data["red"], len(commands)))
-        _next("fix the code, not the gate, then run bkf unit gate {0} again".format(brief))
+        if "problem" in data:
+            print("receipt: FAIL ({0})".format(data["problem"]))
+            _next("stop editing the checkout, then run bkf unit gate {0} again".format(brief))
+        else:
+            print("receipt: FAIL ({0} of {1})".format(data["red"], len(commands)))
+            _next("fix the code, not the gate, then run bkf unit gate {0} again".format(brief))
         return BACK
     print("receipt: pass ({0} command(s))".format(len(commands)))
     _next("hand back; then bkf unit check {0}".format(brief))

@@ -5,6 +5,12 @@ from unit_diffbase import snapshot_tree
 from unit_gate import run_gate
 
 
+_CHANGED_DURING_GATE = (
+    "The checkout changed while the gate ran, so these results do not vouch for it: "
+    "run the gate again once nothing edits the checkout."
+)
+
+
 def _receipt_dir(unit_dir):
     return Path(unit_dir) / "receipt"
 
@@ -23,8 +29,10 @@ def forget_receipt(unit_dir):
 
 def write_receipt(unit_dir, checkout, commands, timeout):
     forget_receipt(unit_dir)
-    data = run_gate(checkout, timeout, str(_receipt_dir(unit_dir) / "gate"), commands)
-    receipt = {"tree": snapshot_tree(checkout), "commands": commands, "red": data["red"]}
+    tree = snapshot_tree(checkout)
+    data = run_gate(checkout, timeout, str(_receipt_dir(unit_dir) / "gate"), commands,
+                    after_commands=lambda: _CHANGED_DURING_GATE if snapshot_tree(checkout) != tree else None)
+    receipt = {"tree": tree, "commands": commands, "red": data["red"]}
     receipt_path(unit_dir).write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     return data
 

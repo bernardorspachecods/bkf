@@ -248,6 +248,8 @@ def _run_gate_request(checkout, receipt_dir, gate_commands, response_path):
         return 1
     _write_gate_log(checkout, receipt_dir, data["commands"])
     lines = ["Result: {0}".format("RED" if data["red"] else "all green")]
+    if "problem" in data:
+        lines.append(data["problem"])
     remaining = 40
     for item in data["commands"]:
         if item["exit_code"] == 0:
