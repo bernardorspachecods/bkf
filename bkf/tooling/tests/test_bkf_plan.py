@@ -1237,6 +1237,116 @@ class ModelsTests(PlanTests):
         self.assertNotIn("--effort", arguments)
 
 
+class ResumeHandoffHintTests(PlanTests):
+    SESSION = "sid-plan"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.home = Path(self.directory.name).resolve() / "home"
+        self.environ = {**self.environ, "HOME": str(self.home), "CLAUDE_CODE_SESSION_ID": self.SESSION}
+        self.run_plan("new", "alpha")
+
+    def transcript(self, tokens: int) -> None:
+        project = self.home / ".claude" / "projects" / "-repo"
+        project.mkdir(parents=True, exist_ok=True)
+        (project / f"{self.SESSION}.jsonl").write_text(
+            json.dumps({"type": "assistant", "message": {"usage": {"input_tokens": tokens}}}) + "\n",
+            encoding="utf-8")
+
+    def resume(self) -> tuple[int, str, str]:
+        return self.run_plan("resume", "Next: wave 2.", "--plan", "alpha")
+
+    def hint(self, tokens: int) -> str:
+        return (f"next: bkf plan handoff alpha (this session holds {tokens} tokens of context; "
+                "a fresh coordinator starts from plan.md and Resume)\n")
+
+    def test_resume_names_handoff_over_the_threshold(self) -> None:
+        tokens = bkf_plan.HANDOFF_CONTEXT_TOKENS + 1
+        self.transcript(tokens)
+        status, output, error = self.resume()
+        self.assertEqual((status, error), (0, ""))
+        self.assertTrue(output.endswith(self.hint(tokens)))
+
+    def test_resume_is_silent_at_or_under_the_threshold(self) -> None:
+        for tokens in (bkf_plan.HANDOFF_CONTEXT_TOKENS, 1000):
+            with self.subTest(tokens=tokens):
+                self.transcript(tokens)
+                status, output, _ = self.resume()
+                self.assertEqual(status, 0)
+                self.assertNotIn("next:", output)
+
+    def test_resume_is_silent_without_session_id_or_transcript(self) -> None:
+        self.transcript(bkf_plan.HANDOFF_CONTEXT_TOKENS + 1)
+        del self.environ["CLAUDE_CODE_SESSION_ID"]
+        self.assertNotIn("next:", self.resume()[1])
+        self.environ["CLAUDE_CODE_SESSION_ID"] = "unknown-session"
+        self.assertNotIn("next:", self.resume()[1])
+
+
+class HandoffTests(PlanTests):
+    def setUp(self) -> None:
+        super().setUp()
+        self.run_plan("new", "alpha")
+        self.run_plan("models", "coordinator: opus high", "--plan", "alpha")
+
+    def approve_here(self) -> Path:
+        self.assertEqual(self.run_plan("approve", "alpha", "--here")[0], 0)
+        return self.running_plan("alpha")
+
+    def test_handoff_launches_the_models_coordinator_with_handoff(self) -> None:
+        self.approve_here()
+        status, output, error = self.run_plan("handoff", "alpha")
+        self.assertEqual((status, output, error), (0, "", ""))
+        arguments, prompt = self.launches[0]
+        self.assertEqual(arguments[arguments.index("--model") + 1], "opus")
+        self.assertEqual(arguments[arguments.index("--effort") + 1], "high")
+        self.assertIn("--handoff", arguments)
+        self.assertIn("bkf plan status alpha", prompt)
+
+    def test_handoff_refuses_a_pending_plan_and_writes_nothing(self) -> None:
+        status, _, error = self.run_plan("handoff", "alpha")
+        self.assertEqual(status, 1)
+        self.assertIn("plan alpha is not running: bkf plan approve hands a pending plan off", error)
+        self.assertEqual(self.launches, [])
+
+    def test_handoff_refuses_a_stale_plan_and_writes_nothing(self) -> None:
+        running = self.approve_here()
+        plan_md = running / "plan.md"
+        os.utime(plan_md, (1000, 1000))
+        unit = self.unit(running, "u1")
+        pre = unit / "pre-integration"
+        pre.write_text("", encoding="utf-8")
+        os.utime(pre, (2000, 2000))
+        status, _, error = self.run_plan("handoff", "alpha")
+        self.assertEqual(status, 1)
+        self.assertIn("plan.md is older than the last change of unit u1: write Resume with bkf plan resume first",
+                      error)
+        self.assertEqual(self.launches, [])
+        self.assertEqual(os.stat(plan_md).st_mtime, 1000)
+
+    def test_handoff_refuses_a_plan_without_coordinator_line_and_writes_nothing(self) -> None:
+        running = self.approve_here()
+        plan_md = running / "plan.md"
+        plan_md.write_text("# Plan: alpha\n\n## Models\n\n_The models the user chose._\n\n## In force\n",
+                           encoding="utf-8")
+        before = plan_md.read_bytes()
+        status, _, error = self.run_plan("handoff", "alpha")
+        self.assertEqual(status, 1)
+        self.assertIn("plan alpha has no coordinator line in Models: ask the user and record it with bkf plan models",
+                      error)
+        self.assertEqual(self.launches, [])
+        self.assertEqual(plan_md.read_bytes(), before)
+
+    def test_failed_launch_prints_the_handoff_retry(self) -> None:
+        self.approve_here()
+        self.launch_status = 3
+        status, _, error = self.run_plan("handoff", "alpha")
+        self.assertEqual(status, 3)
+        self.assertEqual(
+            error, "bkf plan: the coordinator of plan alpha did not open; "
+                   "run bkf plan handoff alpha again to open it\n")
+
+
 NOW = 1_800_000_000.0
 
 

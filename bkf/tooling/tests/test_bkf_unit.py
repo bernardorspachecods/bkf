@@ -385,6 +385,60 @@ class BkfUnitTests(unittest.TestCase):
         self.assertEqual(result.returncode, 3)
         self.assertIn("agy not found", result.stderr)
 
+    def make_brief_in_plan(self, plan_name: str, models: str | None) -> Path:
+        plan = self.brief.parent / plan_name
+        (plan / "briefs").mkdir(parents=True)
+        text = "## Goal\nChange seed.\n"
+        if models is not None:
+            text += "\n## Models\n" + models
+        (plan / "plan.md").write_text(text, encoding="utf-8")
+        brief = plan / "briefs" / (plan_name + ".md")
+        brief.write_text("## Result\nChange seed.\n", encoding="utf-8")
+        return brief
+
+    def test_launch_refuses_plan_brief_without_models_and_launches_nothing(self) -> None:
+        self.install_fake("agy", _FAKE_AGY)
+        for name, models in (("placeholder", "_written with bkf plan models_\n"), ("absent", None)):
+            with self.subTest(models=name):
+                self.brief = self.make_brief_in_plan(name, models)
+                result = self.run_bkf_unit("launch", "agy")
+                self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+                self.assertIn(
+                    f"plan {name} has no models: the user chooses them; ask the user, "
+                    f"record them with bkf plan models --plan {name}, then launch again",
+                    result.stderr,
+                )
+                self.assertFalse((self.out / name).exists())
+                self.assertFalse((self.state / "agy-args-1.json").exists())
+
+    def test_launch_plan_brief_with_models_launches(self) -> None:
+        self.install_fake("agy", _FAKE_AGY)
+        self.brief = self.make_brief_in_plan("chosen", "coordinator: gemini-4-hydrogen medium\n")
+        self.assertEqual(self.run_bkf_unit("begin").returncode, 0)
+        result = self.run_bkf_unit("launch", "agy")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.state / "agy-args-1.json").is_file())
+
+    def test_launch_brief_in_briefs_folder_without_plan_md_launches(self) -> None:
+        self.install_fake("agy", _FAKE_AGY)
+        self.brief = self.brief.parent / "scratch" / "briefs" / "unit.md"
+        self.brief.parent.mkdir(parents=True)
+        self.brief.write_text("## Result\nChange seed.\n", encoding="utf-8")
+        self.assertEqual(self.run_bkf_unit("begin").returncode, 0)
+        result = self.run_bkf_unit("launch", "agy")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.state / "agy-args-1.json").is_file())
+
+    def test_wave_with_one_plan_brief_lacking_models_launches_none(self) -> None:
+        self.install_fake("agy", _FAKE_AGY)
+        chosen = self.make_brief_in_plan("chosen", "coordinator: gemini-4-hydrogen medium\n")
+        missing = self.make_brief_in_plan("missing", None)
+        result = self.run_wave("launch", "agy", str(chosen), str(missing))
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn("plan missing has no models", result.stderr)
+        self.assertFalse((self.state / "agy-args-1.json").exists())
+        self.assertFalse((self.state / "agy-args-2.json").exists())
+
     def test_launch_agy_in_place_and_worktree_with_dash_prompt(self) -> None:
         self.install_fake("agy", _FAKE_AGY)
         self.brief.write_text("- leading dash brief\n", encoding="utf-8")

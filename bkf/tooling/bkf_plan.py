@@ -25,6 +25,7 @@ from typing import Any
 
 import bkf_launch
 import bkf_store
+import context_hook
 from unit_wave import is_wave_unit
 
 
@@ -35,6 +36,7 @@ NUMBERED_PATTERN = re.compile(r"[0-9]+")
 COORDINATOR_FILE = "coordinator"
 LINE_WIDTH = 60
 RULE_LIMIT = 600
+HANDOFF_CONTEXT_TOKENS = 150_000
 PLAN_NOTE_THRESHOLD = 20000
 RULE_PATTERN = re.compile(rf"- \*\*({NAME_PATTERN.pattern})\*\*:")
 COORDINATOR_PATTERN = re.compile(r"coordinator: (\S+)(?: (\S+))?")
@@ -129,6 +131,12 @@ def build_parser() -> argparse.ArgumentParser:
     approve.add_argument("--stay", action="store_true", help="keep this session open after the handoff")
     approve.add_argument("--here", action="store_true",
                          help="open no session: this session goes on coordinating the plan")
+    handoff = commands.add_parser(
+        "handoff", help="hand a running plan to a fresh coordinator session",
+        description="Open the next coordinator of a running plan in a new session, with the coordinator line of its "
+                    "Models section, and close this session. It refuses a stale Resume: write it with bkf plan "
+                    "resume first.")
+    handoff.add_argument("name", nargs="?")
     commands.add_parser("list", help="list the plans of this repository")
     status = commands.add_parser(
         "status", help="report one plan",
@@ -268,7 +276,7 @@ def coordinator_prompt(name: str) -> str:
             f"Start with `bkf plan status {name}`, then launch the next wave.\n")
 
 
-def hand_off(scope: Scope, name: str, model: str, effort: str | None, *, stay: bool) -> int:
+def hand_off(scope: Scope, name: str, model: str, effort: str | None, *, stay: bool, retry: str) -> int:
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", prefix="bkf-plan-", suffix=".md",
                                      delete=False) as handle:
         handle.write(coordinator_prompt(name))
@@ -280,11 +288,28 @@ def hand_off(scope: Scope, name: str, model: str, effort: str | None, *, stay: b
         arguments.append("--handoff")
     status = bkf_launch.main(arguments)
     if status != 0:
-        print(f"bkf plan: plan {name} is approved, but its coordinator did not open; "
-              f"run bkf plan approve {name} again to open it", file=sys.stderr)
+        print(f"bkf plan: the coordinator of plan {name} did not open; "
+              f"run {retry} {name} again to open it", file=sys.stderr)
     elif stay:
         print("handoff: this session stays open; the new session coordinates the plan, so do not act on it here.")
     return status
+
+
+def cmd_handoff(scope: Scope, name: str | None) -> int:
+    name, path = find_coordinated_plan(scope, name)
+    if path != scope.folder("running", name):
+        raise PlanError(f"plan {name} is not running: bkf plan approve hands a pending plan off")
+    stale = _stale_unit(path)
+    if stale is not None:
+        raise PlanError(f"plan.md is older than the last change of unit {stale}: "
+                        "write Resume with bkf plan resume first, at the end of the wave")
+    plan_md = path / "plan.md"
+    coordinator = coordinator_of(_read(plan_md)) if plan_md.is_file() else None
+    if coordinator is None:
+        raise PlanError(f"plan {name} has no coordinator line in Models: "
+                        "ask the user and record it with bkf plan models")
+    model, effort = coordinator
+    return hand_off(scope, name, model, effort, stay=False, retry="bkf plan handoff")
 
 
 def cmd_list(scope: Scope) -> str:
@@ -689,13 +714,19 @@ def cmd_models(scope: Scope, text: str, name: str | None) -> str:
     return f"{log.resolve()}\n{path.resolve()}\n" + _size_note(new_text)
 
 
-def cmd_resume(scope: Scope, text: str, name: str | None) -> str:
+def cmd_resume(scope: Scope, text: str, name: str | None, environ: Mapping[str, str]) -> str:
     body = _new_section_body(text, "resume")
-    _, path = _plan_md(scope, name)
+    found_name, path = _plan_md(scope, name)
     plan_text = _section_edit(_read(path), "## Resume", lambda old: body, before=None)
     _check_limits(plan_text)
     _store(path, plan_text)
-    return f"{path.resolve()}\n" + _size_note(plan_text)
+    output = f"{path.resolve()}\n" + _size_note(plan_text)
+    tokens = context_hook.session_tokens(environ.get(context_hook.SESSION_ENV, ""),
+                                         Path(environ.get("HOME") or Path.home()))
+    if tokens is not None and tokens > HANDOFF_CONTEXT_TOKENS:
+        output += (f"next: bkf plan handoff {found_name} (this session holds {tokens} tokens of context; "
+                   "a fresh coordinator starts from plan.md and Resume)\n")
+    return output
 
 
 def cmd_status(scope: Scope, name: str | None, as_json: bool) -> str:
@@ -840,13 +871,15 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
             if chosen is None:
                 print(f"this session coordinates plan {args.name}; start with bkf plan status {args.name}")
                 return 0
-            return hand_off(scope, args.name, *chosen, stay=args.stay)
+            return hand_off(scope, args.name, *chosen, stay=args.stay, retry="bkf plan approve")
+        elif args.command == "handoff":
+            return cmd_handoff(scope, args.name)
         elif args.command == "list":
             output = cmd_list(scope)
         elif args.command == "decide":
             output = cmd_decide(scope, args.text, args.plan, args.rule, args.drop)
         elif args.command == "resume":
-            output = cmd_resume(scope, args.text, args.plan)
+            output = cmd_resume(scope, args.text, args.plan, environ)
         elif args.command == "models":
             output = cmd_models(scope, args.text, args.plan)
         elif args.command == "progress":
