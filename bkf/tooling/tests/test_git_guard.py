@@ -1,4 +1,7 @@
+import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -88,6 +91,87 @@ class GitGuardExpansionTests(unittest.TestCase):
     def test_a_discard_in_a_quoted_heredoc_body_is_text(self):
         command = "cat <<'EOF'\n$(git reset --hard)\nEOF"
         self.assertIsNone(check({"tool_name": "Bash", "tool_input": {"command": command}}))
+
+
+class GitGuardWorkInDefaultTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = os.path.realpath(temporary.name)
+        self.repo = os.path.join(self.root, "repo")
+        self.git(self.root, "init", "-q", "-b", "main", "repo")
+        self.commit("first")
+        self.git(self.repo, "branch", "merged")
+        self.git(self.repo, "worktree", "add", "-q", "../landed", "merged")
+        self.git(self.repo, "worktree", "add", "-q", "-b", "open", "../open")
+        self.commit("work of its own", self.path("open"))
+
+    def git(self, cwd, *args):
+        subprocess.run(
+            ["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", *args],
+            check=True, capture_output=True,
+        )
+
+    def path(self, name):
+        return os.path.join(self.root, name)
+
+    def commit(self, message, cwd=None):
+        self.git(cwd or self.repo, "commit", "-q", "--allow-empty", "-m", message)
+
+    def call(self, command, cwd=None):
+        return check({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd or self.repo})
+
+    def test_work_already_in_the_default_branch_passes(self):
+        for command in (
+            "git branch -D merged",
+            "git branch -D merged 2>/dev/null",
+            "git branch -D merged > /dev/null",
+            "git worktree remove --force ../landed",
+            f"git -C {self.repo} worktree remove -f {self.path('landed')}",
+            "git worktree remove --force ../landed && git branch -D merged",
+            "cd .. && git -C repo branch -D merged",
+            "timeout 30 git branch -D merged",
+        ):
+            self.assertIsNone(self.call(command), command)
+
+    def test_work_not_in_the_default_branch_asks(self):
+        for command in (
+            "git branch -D open",
+            "git branch -D merged open",
+            "git branch -D main",
+            "git branch -D missing",
+            "git branch -D -r origin/merged",
+            "git branch -D $BRANCH",
+            "git worktree remove --force ../open",
+            "git worktree remove --force ../missing",
+            "git worktree remove --force $WT",
+        ):
+            self.assertIsNotNone(self.call(command), command)
+
+    def test_a_worktree_with_uncommitted_files_asks(self):
+        with open(os.path.join(self.path("landed"), "draft.txt"), "w") as handle:
+            handle.write("not committed")
+        self.assertIsNotNone(self.call("git worktree remove --force ../landed"))
+
+    def test_a_directory_the_guard_cannot_follow_asks(self):
+        for command in (
+            "cd $SOMEWHERE && git branch -D merged",
+            "cd ../open | true && git branch -D merged",
+            "(cd .. && git -C repo branch -D merged)",
+            "bash -c 'git branch -D merged'",
+            "echo $(git branch -D merged)",
+            "git --git-dir=.git branch -D merged",
+        ):
+            self.assertIsNotNone(self.call(command), command)
+
+    def test_without_a_known_directory_it_asks(self):
+        result = check({"tool_name": "Bash", "tool_input": {"command": "git branch -D merged"}})
+        self.assertIsNotNone(result)
+        self.assertIsNotNone(self.call("git branch -D merged", cwd="relative/path"))
+
+    def test_other_discards_still_ask_on_merged_work(self):
+        for command in ("git clean -fd", "git reset --hard main", "git push --force origin merged"):
+            self.assertIsNotNone(self.call(command, cwd=self.path("landed")), command)
 
 
 if __name__ == "__main__":
