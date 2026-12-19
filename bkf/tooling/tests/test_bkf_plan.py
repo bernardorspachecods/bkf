@@ -100,7 +100,7 @@ class NewApproveTests(PlanTests):
     def test_each_subcommand_help_says_what_it_changes(self) -> None:
         expected = {
             "new": ("pending root", "briefs/", "units/"),
-            "approve": ("running root", "new session", "--stay"),
+            "approve": ("running root", "new session", "--stay", "--here"),
             "status": ("unit folders", "never runs git"),
             "decide": ("decisions.md", "In force", "replacing"),
             "resume": ("Resume section",),
@@ -165,6 +165,25 @@ class NewApproveTests(PlanTests):
         self.assertNotIn("--handoff", arguments)
         self.assertNotIn("--effort", arguments)
         self.assertIn("stays open", output)
+
+    def test_approve_here_moves_the_plan_and_opens_no_session(self) -> None:
+        self.run_plan("new", "alpha")
+        status, output, error = self.run_plan("approve", "alpha", "--here")
+        self.assertEqual((status, error), (0, ""))
+        self.assertTrue(self.running_plan("alpha").is_dir())
+        self.assertFalse(self.pending_plan("alpha").exists())
+        self.assertEqual(self.launches, [])
+        self.assertIn("this session coordinates plan alpha", output)
+
+    def test_approve_here_refuses_the_handoff_options(self) -> None:
+        self.run_plan("new", "alpha")
+        for extra in (("--model", "m"), ("--effort", "high"), ("--stay",)):
+            with self.subTest(extra=extra):
+                status, _, error = self.run_plan("approve", "alpha", "--here", *extra)
+                self.assertEqual(status, 2)
+                self.assertIn("--here", error)
+        self.assertTrue(self.pending_plan("alpha").is_dir())
+        self.assertEqual(self.launches, [])
 
     def test_approve_needs_a_model(self) -> None:
         self.run_plan("new", "alpha")
