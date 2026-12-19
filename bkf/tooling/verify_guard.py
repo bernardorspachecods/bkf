@@ -42,7 +42,7 @@ PYTHON_MODULE_OPTION = re.compile(r"-[bBdEiIOPqRsSuvx]*m(.*)")
 PYTHON_VALUE_OPTIONS = {"-W", "-X"}
 SHELLS = {"bash", "sh", "zsh", "dash"}
 SHELL_VALUE_OPTIONS = {"-o", "-O", "+o", "+O"}
-FILES_PLACEHOLDER = "{files"  # the segmenter drops the closing brace
+FILES_PLACEHOLDER_WITHOUT_ITS_CLOSING_BRACE = "{files"
 XCODE_TEST_ACTIONS = {"test", "test-without-building"}
 XCODE_NAME_OPTIONS = {"-scheme", "-target", "-project", "-workspace", "-configuration"}
 CHAIN_SEPARATORS = {"&&", ";", "\n"}
@@ -123,7 +123,6 @@ def _unwrapped(words: list[str]) -> Command | None:
 
 
 def _shell_running(words: list[str], name: str, args: list[str]) -> Command | None:
-    """`bash FILE`, which launch_guard.program reads as the program FILE, back as the shell with its file."""
     position = len(words) - len(args) - 1
     if position < 1 or os.path.basename(words[position]) != name:
         return None
@@ -250,8 +249,6 @@ def _file_position(name: str, args: list[str]) -> int | None:
 
 
 def _script_of(commands: list[Command], root: str = "", base: str = "") -> tuple[str, str, list[str]] | None:
-    """The declared-script identity of a command: a package script, or a file run by node, python or a shell
-    with the arguments after it. A relative file is read from `base`, a folder relative to `root`."""
     for name, args in reversed(commands):
         script = _manager_script(name, args)
         if script:
@@ -267,15 +264,13 @@ def _script_of(commands: list[Command], root: str = "", base: str = "") -> tuple
 
 
 def _same_script(given: tuple[str, str, list[str]] | None, declared: tuple[str, str, list[str]] | None) -> bool:
-    """A file run by python or a shell is the declared one only with the declared arguments in front, since
-    such a file is often a general tool (a CLI) of which a step runs one subcommand."""
     if given is None or declared is None or given[:2] != declared[:2]:
         return False
     if given[0] != "file":
         return True
     fixed = []
     for word in declared[2]:
-        if FILES_PLACEHOLDER in word:
+        if FILES_PLACEHOLDER_WITHOUT_ITS_CLOSING_BRACE in word:
             break
         fixed.append(word)
     return given[2][:len(fixed)] == fixed

@@ -14,7 +14,6 @@ T = TypeVar("T", bound=Callable[..., Any])
 
 
 def kill_server(socket: str) -> None:
-    """Stop the server of a throwaway socket and delete its socket file, which the stopped server can leave behind."""
     subprocess.run(["tmux", "-L", socket, "kill-server"], capture_output=True, check=False)
     folder = os.path.join(os.environ.get("TMUX_TMPDIR") or "/tmp", f"tmux-{os.getuid()}")
     try:
