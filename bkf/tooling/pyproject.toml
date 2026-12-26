@@ -139,6 +139,7 @@ py-modules = [
     "unit_session",
     "validate_bundle",
     "vault_google",
+    "vault_key",
     "vault_client",
     "vault_section",
     "vault_store",
