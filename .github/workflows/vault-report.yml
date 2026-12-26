@@ -1,0 +1,472 @@
+name: vault-report
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: bkf-vault-report
+      cancel-in-progress: false
+    steps:
+      - id: report
+        # Shorter than the job's limit: a report that hangs fails here, and the next step still opens the issue.
+        timeout-minutes: 8
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          programs=$(mktemp -d "$RUNNER_TEMP/vault-report.XXXXXX")
+          # bkf/tooling/vault_section.py, byte for byte: without an identity token this job cannot learn which bkf commit to clone.
+          cat > "$programs/vault_section.py" <<'VAULT_SECTION'
+          from __future__ import annotations
+
+          import dataclasses
+          import re
+          from collections.abc import Mapping
+
+          SECTION = "vault"
+          VERSION = 1
+          OFF = "off"
+          DEFAULT_AGE = "default"
+          NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+          NAME_LENGTH = 20
+          IDENTITY_LENGTHS = range(4, 33)
+          RESERVED_FOLDERS = ("bkf", "recovery")
+          VALUE_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
+          STEERING_NAMES = ("PATH", "HOME", "SHELL", "ENV", "IFS", "NODE_OPTIONS")
+          STEERING_PREFIXES = ("BASH_", "LD_", "DYLD_", "PYTHON", "GIT_", "GITHUB_", "RUNNER_", "ACTIONS_", "BKF_")
+          PROJECT = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]")
+          DIGITS = re.compile(r"[0-9]{1,20}")
+          SUBJECT = re.compile(r"repo:[A-Za-z0-9_.@-]+/[A-Za-z0-9_.@-]+")
+          AGE_RECIPIENT = re.compile(r"age1[02-9ac-hj-np-z]{58}|age1pq1[02-9ac-hj-np-z]{1952}")
+
+
+          class SectionError(ValueError):
+              pass
+
+
+          @dataclasses.dataclass(frozen=True)
+          class Environment:
+              name: str
+              releases: Mapping[str, tuple[str, ...]]
+              rotation: str
+              sealing_key: str | None
+
+              @property
+              def folders(self) -> tuple[str, ...]:
+                  return tuple(dict.fromkeys(folder for folders in self.releases.values() for folder in folders))
+
+
+          @dataclasses.dataclass(frozen=True)
+          class Vault:
+              name: str
+              project: str
+              number: str
+              repository_id: str
+              subject: str
+              environments: Mapping[str, Environment]
+              max_age_days: Mapping[str, int | None]
+
+              @property
+              def recovery_secret(self) -> str:
+                  return f"{self.name}--recovery"
+
+              def record_secret(self, environment: str) -> str:
+                  return f"{self.name}-{environment}--bkf"
+
+              def folder_secret(self, environment: str, folder: str) -> str:
+                  return f"{self.name}-{environment}--{folder}"
+
+
+          def value_name_problem(name: object) -> str | None:
+              if not isinstance(name, str) or not VALUE_NAME.fullmatch(name):
+                  return "is not a value's name: use capital letters, digits and _, starting with a letter, at most 64 characters"
+              if name in STEERING_NAMES or name.startswith(STEERING_PREFIXES):
+                  return "would steer the programs that receive it: give the value another name"
+              return None
+
+
+          def _refuse(where: str, problem: str) -> SectionError:
+              return SectionError(f"bkf.json: {where} {problem}")
+
+
+          def _keys(entry: object, where: str, required: tuple[str, ...], optional: tuple[str, ...] = ()) -> dict:
+              if not isinstance(entry, dict):
+                  raise _refuse(where, "must be an object")
+              missing = [key for key in required if key not in entry]
+              unknown = sorted(set(entry) - set(required) - set(optional))
+              if missing or unknown:
+                  problem = f"lacks {', '.join(missing)}" if missing else f"has unknown keys {', '.join(unknown)}"
+                  raise _refuse(where, f"{problem}; its keys are {', '.join((*required, *optional))}")
+              return entry
+
+
+          def _text(value: object, where: str, pattern: re.Pattern[str], shape: str) -> str:
+              if not isinstance(value, str) or not pattern.fullmatch(value):
+                  raise _refuse(where, f"must be {shape}")
+              return value
+
+
+          def _name(value: object, where: str) -> str:
+              if not isinstance(value, str) or not NAME.fullmatch(value) or len(value) > NAME_LENGTH:
+                  raise _refuse(where, f"must be lowercase letters and digits, joined by single hyphens, at most {NAME_LENGTH} characters")
+              return value
+
+
+          def _named(entry: object, where: str, what: str) -> dict:
+              if not isinstance(entry, dict) or not entry:
+                  raise _refuse(where, f"must be an object with at least one {what}")
+              for key in entry:
+                  _name(key, f"{where}.{key}")
+              return entry
+
+
+          def _folders(value: object, where: str) -> tuple[str, ...]:
+              if not isinstance(value, list) or not value:
+                  raise _refuse(where, "must be a list with at least one folder")
+              for folder in value:
+                  if _name(folder, f"{where} folder {folder!r}") in RESERVED_FOLDERS:
+                      raise _refuse(f"{where} folder {folder!r}", "is a name bkf keeps for itself: choose another")
+              if len(set(value)) != len(value):
+                  raise _refuse(where, "names a folder twice: keep each once")
+              return tuple(value)
+
+
+          def _environment(name: str, entry: object) -> Environment:
+              where = f"vault.environments.{name}"
+              entry = _keys(entry, where, ("releases", "rotation"), ("sealing_key",))
+              releases = _named(entry["releases"], f"{where}.releases", "release environment")
+              sealing_key = None
+              if "sealing_key" in entry:
+                  sealing_key = _text(entry["sealing_key"], f"{where}.sealing_key", AGE_RECIPIENT,
+                                      "the public half that the creating rotation printed (age1...); leave it out until then")
+              return Environment(name, {release: _folders(folders, f"{where}.releases.{release}") for release, folders in releases.items()},
+                                 _name(entry["rotation"], f"{where}.rotation"), sealing_key)
+
+
+          def _max_age_days(entry: object, folders: set[str]) -> dict[str, int | None]:
+              where = "vault.max_age_days"
+              if not isinstance(entry, dict) or DEFAULT_AGE not in entry:
+                  raise _refuse(where, f'must be an object with "{DEFAULT_AGE}"')
+              for key, days in entry.items():
+                  if key != DEFAULT_AGE:
+                      folder, _, name = key.partition("/")
+                      if folder not in folders:
+                          raise _refuse(f"{where}.{key}", "must be <folder>/<NAME>, with a folder that a release reads")
+                      if problem := value_name_problem(name):
+                          raise _refuse(f"{where}.{key}", problem)
+                  if days is not None and (type(days) is not int or days < 1):
+                      raise _refuse(f"{where}.{key}", "must be a whole number of days, or null for a value that is not rotated")
+              return dict(entry)
+
+
+          def _release_places(environments: Mapping[str, Environment]) -> list[tuple[str, str]]:
+              places = []
+              for environment in environments.values():
+                  where = f"vault.environments.{environment.name}"
+                  places += [(release, f"{where}.releases.{release}") for release in environment.releases]
+                  places.append((environment.rotation, f"{where}.rotation"))
+              return places
+
+
+          def _check_identities(vault_name: str, environments: Mapping[str, Environment]) -> None:
+              claimed: dict[str, str] = {}
+              for release, place in _release_places(environments):
+                  if release in claimed:
+                      raise _refuse(place, f"names the release environment {release}, already used by {claimed[release]}: "
+                                    "each belongs to one place")
+                  if len(f"{vault_name}-{release}") not in IDENTITY_LENGTHS:
+                      raise _refuse(place, f"makes the identity {vault_name}-{release}, which must have {IDENTITY_LENGTHS.start} to "
+                                    f"{IDENTITY_LENGTHS.stop - 1} characters")
+                  claimed[release] = place
+
+
+          def _declared_releases(content: dict) -> set[str]:
+              release = content.get("release")
+              environments = release.get("environments") if isinstance(release, dict) else None
+              return set(environments) if isinstance(environments, dict) else set()
+
+
+          def parse_section(entry: object) -> Vault:
+              entry = _keys(entry, SECTION, ("version", "name", "google", "repository_id", "subject", "environments", "max_age_days"))
+              if type(entry["version"]) is not int or entry["version"] != VERSION:
+                  raise _refuse("vault.version", f"must be {VERSION}")
+              name = _name(entry["name"], "vault.name")
+              google = _keys(entry["google"], "vault.google", ("project", "number"))
+              environments = {key: _environment(key, value)
+                              for key, value in _named(entry["environments"], "vault.environments", "environment").items()}
+              _check_identities(name, environments)
+              return Vault(
+                  name=name,
+                  project=_text(google["project"], "vault.google.project", PROJECT, "a Google project id"),
+                  number=_text(google["number"], "vault.google.number", DIGITS, "the Google project number, as a string of digits"),
+                  repository_id=_text(entry["repository_id"], "vault.repository_id", DIGITS, "GitHub's repository id, as a string of digits"),
+                  subject=_text(entry["subject"], "vault.subject", SUBJECT,
+                                "the sub_claim_prefix GitHub answers, repo:<owner>/<name>"),
+                  environments=environments,
+                  max_age_days=_max_age_days(entry["max_age_days"],
+                                             {folder for environment in environments.values() for folder in environment.folders}),
+              )
+
+
+          def parse(content: object) -> Vault | None:
+              if not isinstance(content, dict) or SECTION not in content:
+                  return None
+              entry = content[SECTION]
+              if isinstance(entry, dict) and OFF in entry:
+                  reason = entry[OFF]
+                  if set(entry) != {OFF} or not isinstance(reason, str) or not reason.strip():
+                      raise _refuse(SECTION, 'must be {"off": "<reason>"} with a non-empty reason')
+                  return None
+              vault = parse_section(entry)
+              declared = _declared_releases(content)
+              for release, place in _release_places(vault.environments):
+                  if release not in declared:
+                      raise _refuse(place, f"names {release}, which is not in release.environments: declare it there")
+              return vault
+          VAULT_SECTION
+          cat > "$programs/report.py" <<'REPORT'
+          from __future__ import annotations
+
+          import base64
+          import dataclasses
+          import datetime
+          import json
+          import os
+          import subprocess
+          import sys
+          import tempfile
+          import time
+          from pathlib import Path
+
+          sys.path.insert(0, str(Path(__file__).resolve().parent))
+          import vault_section
+
+          BRANCH = "refs/heads/vault"
+          FETCHED_BRANCH = "refs/bkf/vault"
+          FETCHED_MAIN = "refs/bkf/main"
+          SIZE_LIMIT = 64 * 1024
+          REGULAR_FILES = ("100644", "100755")
+          TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+          DAY = 24 * 60 * 60
+          ROTATION_DAYS = 90
+          SEALED_DAYS = 1
+          MOST_LINES = 100
+          SOURCE = ("This is read from `bkf.json` and the branch `vault`. Whoever can push to this repository can change both, "
+                    "so it is a reminder and not proof.")
+
+
+          class Unread(Exception):
+              pass
+
+
+          @dataclasses.dataclass(frozen=True)
+          class File:
+              mode: str
+              oid: str
+              size: int
+
+
+          @dataclasses.dataclass(frozen=True)
+          class Status:
+              at: float
+              finished: bool
+              changed: dict[str, float]
+
+
+          def quoted(text: str) -> str:
+              return "`" + ascii(text)[1:-1].replace("`", "'")[:300] + "`"
+
+
+          def day(moment: float) -> str:
+              return datetime.datetime.fromtimestamp(moment, datetime.timezone.utc).strftime("%Y-%m-%d")
+
+
+          class Repository:
+              def __init__(self, folder: str, server: str, name: str, token: str) -> None:
+                  self._folder = folder
+                  self._url = f"{server}/{name}.git"
+                  login = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+                  self._environ = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_LITERAL_PATHSPECS": "1", "GIT_CONFIG_COUNT": "1",
+                                   "GIT_CONFIG_KEY_0": f"http.{server}/.extraheader",
+                                   "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {login}"}
+                  self.git("init", "--quiet", "--bare")
+
+              def git(self, *arguments: str) -> bytes:
+                  done = subprocess.run(["git", "-C", self._folder, *arguments], env=self._environ, stdin=subprocess.DEVNULL,
+                                        capture_output=True, check=False)
+                  if done.returncode:
+                      raise Unread(f"git {arguments[0]} failed: {done.stderr.decode('utf-8', 'replace').strip()[-250:]}")
+                  return done.stdout
+
+              def bkf_json(self) -> bytes:
+                  self.git("fetch", "--quiet", "--no-tags", "--depth", "1", self._url, f"+HEAD:{FETCHED_MAIN}")
+                  return self.git("cat-file", "blob", f"{FETCHED_MAIN}:bkf.json")
+
+              def vault_files(self) -> dict[str, File]:
+                  listed = self.git("ls-remote", self._url, BRANCH).decode("utf-8", "replace").splitlines()
+                  if not any(line.partition("\t")[2] == BRANCH for line in listed):
+                      return {}
+                  self.git("fetch", "--quiet", "--no-tags", self._url, f"+{BRANCH}:{FETCHED_BRANCH}")
+                  files = {}
+                  for line in self.git("ls-tree", "-r", "-z", "--long", FETCHED_BRANCH).split(b"\0"):
+                      if line:
+                          about, _, path = line.partition(b"\t")
+                          mode, _, oid, size = about.decode().split()
+                          files[path.decode("utf-8", "surrogateescape")] = File(mode, oid, int(size) if size.isdigit() else 0)
+                  return files
+
+              def committed_at(self, path: str) -> float:
+                  return float(self.git("log", "-1", "--format=%ct", FETCHED_BRANCH, "--", path))
+
+
+          def moment(text: object) -> float:
+              try:
+                  read = datetime.datetime.strptime(text, TIME_FORMAT) if isinstance(text, str) else None
+              except ValueError:
+                  read = None
+              if read is None:
+                  raise Unread("it holds a time that is not UTC as YYYY-MM-DDTHH:MM:SSZ")
+              return read.replace(tzinfo=datetime.timezone.utc).timestamp()
+
+
+          def is_place(text: str) -> bool:
+              folder, _, name = text.partition("/")
+              return bool(vault_section.NAME.fullmatch(folder)) and vault_section.value_name_problem(name) is None
+
+
+          def read_status(repository: Repository, file: File) -> Status:
+              if file.mode not in REGULAR_FILES:
+                  raise Unread("it is not a regular file")
+              if file.size > SIZE_LIMIT:
+                  raise Unread(f"it is over {SIZE_LIMIT // 1024} KiB")
+              try:
+                  content = json.loads(repository.git("cat-file", "blob", file.oid))
+              except ValueError:
+                  raise Unread("it is not JSON") from None
+              if (not isinstance(content, dict) or type(content.get("v")) is not int or content["v"] != 1
+                      or not isinstance(content.get("finished"), bool) or not isinstance(content.get("changed"), dict)):
+                  raise Unread("it is not a status of version 1")
+              if not all(map(is_place, content["changed"])):
+                  raise Unread("it names something that is not <folder>/<NAME>")
+              return Status(moment(content.get("at")), content["finished"],
+                            {place: moment(at) for place, at in content["changed"].items()})
+
+
+          def overdue(vault: vault_section.Vault, environment: vault_section.Environment, status: Status, now: float) -> list[str]:
+              lines = []
+              for place, at in sorted(status.changed.items(), key=lambda entry: entry[1]):
+                  limit = vault.max_age_days.get(place, vault.max_age_days[vault_section.DEFAULT_AGE])
+                  if place.partition("/")[0] not in environment.folders or limit is None or now - at <= limit * DAY:
+                      continue
+                  lines.append(f"**{environment.name}**: `{place}` was last changed on {day(at)}, {int((now - at) / DAY)} days ago, and its "
+                               f"limit is {limit}. Rotate it with `bkf release {environment.rotation}`; if it is not rotated, give it "
+                               "`null` in `vault.max_age_days` of bkf.json.")
+              return lines
+
+
+          def waiting(repository: Repository, files: dict[str, File], now: float) -> list[str]:
+              lines = []
+              for path in sorted(files):
+                  if not path.startswith("sealed/") or (path.endswith(".age.sig") and path.removesuffix(".sig") in files):
+                      continue
+                  at = repository.committed_at(path)
+                  if now - at > SEALED_DAYS * DAY:
+                      lines.append(f"{quoted(path)} has waited since {day(at)}. Apply it with a rotation of its environment, or delete it "
+                                   "from the branch `vault`.")
+              return lines
+
+
+          def findings(repository: Repository, now: float) -> list[str]:
+              try:
+                  vault = vault_section.parse(json.loads(repository.bkf_json()))
+              except vault_section.SectionError as error:
+                  raise Unread(str(error)) from None
+              except ValueError:
+                  raise Unread("bkf.json is not JSON") from None
+              if vault is None:
+                  raise Unread("bkf.json declares no vault: declare it, or stop calling vault-report.yml")
+              files = repository.vault_files()
+              rotations, values = [], []
+              for environment in vault.environments.values():
+                  path = f"status/{environment.name}.json"
+                  again = f"run `bkf release {environment.rotation}`"
+                  if path not in files:
+                      rotations.append(f"**{environment.name}** has no `{path}` on the branch `vault`, so nothing is known about its values: "
+                                       f"{again}.")
+                      continue
+                  try:
+                      status = read_status(repository, files[path])
+                  except Unread as error:
+                      rotations.append(f"**{environment.name}**: `{path}` cannot be read, so nothing is known about its values "
+                                       f"({quoted(str(error))}): {again}.")
+                      continue
+                  if not status.finished:
+                      rotations.append(f"**{environment.name}**: the rotation of {day(status.at)} did not finish: see its run, then {again}.")
+                  if now - status.at > ROTATION_DAYS * DAY:
+                      rotations.append(f"**{environment.name}** has had no rotation in {ROTATION_DAYS} days, the last one on {day(status.at)}: "
+                                       f"{again}.")
+                  values += overdue(vault, environment, status, now)
+              return rotations + values + waiting(repository, files, now)
+
+
+          def main() -> int:
+              body = Path(os.environ["RUNNER_TEMP"]) / "vault-report.md"
+              try:
+                  with tempfile.TemporaryDirectory() as folder:
+                      repository = Repository(folder, os.environ["GITHUB_SERVER_URL"], os.environ["GITHUB_REPOSITORY"],
+                                              os.environ["GITHUB_TOKEN"])
+                      lines = findings(repository, time.time())
+              except Unread as error:
+                  body.write_text("The vault could not be checked, so whether a secret is overdue is not known:\n\n"
+                                  f"- {quoted(str(error))}\n\n{SOURCE}\n", encoding="utf-8")
+                  print(f"::error::vault-report: {ascii(str(error))}", file=sys.stderr)
+                  return 1
+              if lines:
+                  shown = [f"- {line}" for line in lines[:MOST_LINES]]
+                  if len(lines) > MOST_LINES:
+                      shown.append(f"- and {len(lines) - MOST_LINES} more.")
+                  body.write_text("The vault needs attention:\n\n" + "\n".join(shown) + f"\n\n{SOURCE}\n", encoding="utf-8")
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                  output.write(f"state={'attention' if lines else 'clean'}\n")
+              return 0
+
+
+          if __name__ == "__main__":
+              raise SystemExit(main())
+          REPORT
+          python3 -I "$programs/report.py"
+      - id: issue
+        if: ${{ !cancelled() }}
+        env:
+          STATE: ${{ steps.report.outputs.state }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          label=vault-report
+          issues=$(gh issue list --state open --label "$label" --limit 100 --json number --jq '.[].number')
+          if [[ "$STATE" == "clean" ]]; then
+            for issue in $issues; do
+              gh issue close "$issue" --comment 'No secret is overdue, no rotation is missing or unfinished, and no sealed value is waiting. This is read from bkf.json and the branch vault, which whoever can push to this repository can change.'
+            done
+            exit 0
+          fi
+          body="$RUNNER_TEMP/vault-report.md"
+          if [[ ! -s "$body" ]]; then
+            echo 'The vault could not be checked, so whether a secret is overdue is not known: the report stopped before its end.' > "$body"
+          fi
+          printf '\n[The run that wrote this](%s)\n' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> "$body"
+          gh label create "$label" --force --color D93F0B --description 'What the weekly check of the vault found'
+          if [[ -n "$issues" ]]; then
+            gh issue edit "${issues%%$'\n'*}" --body-file "$body"
+          else
+            gh issue create --title 'The vault needs attention' --label "$label" --body-file "$body"
+          fi

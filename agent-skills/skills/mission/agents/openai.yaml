@@ -1,0 +1,5 @@
+interface:
+  display_name: "Mission"
+  short_description: "Agree the intent, work alone, one final report"
+policy:
+  allow_implicit_invocation: false

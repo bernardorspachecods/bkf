@@ -1,0 +1,1 @@
+documents: before you change, add or organize a document in this repository, read the repo-maintenance skill.

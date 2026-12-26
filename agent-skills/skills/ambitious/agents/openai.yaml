@@ -1,0 +1,5 @@
+interface:
+  display_name: "Ambitious"
+  short_description: "Seek the cause and how the best do it, not the first fix"
+policy:
+  allow_implicit_invocation: true

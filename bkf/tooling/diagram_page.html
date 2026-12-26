@@ -1,0 +1,286 @@
+<!doctype html>
+<html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title></title>
+<style>
+:root {
+  color-scheme: light dark;
+  --ground: light-dark(#f4f5f7, #121419); --card: light-dark(#ffffff, #1b1e25); --band: light-dark(#e9ebf0, #171a20);
+  --ink: light-dark(#171a21, #e9ebf0); --quiet: light-dark(#5c6370, #9ba2b0);
+  --edge: light-dark(#d8dbe2, #323743); --wire: light-dark(#a8adb9, #4d5463);
+  --lit: light-dark(#2458d3, #86aaff); --lit-soft: light-dark(#e3eafc, #1b2a4d);
+}
+:root[data-theme=light] { color-scheme: light; }
+:root[data-theme=dark] { color-scheme: dark; }
+* { box-sizing: border-box; margin: 0; }
+body { background: var(--ground); color: var(--ink); font: 14px/1.4 ui-sans-serif, -apple-system, "SF Pro Text", system-ui, sans-serif; min-width: 1080px; }
+header { display: flex; align-items: end; justify-content: space-between; gap: 40px; padding: 26px 40px 18px; }
+h1 { font-size: 26px; line-height: 1.15; letter-spacing: -.02em; }
+header p { color: var(--quiet); max-width: 62ch; margin-top: 4px; }
+#roles, #stories { display: flex; flex-wrap: wrap; gap: 6px; }
+#roles { justify-content: end; }
+#settings { display: flex; align-items: start; gap: 18px; }
+#theme { flex: none; width: 34px; height: 34px; display: grid; place-items: center; background: none; border: 1px solid var(--edge); border-radius: 8px; cursor: pointer; }
+#theme::before { content: ""; width: 14px; height: 14px; border: 1.5px solid var(--ink); border-radius: 50%; background: linear-gradient(90deg, var(--ink) 50%, transparent 50%); }
+#stories { padding: 0 40px; }
+#roles button, #stories button, #step button { font: inherit; color: var(--ink); background: none; border: 1px solid var(--edge); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+#roles button[aria-pressed=true], #stories button[aria-pressed=true] { background: var(--lit); border-color: var(--lit); color: var(--ground); }
+#step { display: flex; align-items: center; gap: 6px; height: 52px; padding: 0 40px; white-space: nowrap; visibility: hidden; }
+#step.on { visibility: visible; }
+#step button { width: 32px; padding: 4px 0; }
+#step button[aria-disabled=true] { opacity: .35; cursor: default; }
+#count { color: var(--quiet); font-variant-numeric: tabular-nums; margin: 0 8px; }
+#now b { font-weight: 650; margin-right: 10px; }
+#board { position: relative; display: flex; justify-content: space-between; gap: 130px; padding: 0 40px 26px; }
+#wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+#numbers { position: absolute; inset: 0; pointer-events: none; }
+#board:has(> :nth-child(5 of .column)) { gap: 90px; }
+.column { flex: 0 1 300px; min-width: 0; display: flex; flex-direction: column; }
+h2 { font-size: 13px; font-weight: 600; color: var(--quiet); padding: 0 2px 10px; }
+.stack { flex: 1; display: flex; flex-direction: column; justify-content: space-around; gap: 14px; }
+.card { overflow-wrap: anywhere; position: relative; display: block; width: 100%; min-height: 86px; text-align: left; font: inherit; color: inherit; background: var(--card); border: 1px solid var(--edge); border-radius: 10px; padding: 10px 13px 11px; cursor: pointer; transition: opacity .15s; }
+.card:hover { border-color: var(--quiet); }
+button:focus-visible { outline: 2px solid var(--lit); outline-offset: 2px; }
+.card b { display: block; font-size: 15px; font-weight: 650; letter-spacing: -.005em; margin-bottom: 2px; }
+.card span { display: block; color: var(--quiet); font-size: 13px; line-height: 1.38; }
+.card.chosen { border-color: var(--lit); box-shadow: 0 0 0 1px var(--lit); }
+.card.linked { background: var(--lit-soft); border-color: transparent; }
+.card.linked span { color: var(--ink); padding-left: 18px; text-indent: -18px; }
+.card.linked i { display: inline-block; width: 18px; text-indent: 0; font-style: normal; font-weight: 700; color: var(--lit); }
+.card.now { background: var(--lit-soft); border-color: var(--lit); box-shadow: 0 0 0 2px var(--lit); }
+.card.now span { color: var(--ink); }
+.faded { opacity: .28; }
+.number { position: absolute; transform: translate(-50%, -50%); min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--lit-soft); color: var(--lit); box-shadow: 0 0 0 1px var(--lit); font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; }
+.number.now { background: var(--lit); color: var(--ground); }
+#base { background: var(--band); padding: 18px 40px 26px; }
+#base .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 6px 36px; }
+#base b { font-size: 14px; }
+#base p { color: var(--quiet); font-size: 13px; }
+path { fill: none; stroke: var(--wire); stroke-width: 1.4; }
+path.lit { stroke: var(--lit); stroke-width: 2.2; }
+path.now { stroke: var(--lit); stroke-width: 3.4; }
+path.dim { opacity: .18; }
+@media (prefers-reduced-motion: reduce) { .card { transition: none; } }
+</style>
+<header><div><h1></h1><p></p></div><div id="settings"><div id="roles"></div><button type="button" id="theme" aria-label="Light or dark theme"></button></div></header>
+<nav id="stories"></nav>
+<div id="step"><button type="button" id="back" aria-label="Previous step">‹</button><button type="button" id="next" aria-label="Next step">›</button><span id="count"></span><span id="now" aria-live="polite"></span></div>
+<main id="board"><svg id="wires"><defs>
+  <marker id="tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 1 7 4 1 7" style="stroke:var(--wire)"/></marker>
+  <marker id="tip-lit" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 1 7 4 1 7" style="stroke:var(--lit);stroke-width:1.8"/></marker>
+  <marker id="tip-now" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="15" markerHeight="15" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 1 7 4 1 7" style="stroke:var(--lit);stroke-width:1.8"/></marker>
+</defs><g></g></svg></main>
+<footer id="base"><h2></h2><div class="row"></div></footer>
+<script type="application/json" id="data">/*DATA*/</script>
+<script>
+const data = JSON.parse(document.getElementById('data').textContent);
+const make = (tag, attrs = {}, ...inside) => { const e = document.createElement(tag); Object.assign(e, attrs); e.append(...inside); return e; };
+const $ = (q) => document.querySelector(q);
+const cards = new Map();
+const stories = data.stories ?? [];
+let picked = {};
+
+document.title = data.app;
+$('h1').textContent = data.app;
+$('header p').textContent = data.about;
+
+data.columns.forEach((column, at) => {
+  const stack = make('div', { className: 'stack' });
+  for (const feature of column.features) {
+    const card = make('button', { className: 'card', type: 'button', onclick: () => pick(picked.feature === feature.id ? {} : { feature: feature.id }) });
+    cards.set(feature.id, { feature, card, at });
+    stack.append(card);
+  }
+  $('#board').append(make('section', { className: 'column' }, make('h2', { textContent: column.name }), stack));
+});
+if (data.base) {
+  $('#base h2').textContent = data.base.name;
+  for (const one of data.base.features) $('#base .row').append(make('div', {}, make('b', { textContent: one.name }), make('p', { textContent: one.does })));
+} else $('#base').remove();
+for (const [id, name] of Object.entries(data.roles ?? {}))
+  $('#roles').append(make('button', { type: 'button', textContent: name, value: id, onclick: () => pick(picked.role === id ? {} : { role: id }) }));
+for (const story of stories)
+  $('#stories').append(make('button', { type: 'button', textContent: story.name, onclick: () => pick(picked.story === story ? {} : { story, step: 0 }) }));
+if (stories.length) {
+  $('#back').onclick = () => move(-1);
+  $('#next').onclick = () => move(1);
+} else {
+  $('#stories').remove();
+  $('#step').remove();
+}
+addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+  if (e.key === 'Escape') pick({});
+  const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+  if (by && picked.story) { e.preventDefault(); move(by); }
+});
+$('#board').addEventListener('click', (e) => { if (picked.feature && !e.composedPath().some((one) => one.classList?.contains('card'))) pick({}); });
+
+function pick(next) { picked = next; show(); }
+
+function move(by) {
+  const step = picked.step + by;
+  if (picked.story?.steps[step]) pick({ story: picked.story, step });
+}
+
+function numbers(link) {
+  const { story, step } = picked;
+  return story ? story.steps.slice(0, step + 1).flatMap(([from, to], i) => from === link.from && to === link.to ? [i + 1] : []) : [];
+}
+
+function standing(link) {
+  const { feature, role, story, step } = picked;
+  if (story) { const taken = numbers(link); return !taken.length ? 'dim' : taken.at(-1) === step + 1 ? 'now' : 'lit'; }
+  if (feature) return link.from === feature || link.to === feature ? 'lit' : 'dim';
+  return !role || [link.from, link.to].every((id) => cards.get(id).feature.roles?.includes(role)) ? '' : 'dim';
+}
+
+function tell() {
+  if (!stories.length) return;
+  const { story, step } = picked;
+  [...$('#stories').children].forEach((b, i) => b.setAttribute('aria-pressed', stories[i] === story));
+  $('#step').className = story ? 'on' : '';
+  if (!story) return $('#now').replaceChildren();
+  const [from, to] = story.steps[step];
+  $('#count').textContent = `${step + 1} / ${story.steps.length}`;
+  $('#now').replaceChildren(
+    make('b', { textContent: `${cards.get(from).feature.name} → ${cards.get(to).feature.name}` }),
+    data.links.find((l) => l.from === from && l.to === to).says);
+  $('#back').setAttribute('aria-disabled', step === 0);
+  $('#next').setAttribute('aria-disabled', step === story.steps.length - 1);
+}
+
+function show() {
+  const { feature: chosen, role, story, step } = picked;
+  const told = story?.steps.slice(0, step + 1).flat();
+  for (const { feature, card } of cards.values()) {
+    const said = chosen && feature.id !== chosen ? data.links.filter((l) => (l.from === chosen && l.to === feature.id) || (l.to === chosen && l.from === feature.id)) : [];
+    const lines = said.length
+      ? said.map((l) => make('span', {}, make('i', { textContent: arrow(l) }), l.says))
+      : [make('span', { textContent: feature.does })];
+    card.replaceChildren(make('b', { textContent: feature.name }), ...lines);
+    const out = story ? !told.includes(feature.id) : chosen ? feature.id !== chosen && !said.length : role && !feature.roles?.includes(role);
+    card.className = ['card', feature.id === chosen && 'chosen', said.length && 'linked', story?.steps[step].includes(feature.id) && 'now', out && 'faded'].filter(Boolean).join(' ');
+    card.setAttribute('aria-pressed', feature.id === chosen);
+  }
+  for (const b of $('#roles').children) b.setAttribute('aria-pressed', b.value === role);
+  tell();
+  wire();
+}
+
+function arrow({ from, to }) {
+  const a = cards.get(from), b = cards.get(to);
+  if (a.at !== b.at) return b.at > a.at ? '→' : '←';
+  return a.card.compareDocumentPosition(b.card) & Node.DOCUMENT_POSITION_FOLLOWING ? '↓' : '↑';
+}
+
+function wire() {
+  const origin = $('#board').getBoundingClientRect();
+  const box = new Map([...cards].map(([id, { card, at }]) => {
+    const r = card.getBoundingClientRect();
+    return [id, { at, left: r.left - origin.left, right: r.right - origin.left, top: r.top - origin.top, bottom: r.bottom - origin.top, mid: (r.top + r.bottom) / 2 - origin.top }];
+  }));
+  const last = data.columns.length - 1;
+  const ends = [];
+  const routes = data.links.map((link) => {
+    const a = box.get(link.from), b = box.get(link.to), forward = b.at > a.at, same = a.at === b.at;
+    const side = same ? (a.at === last && last > 0 ? 'left' : 'right') : null;
+    const from = { card: link.from, side: side ?? (forward ? 'right' : 'left'), toward: b.mid };
+    const to = { card: link.to, side: side ?? (forward ? 'left' : 'right'), toward: a.mid };
+    ends.push(from, to);
+    return { link, a, b, from, to, same, side };
+  });
+  const groups = Map.groupBy(ends, (e) => `${e.card} ${e.side}`);
+  for (const group of groups.values()) {
+    group.sort((x, y) => x.toward - y.toward);
+    group.forEach((e, i) => {
+      const c = box.get(e.card);
+      e.x = c[e.side];
+      e.y = c.top + ((i + 1) / (group.length + 1)) * (c.bottom - c.top);
+    });
+  }
+  const taken = new Map();
+  const curve = (x1, y1, x2, y2) => { const k = (x2 - x1) * .5; return `C${x1 + k} ${y1} ${x2 - k} ${y2} ${x2} ${y2}`; };
+  const drawn = routes.map(({ link, a, b, from, to, same, side }) => {
+    let d = `M${from.x} ${from.y}`;
+    if (same) {
+      const out = (side === 'right' ? 1 : -1) * Math.min(26 + Math.abs(to.y - from.y) * .13, 92);
+      d += `C${from.x + out} ${from.y} ${to.x + out} ${to.y} ${to.x} ${to.y}`;
+    } else {
+      const step = Math.sign(b.at - a.at);
+      let x = from.x, y = from.y;
+      for (let col = a.at + step; col !== b.at; col += step) {
+        const inside = [...box.values()].filter((c) => c.at === col).sort((p, q) => p.top - q.top);
+        const lane = passage(inside, col, y, to.y, taken);
+        const [enter, leave] = step > 0 ? [inside[0].left, inside[0].right] : [inside[0].right, inside[0].left];
+        d += `${curve(x, y, enter, lane)}L${leave} ${lane}`;
+        [x, y] = [leave, lane];
+      }
+      d += curve(x, y, to.x, to.y);
+    }
+    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    const how = standing(link);
+    p.setAttribute('d', d);
+    p.setAttribute('class', how);
+    p.setAttribute('marker-end', `url(#tip${how === 'lit' || how === 'now' ? `-${how}` : ''})`);
+    return { path: p, how, label: numbers(link).join(' · ') };
+  });
+  const order = ['dim', '', 'lit', 'now'];
+  drawn.sort((p, q) => order.indexOf(p.how) - order.indexOf(q.how));
+  $('#wires g').replaceChildren(...drawn.map((one) => one.path));
+  label(drawn.filter((one) => one.label).reverse());
+}
+
+function label(lines) {
+  const placed = [];
+  for (const { path, how, label } of lines) {
+    const length = path.getTotalLength();
+    const spots = [.5, .42, .58, .34, .66].map((part) => path.getPointAtLength(length * part));
+    const spot = spots.find((s) => placed.every((one) => Math.hypot(one.x - s.x, one.y - s.y) > 24)) ?? spots[0];
+    placed.push({ x: spot.x, y: spot.y, how, label });
+  }
+  $('#numbers').replaceChildren(...placed.reverse().map(({ x, y, how, label }) => {
+    const number = make('span', { className: `number ${how}`, textContent: label });
+    number.style.left = `${x}px`;
+    number.style.top = `${y}px`;
+    return number;
+  }));
+}
+
+function passage(inside, col, y, target, taken) {
+  const want = (y + target) / 2;
+  const edges = [[inside[0].top - 40, inside[0].top], ...inside.slice(1).map((c, i) => [inside[i].bottom, c.top]), [inside.at(-1).bottom, inside.at(-1).bottom + 60]];
+  const inGap = ([from, to]) => Math.min(Math.max(want, from + 8), to - 8);
+  const best = edges.map((_, i) => i).sort((i, j) => Math.abs(inGap(edges[i]) - want) - Math.abs(inGap(edges[j]) - want))[0];
+  const used = taken.get(`${col} ${best}`) ?? [];
+  let lane = inGap(edges[best]);
+  for (let n = 1; used.some((u) => Math.abs(u - lane) < 7) && n < 40; n++) {
+    const next = inGap(edges[best]) + (n % 2 ? 1 : -1) * Math.ceil(n / 2) * 7;
+    if (next > edges[best][0] + 5 && next < edges[best][1] - 5) lane = next;
+  }
+  taken.set(`${col} ${best}`, [...used, lane]);
+  return lane;
+}
+
+$('#board').append(make('div', { id: 'numbers', ariaHidden: 'true' }));
+new ResizeObserver(wire).observe($('#board'));
+show();
+
+const system = matchMedia('(prefers-color-scheme: dark)');
+const page = document.documentElement;
+const theme = () => page.dataset.theme ?? (system.matches ? 'dark' : 'light');
+$('#theme').onclick = () => {
+  const next = theme() === 'dark' ? 'light' : 'dark';
+  if (next === (system.matches ? 'dark' : 'light')) {
+    delete page.dataset.theme;
+    localStorage.removeItem('theme');
+  } else {
+    page.dataset.theme = next;
+    localStorage.setItem('theme', next);
+  }
+};
+const kept = localStorage.getItem('theme');
+if (kept) page.dataset.theme = kept;
+</script>
+</html>
