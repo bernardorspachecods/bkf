@@ -1,3 +1,4 @@
+import itertools
 import json
 import math
 import os
@@ -10,6 +11,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import check_plan
+import unit_wave
+from unit_diffbase import snapshot_tree
 from unit_errors import RunError
 
 
@@ -20,26 +23,47 @@ _BKF_CHECK_CEILING = 4 * 3600.0
 _SHELL_METACHAR_RE = re.compile(r'[|&;()<>`${}!\\\'"\n\r]')
 
 
+_SUITE_REASONS = ("# suite: is the result", "# suite: shows the fault")
+
+
+def _gate_fences(brief_path):
+    fence = None
+    with open(brief_path, "r", encoding="utf-8", newline="") as source:
+        for line in source:
+            line = line.rstrip("\r\n")
+            if re.fullmatch(r"```gate[ \t]*", line):
+                fence = [] if fence is None else fence
+            elif fence is not None and re.fullmatch(r"```[ \t]*", line):
+                yield fence
+                fence = None
+            elif fence is not None:
+                fence.append(line.strip())
+    if fence is not None:
+        yield fence
+
+
+def _gate_lines(brief_path):
+    for fence in _gate_fences(brief_path):
+        reason = next((line for line in fence if line in _SUITE_REASONS), None)
+        for line in fence:
+            if line and not line.startswith("#"):
+                yield line, reason
+
+
 def gate_commands(brief_paths):
-    commands = []
-    seen = set()
-    for brief_path in brief_paths:
-        active = False
-        with open(brief_path, "r", encoding="utf-8", newline="") as source:
-            for line in source:
-                line = line.rstrip("\r\n")
-                if re.fullmatch(r"```gate[ \t]*", line):
-                    active = True
-                    continue
-                if active and re.fullmatch(r"```[ \t]*", line):
-                    active = False
-                    continue
-                if active:
-                    command = line.strip()
-                    if command and not command.startswith("#") and command not in seen:
-                        seen.add(command)
-                        commands.append(command)
-    return commands
+    return list(dict.fromkeys(command for path in brief_paths for command, _ in _gate_lines(path)))
+
+
+def gate_blocks(brief_paths):
+    reasons = {}
+    for path in brief_paths:
+        for command, reason in _gate_lines(path):
+            reasons[command] = reasons.get(command) or reason
+    blocks = []
+    for reason, commands in itertools.groupby(reasons, key=reasons.get):
+        lines = ([reason] if reason else []) + list(commands)
+        blocks.append("```gate\n" + "".join(line + "\n" for line in lines) + "```\n")
+    return "".join(blocks)
 
 
 DECLARED_CHECK_GATE = "bkf check --fast"
@@ -98,41 +122,89 @@ def _menu_command(line, steps, tests):
     return shlex.join(words) if check or test else None
 
 
-def _menu_commands(lines, declaration, brief_path):
+def _whole_steps(command, steps):
+    words = shlex.split(command)
+    return [name for name in words[2:] if name in steps] if words[:2] == ["bkf", "check"] else []
+
+
+def _not_the_last_wave(brief_path, unit_dir):
+    if unit_dir is None or not unit_wave.is_wave_unit(unit_dir):
+        return None
+    unbegun = unit_wave.briefs_not_begun(Path(unit_dir).parent, Path(brief_path).resolve().parent)
+    if not unbegun:
+        return ""
+    return " This is not the last wave: these briefs are not begun: {0}.".format(", ".join(unbegun))
+
+
+def _refuse_whole_suite(line, steps, brief_path, unit_dir):
+    waiting = _not_the_last_wave(brief_path, unit_dir)
+    if waiting == "":
+        return
+    raise RunError(
+        "gate line refused: {0}\n"
+        "{1}: a whole slow or ci step, and whole suites run once, at the end.{2} Name the test files or cases the "
+        "unit touches with bkf test FILE... (paths from the repository root). Only if the step itself is needed, add "
+        "inside the same ```gate fence, on a line of its own, `{3}` (the brief's result is that the step passes) or "
+        "`{4}` (only the step shows the fault being fixed). Fix the gate block of {5}.".format(
+            line, ", ".join(steps), waiting or "", *_SUITE_REASONS, brief_path)
+    )
+
+
+def _menu_commands(lines, declaration, brief_path, unit_dir):
     slow = [step.name for step in declaration.steps if step.slow]
     ci = [step.name for step in declaration.steps if step.ci]
     forms = check_plan.case_forms(declaration.tests)
     cases = "For named cases, {0}: {1}. ".format(" or ".join(forms), check_plan.CASE_FORM) if forms else ""
     commands = []
-    for line in lines:
+    for line, reason in lines:
         command = _menu_command(line, {*slow, *ci}, declaration.tests)
         if command is None:
             raise RunError(
                 "gate line refused: {0}\n"
                 "Besides {1}, name only what the unit touches: bkf test FILE... (paths from the repository root; quote "
                 "a path with spaces or parentheses). {4}bkf check STEP... takes a whole slow or ci step (slow: {2}; "
-                "ci: {3}), only where Gates in the agentic-work skill's unit.md allows it. "
+                "ci: {3}), only with one of the `# suite:` lines of its fence or in the last wave's brief. "
                 "Fix the gate block of {5}.".format(
                     line, DECLARED_CHECK_GATE, ", ".join(slow) or "none", ", ".join(ci) or "none", cases, brief_path)
             )
+        whole = _whole_steps(command, {*slow, *ci})
+        if whole and reason is None:
+            _refuse_whole_suite(line, whole, brief_path, unit_dir)
         if command not in commands:
             commands.append(command)
     return commands
 
 
+def _base_tree(unit_dir):
+    return (Path(unit_dir) / "base").read_text(encoding="utf-8").strip()
+
+
 def unit_gate_commands(brief_path, checkout, unit_dir):
-    return gate_commands_at_tree(brief_path, checkout, (unit_dir / "base").read_text(encoding="utf-8").strip())
+    return gate_commands_at_tree(brief_path, checkout, _base_tree(unit_dir), unit_dir)
 
 
-def gate_commands_at_tree(brief_path, checkout, tree):
-    commands = gate_commands([str(brief_path)])
+def gate_commands_at_tree(brief_path, checkout, tree, unit_dir=None):
     declaration = declared_at_tree(checkout, tree)
     if declaration is None:
-        return commands
-    commands = _menu_commands(commands, declaration, brief_path)
+        return gate_commands([str(brief_path)])
+    commands = _menu_commands(_gate_lines(brief_path), declaration, brief_path, unit_dir)
     if DECLARED_CHECK_GATE not in commands:
         commands.insert(0, DECLARED_CHECK_GATE)
     return commands
+
+
+NO_GATE = "there is no gate because nothing changed"
+
+
+def gate_waived(brief_path, checkout, unit_dir):
+    if unit_wave.is_wave_unit(unit_dir) or gate_commands([str(brief_path)]):
+        return False
+    base = _base_tree(unit_dir)
+    result = subprocess.run(["git", "-C", os.fspath(checkout), "rev-parse", "--verify", base + "^{tree}"],
+                            capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        raise RunError("cannot read the unit's base {0}: {1}".format(base, result.stderr.strip()))
+    return snapshot_tree(checkout) == result.stdout.strip()
 
 
 def _group_exists(process_group):

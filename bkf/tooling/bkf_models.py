@@ -2,7 +2,9 @@
 
 With no action it prints the state. While it is `on`, agents use the models without asking; while it is `ask`, they
 propose models and wait for the user. Its file can also be edited by hand: one `<name>: <model> <effort>` line each,
-under a line `ask` when agents must ask. A plan already running keeps following the file in both states.
+under a line `ask` when agents must ask. A plan already running keeps following the file in both states. A unit or
+coordinator opened from inside Claude Code never runs on a stronger Claude model than that session: a stronger one is
+lowered to the session's.
 """
 
 from __future__ import annotations
@@ -74,7 +76,7 @@ def changed(defaults: Defaults, words: list[str]) -> Defaults:
 
 def report(defaults: Defaults, path: Path) -> str:
     if defaults.on:
-        state = "on: use these without asking; a model the user names for a task wins"
+        state = "on: use these without asking; a model the user names for a task wins, up to this session's"
     elif defaults.choices:
         state = "ask: propose a model and effort and wait for the user; the last ones used were"
     else:

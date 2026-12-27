@@ -7,8 +7,10 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
+import bkf_close
 import bkf_common
 import bkf_merge
+import bkf_plan
 import bkf_store
 import merge_git
 import merge_store
@@ -18,6 +20,7 @@ from bkf_merge import (
 )
 from merge_store import MergeError
 from bkf_store import StoreError
+from unit_errors import RunError
 
 
 MOVED_RETRIES = 3
@@ -33,12 +36,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--target", metavar="BRANCH",
                         help="the branch the work lands on (default: the queue the branch is in, else origin's HEAD, main or master)")
     parser.add_argument("--close", action="store_true",
-                        help="after landing, remove this worktree and delete its branch")
+                        help="after landing, delete this worktree, its branch and everything made for it, as bkf close does")
+    parser.add_argument("--window", action="store_true",
+                        help="with --close: then close this session's own window (its tmux pane, the terminal tab)")
     return parser
 
 
 def run(argv: list[str], environ: Mapping[str, str], store: Path) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.window and not args.close:
+        parser.error("--window goes with --close: bkf merge --close --window")
     try:
         return _flow(args, store, environ)
     except Stop as stop:
@@ -64,6 +72,8 @@ def _session_worktree() -> str:
 
 def _flow(args: argparse.Namespace, store: Path, environ: Mapping[str, str]) -> int:
     worktree = _session_worktree()
+    if args.window:
+        bkf_close.refuse_working_units(Path(worktree), environ)
     if not merge_git.is_clean(worktree):
         raise Stop(EXIT_REFUSED, DIRTY)
     options = argparse.Namespace(worktree=None, target=args.target, timeout=bkf_merge.WAIT_TIMEOUT_SECONDS)
@@ -74,9 +84,8 @@ def _flow(args: argparse.Namespace, store: Path, environ: Mapping[str, str]) -> 
     if merge_git.is_ancestor(ctx.repo, f"refs/heads/{ctx.branch}", f"refs/heads/{ctx.target}"):
         print(f"{ctx.branch} is already on {ctx.target}: nothing to land.")
         if args.close:
-            _close(ctx, worktree)
-        else:
-            print("To remove its worktree and branch, bkf merge --close.")
+            return _finish(ctx, worktree, args, environ)
+        print("To delete its worktree, its branch and everything made for them, bkf merge --close.")
         return EXIT_OK
     if not _queued(ctx):
         bkf_merge.cmd_enter(options, store, environ)
@@ -86,8 +95,14 @@ def _flow(args: argparse.Namespace, store: Path, environ: Mapping[str, str]) -> 
     if reason is not None:
         print(f"checks off: {reason}")
     _land(ctx, options, store, environ, checks=reason is None)
-    if args.close:
-        _close(ctx, worktree)
+    return _finish(ctx, worktree, args, environ) if args.close else EXIT_OK
+
+
+def _finish(ctx: bkf_merge.Context, worktree: str, args: argparse.Namespace, environ: Mapping[str, str]) -> int:
+    _close(ctx, worktree, environ)
+    if args.window:
+        return bkf_close.close_window(environ)
+    print("If the user asks to close this window: bkf close --window.")
     return EXIT_OK
 
 
@@ -138,15 +153,12 @@ def _verify(ctx: bkf_merge.Context, options: argparse.Namespace, store: Path, en
         raise Stop(EXIT_REFUSED, f"{reason}: fix it, commit, then bkf merge again") from None
 
 
-def _close(ctx: bkf_merge.Context, worktree: str) -> None:
+def _close(ctx: bkf_merge.Context, worktree: str, environ: Mapping[str, str]) -> None:
     main = merge_git.main_checkout(worktree)
     if main is None or Path(main).resolve() == Path(worktree).resolve():
         print("This session is in the main checkout: nothing to remove.")
         return
     try:
-        merge_git.remove_worktree(main, worktree)
-        print(f"Removed the worktree {worktree}.")
-        merge_git.delete_branch(main, ctx.branch, ctx.target)
-    except merge_git.GitError as error:
+        bkf_close.close(Path(main).resolve(), Path(worktree), ctx.branch, ctx.target, drop=False, environ=environ)
+    except (merge_git.GitError, bkf_plan.PlanError, RunError) as error:
         raise Stop(EXIT_REFUSED, f"landed on {ctx.target}, but the cleanup stopped: {error}") from None
-    print(f"Deleted the branch {ctx.branch}. Next: cd {main}")

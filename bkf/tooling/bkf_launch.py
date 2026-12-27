@@ -17,6 +17,7 @@ import agent_models
 import bkf_models
 import bkf_settings
 import bkf_store
+import claude_harness
 import context_hook
 import pane_state
 import sent_log
@@ -34,9 +35,7 @@ TITLE_LIMIT = 80
 FALLBACK_TITLE = "session"
 STATE_DIR_ENV = "BKF_STATE_DIR"
 DELEGATED_ENV = "BKF_DELEGATED"
-AGENT_ENV = "CLAUDECODE"
 AGENT_PID_ENV = "CLAUDE_PID"
-HANDOFF_DELAY = 3
 AGY_COMPACT_ENV = "AGY_CLI_AUTO_COMPACT_OVERRIDE"
 SIZE = re.compile(r"([1-9][0-9]*)x([1-9][0-9]*)")
 LAUNCH_ONLY = (
@@ -140,6 +139,12 @@ def main(argv: list[str] | None = None) -> int:
         if coordinator is not None:
             args.model, args.effort = coordinator
     _check(parser, args)
+    if args.handoff and args.agent == "claude":
+        try:
+            args.model, args.effort = agent_models.cap("the new session", (args.model, args.effort), os.environ)
+        except agent_models.CapError as error:
+            print(f"bkf launch: {error}", file=sys.stderr)
+            return 1
     try:
         if args.session_name:
             if not os.path.isdir(args.dir):
@@ -188,6 +193,8 @@ def _launch(args: argparse.Namespace) -> int:
         environment[STATE_DIR_ENV] = os.environ[STATE_DIR_ENV]
     if args.delegated:
         environment[DELEGATED_ENV] = "1"
+    if args.agent != "claude":
+        environment[claude_harness.SESSION_ENV] = ""
     if args.agent == "agy":
         override = os.environ.get(AGY_COMPACT_ENV)
         if override:
@@ -209,7 +216,7 @@ def _launch(args: argparse.Namespace) -> int:
     if prompt is not None:
         sent_log.record("launch", prompt, store)
 
-    closes = _close_caller(pane) if args.handoff else None
+    closes = session_tmux.close_caller_later(os.environ) if args.handoff else None
     if args.json:
         print(json.dumps({
             "session": window.session,
@@ -240,19 +247,9 @@ def _caller_has_remote_control() -> bool:
     return isinstance(record, dict) and bool(record.get("bridgeSessionId"))
 
 
-def _close_caller(pane: tuple[str, str, str] | None) -> bool:
-    if pane is None or not os.environ.get(AGENT_ENV):
-        return False
-    try:
-        session_tmux.close_pane_later(pane[2], delay=HANDOFF_DELAY, environ=os.environ)
-    except session_tmux.TmuxError:
-        return False
-    return True
-
-
 def handoff_line(closes: bool) -> str:
     if closes:
-        return (f"handoff: this session closes in {HANDOFF_DELAY} s. "
+        return (f"handoff: this session closes in {session_tmux.CALLER_CLOSE_DELAY} s. "
                 "The new session has the task: end your turn now, without a message.")
     return ("handoff: this session cannot close itself (it is not an agent session in tmux). "
             "The new session has the task: end your turn now, without a message.")

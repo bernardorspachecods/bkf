@@ -6,12 +6,11 @@ disable-model-invocation: true
 
 # Mission
 
-The user is here at two moments: at the start, to agree the intent, and at the end, to read one report and decide. This skill joins the skills that do each step; follow them.
+The user is here twice: at the start, to agree the intent, and at the end, to read one report and decide.
 
-1. **Intent.** `align-intent`. When the work needs a plan, write it before the user confirms, so one confirmation covers both. With the intent agreed, now or earlier in this conversation, send two lines:
+1. **Intent.** Follow `align-intent`. When the work needs a plan, write it before the user confirms, so one confirmation covers both. Once the intent is agreed, send two lines:
    - **Stops for good:** where you stop and do not continue without the user;
-   - **Needed now:** what you need from them now to avoid that stop, or "nothing". If something, wait; if nothing, start without asking for a go.
-2. **Work.** `agentic-work`, with `code-work` for code. Nothing reaches the user until the report, not even a checkpoint that only informs; when the harness asks for an update, answer in one line. Keep each decision you take alone that changes what was agreed, with its reason, for the report. A decision only the user can take is a message whose first line starts with `**Decision:**`.
-3. **Before the report.** Correct every defect of the agreed work that the checks or your review of the diff find. Do not correct what widens the scope or needs the user's judgment: it is a weak point.
-4. **Report.** Its first line starts with `**Goal met:**`. It is the one `agentic-work` asks for, ending with which weak points to correct or whether to close with `bkf merge --close`.
-5. **After.** Corrections the user picks run as the same mission. A request to close runs `bkf merge --close` from the session's worktree. Each of these turns ends with a report of only what changed, starting with `**Goal met:**`.
+   - **Needed now:** what you need from them to avoid that stop. If it is "nothing", start without asking for a go.
+2. **Work.** Follow `agentic-work`, with `code-work` for code. Send nothing until the report, not even a checkpoint that only informs; when the harness asks for an update, answer in one line. A decision only the user can take is a message whose first line starts with `**Decision:**`.
+3. **Report.** First correct every defect of the agreed work that the checks or your review find; what widens the scope or needs the user's judgment is a weak point. The report is the one of `agentic-work`, its first line starts with `**Goal met:**`, and it ends with which weak points to correct or whether to close with `bkf merge --close`.
+4. **After.** Corrections and the close run as the same mission, and each turn ends with a report of only what changed, with the same first line.

@@ -21,7 +21,6 @@ HELP_GROUPS = (
 OFF_SECTIONS = {
     "check": "check",
     "test": "check",
-    "security": "security",
     "comments": "comments",
     "visual": "visual",
     "release": "release",
@@ -77,11 +76,6 @@ COMMANDS = {
     "test": (
         "bkf_test_files",
         "run the test files or named cases you are writing: 'bkf test FILE...' or 'bkf test KIND:CASE...', never a whole suite",
-        "after editing code",
-    ),
-    "security": (
-        "bkf_security",
-        "look for secrets on disk and unsafe dependencies or workflows (bkf check runs it)",
         "after editing code",
     ),
     "ci": (
@@ -144,6 +138,11 @@ COMMANDS = {
         "migrate bundles when bkf validate says one is behind",
         "install and repository setup",
     ),
+    "close": (
+        "bkf_close",
+        "delete this worktree and all made for it, once landed or to be dropped; --window closes the tab",
+        "close the work",
+    ),
     "prune": (
         "bkf_git:prune_main",
         "delete merged branches and their clean worktrees (preview, then --write)",
@@ -161,7 +160,7 @@ COMMANDS = {
     ),
     "merge": (
         "bkf_merge",
-        "land committed work on the target; --close also removes the worktree and branch",
+        "land committed work on the target; --close then deletes the worktree and everything made for it",
         "close the work",
     ),
     "prepare": (

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import merge_git
+import teardown
 
 
 PRUNE_HELP = (
@@ -158,15 +159,17 @@ def _show(prune: Plan, writing: bool) -> None:
 
 def _write(repo: Path, prune: Plan) -> int:
     failed = 0
+    main = merge_git.main_checkout(repo) or repo
     for candidate in prune.delete:
         if merge_git.ref_sha(repo, f"refs/heads/{candidate.branch}") != candidate.tip:
             print(f"kept {candidate.branch}: it moved since the preview")
             failed += 1
             continue
         if candidate.worktree is not None:
-            removed = _run(repo, "worktree", "remove", candidate.worktree)
-            if removed.returncode != 0:
-                print(f"kept {candidate.branch}: git refused to remove {candidate.worktree}: {removed.stderr.strip()}")
+            try:
+                teardown.remove(main, candidate.worktree)
+            except (merge_git.GitError, OSError) as error:
+                print(f"kept {candidate.branch}: {candidate.worktree} was not removed: {error}")
                 failed += 1
                 continue
         deleted = _run(repo, "update-ref", "-d", f"refs/heads/{candidate.branch}", candidate.tip)

@@ -6,6 +6,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+import claude_harness
 import hook_events
 import mission_hook
 
@@ -13,7 +14,7 @@ DEFAULT_WARN_PERCENT = 45
 DEFAULT_COMPACT_PERCENT = 55
 DEFAULT_WINDOW_TOKENS = 1_000_000
 DEFAULT_HOLD_PERCENT = 5
-SESSION_ENV = "CLAUDE_CODE_SESSION_ID"
+SESSION_ENV = claude_harness.SESSION_ENV
 TITLE_TAIL_BYTES = hook_events.TITLE_TAIL_BYTES
 
 def load_config(home: Path) -> dict[str, int]:
@@ -91,7 +92,7 @@ def _latest_usage(transcript: Path) -> dict | None:
 def session_tokens(session_id: str, home: Path) -> int | None:
     if not session_id:
         return None
-    transcript = next(iter(sorted(home.glob(f".claude/projects/*/{session_id}.jsonl"))), None)
+    transcript = claude_harness.transcript(session_id, home / ".claude")
     if transcript is None:
         return None
     usage = _latest_usage(transcript)

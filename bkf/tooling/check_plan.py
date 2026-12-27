@@ -58,7 +58,6 @@ class Step:
     commit: bool = False
     requires: str | None = None
     timeout: float = DEFAULT_TIMEOUT
-    always: bool = False
     cores: tuple[int, int] = (1, 1)
     memory_gib: int = 0
     lock: str | None = None
@@ -155,7 +154,8 @@ def _flag(entry: dict[str, Any], key: str, where: str) -> bool:
 def _known(entry: dict[str, Any], allowed: set[str], where: str) -> None:
     unknown = sorted(set(entry) - allowed)
     if unknown:
-        raise CheckError(f"{DECLARATION_NAME}: {where} has unknown keys: {', '.join(unknown)}")
+        raise CheckError(f"{DECLARATION_NAME}: {where} has unknown keys: {', '.join(unknown)}; "
+                         f"the keys are {', '.join(sorted(allowed))}")
 
 
 def _whole(value: Any) -> bool:

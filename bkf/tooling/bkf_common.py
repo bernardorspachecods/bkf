@@ -14,7 +14,7 @@ TAG_VOCABULARY_NAME = "tag-vocabulary.yaml"
 SEARCH_CONFIG_NAME = "search.yaml"
 DECLARATION_NAME = "bkf.json"
 DIAGRAM_NAME = "features.json"
-SECTIONS = ("worktree", "check", "comments", "security", "visual", "release", "open")
+SECTIONS = ("worktree", "check", "comments", "visual", "release", "open")
 OFF_KEY = "off"
 
 
@@ -24,8 +24,6 @@ def _off_reason(content: dict, name: str) -> str | None:
     value = content.get(name)
     if not isinstance(value, dict) or OFF_KEY not in value:
         return None
-    if name == "security":
-        raise ValueError(f'{DECLARATION_NAME}: security cannot be off; declare {{"version": 1}}')
     reason = value.get(OFF_KEY)
     if set(value) != {OFF_KEY} or not isinstance(reason, str) or not reason.strip():
         raise ValueError(f'{DECLARATION_NAME}: {name} must be {{"off": "<reason>"}} with a non-empty reason')

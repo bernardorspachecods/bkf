@@ -5,34 +5,12 @@ description: Measure what takes disk space on the user's Mac and present it as a
 
 # Disk report
 
-This skill shows the user where their disk space went so they can choose what to free. It never deletes, moves or empties anything, not even items the report marks as safe, and not even when the user says "limpa tudo". Deleting is a separate step the user asks for after seeing the table.
+Run [scripts/disk-report.sh](scripts/disk-report.sh) once, in the background under `timeout 600`: it takes about two minutes on a full disk. It holds the risk of each item: when the user settles one, or an app moves its data, correct it there.
 
-## Run it
+Show its table first and the unclassified detail after it, then add:
 
-```
-bash agent-skills/skills/disk-report/scripts/disk-report.sh [min_mb]
-```
+- the total that the "Nenhum" and "Baixo" rows would free, as an estimate;
+- what you did not check that matters to a "Médio" row, such as whether Codex needs its history to resume sessions;
+- for the items without a risk, what you do not know about them, instead of a guess.
 
-The script is [scripts/disk-report.sh](scripts/disk-report.sh).
-
-- `min_mb` (default 100) hides items smaller than that.
-- It takes about two minutes on a full disk. Run it in the background under `timeout 600` and wait for it; do not start a second copy.
-- It only reads. Its output is the table, a free-space line and an unclassified detail per area.
-
-## What you give the user
-
-Present the script's output as the user saw it the first time: the table of known items first (size, risk, note), the unclassified detail after it. Keep it short, then add:
-
-- the total the "Nenhum" and "Baixo" rows would free, as an estimate;
-- what you did not check (for example whether Codex needs its history to resume sessions) before the user decides on "Médio" rows;
-- items that appear in the detail but have no risk, as "a confirmar": say what you do not know about them instead of guessing.
-
-Then ask what they want removed. Stop there.
-
-## When the user chooses what to delete
-
-Only after the user names the items: delete exactly those, report the free space before and after, and say what could not be removed. A request to delete one item is not approval for another.
-
-## Keeping the script current
-
-The risk classification lives in the script's `add` lines, not here. If an app moved its data or the user settled a risk (for example "Android is safe now"), edit the script, not this file. Read the script before changing it.
+Then ask what to remove, and stop. **Delete nothing before the user names the items,** not even what is marked safe, nor when they say "limpa tudo". Then delete exactly those, and report the free space before and after and what could not be removed.

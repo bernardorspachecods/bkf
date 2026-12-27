@@ -7,26 +7,36 @@ import unit_agent as agent
 RESUME_ATTEMPTS = 2
 
 
-def load(path, backend_name, directory):
+def _read(path):
     try:
         with open(path, "r", encoding="utf-8") as source:
             data = json.load(source)
     except (OSError, ValueError, UnicodeError):
         return None
-    if not isinstance(data, dict) or not isinstance(data.get("id"), str) or not data["id"]:
+    return data if isinstance(data, dict) else None
+
+
+def asked_model(path):
+    model = (_read(path) or {}).get("model")
+    return model if isinstance(model, str) and model else None
+
+
+def load(path, backend_name, directory):
+    data = _read(path)
+    if data is None or not isinstance(data.get("id"), str) or not data["id"]:
         return None
     if data.get("backend") != backend_name or data.get("directory") != os.fspath(directory):
         return None
     return data["id"]
 
 
-def save(path, backend_name, directory, identifier):
+def save(path, backend_name, directory, identifier, model):
     if not identifier:
         return
     try:
         with open(path, "w", encoding="utf-8", newline="") as output:
             json.dump({"backend": backend_name, "id": identifier,
-                       "directory": os.fspath(directory)}, output)
+                       "directory": os.fspath(directory), "model": model}, output)
             output.write("\n")
     except OSError:
         pass

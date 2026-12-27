@@ -5,7 +5,9 @@ import subprocess
 from pathlib import Path
 
 import bkf_common
+import merge_git
 import prepare_record
+import teardown
 from bkf_common import DECLARATION_NAME
 from unit_errors import RunError
 from unit_gate import run_gate
@@ -30,8 +32,16 @@ def remove_worktree(repo, tree):
         raise RunError("cannot remove the worktree {0}: {1}".format(tree, result.stderr.strip()))
 
 
+def clean_worktree(repo, tree):
+    try:
+        teardown.clean(merge_git.main_checkout(repo) or repo, tree, say=lambda _line: None)
+    except merge_git.GitError as error:
+        raise RunError(str(error)) from None
+
+
 def clear_worktree(repo, tree):
     if os.path.lexists(tree):
+        clean_worktree(repo, tree)
         shutil.rmtree(tree)
     listed = _git(repo, ["worktree", "list", "--porcelain"])
     if listed.returncode != 0:

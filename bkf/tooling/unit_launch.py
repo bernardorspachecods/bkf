@@ -11,15 +11,18 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import agent_models
 import check_plan
+import unit_cache
 import unit_review
 import unit_session
+import unit_wave
 from unit_agent import STALLED_EXIT, AgentRequest, Refusal, get_backend, stall_seconds
 from unit_bridge import porteiro
 from unit_diffbase import snapshot_tree
 from unit_errors import RunError
-from unit_gate import UNIT_SANDBOX_VARIABLE, declared_at_base, delegated_environ, single_steps, unit_gate_commands
+from unit_gate import (
+    UNIT_SANDBOX_VARIABLE, declared_at_base, delegated_environ, gate_waived, single_steps, unit_gate_commands,
+)
 from unit_inject import InjectionError, guide_text
 from unit_receipt import gate_state
 
@@ -163,23 +166,35 @@ def _previous_problems(unit_dir: Path) -> str | None:
     return text if text.strip() else None
 
 
-def _resume_id(unit_dir: Path, number: int, agent: str, checkout: str) -> str | None:
+def _earlier_launches(unit_dir: Path, number: int) -> list[Path]:
+    earlier = sorted((other for other in _launch_numbers(unit_dir) if other < number), reverse=True)
+    return [unit_dir / "launches" / str(other) for other in earlier]
+
+
+def _resume_id(unit_dir: Path, number: int, agent: str, checkout: str,
+               model: str) -> tuple[str | None, str | None]:
     if _previous_problems(unit_dir) is None:
-        return None
-    launches = unit_dir / "launches"
-    earlier = sorted(
-        (
-            int(path.name)
-            for path in launches.iterdir()
-            if path.is_dir() and path.name.isdigit() and int(path.name) < number
-        ),
-        reverse=True,
-    )
-    for earlier_number in earlier:
-        session = launches / str(earlier_number) / "session.json"
-        if session.is_file():
-            return unit_session.load(session, agent, checkout)
-    return None
+        return None, None
+    for launch in _earlier_launches(unit_dir, number):
+        session = launch / "session.json"
+        if not session.is_file():
+            continue
+        identifier = unit_session.load(session, agent, checkout)
+        if identifier is None:
+            return None, None
+        state = get_backend(agent)().cache_state(launch / "events.jsonl")
+        if state is None:
+            return identifier, None
+        idle = None if state.last_event is None else time.time() - state.last_event
+        reason = unit_cache.fresh_reason(
+            idle, state.lifetime, state.context, unit_session.asked_model(session), model)
+        return (None if reason else identifier), reason
+    return None, None
+
+
+def _last_message(unit_dir: Path, number: int) -> Path | None:
+    paths = (launch / "last-message.md" for launch in _earlier_launches(unit_dir, number))
+    return next((path.resolve() for path in paths if path.is_file()), None)
 
 
 def _bridge_of(checkout: str, base_file: Path) -> str | None:
@@ -211,6 +226,7 @@ def _gate_section() -> str:
         "read its output, fix what it reports, and run the gate again.\n"
         "Run it after your final edit: an edit after it makes the receipt stale, so run it again then.\n"
         "End your turn only with a green gate on your final edit, or with a `BLOCKED:` line when the brief no longer holds.\n"
+        "If you changed no file and the brief has no gate line of its own, there is no gate to run.\n"
         "The full gate output is in `.plan-porteiro/gate.log`; there is no need to redirect it.\n"
     )
 
@@ -295,28 +311,30 @@ def _auto_continuation(launch_dir: Path, state: str) -> Path:
     return path
 
 
-def _earlier_attempts(state: str, base_file: Path) -> str:
+def _earlier_attempts(state: str | None, base_file: Path, last_message: Path | None) -> str:
     base = base_file.read_text(encoding="utf-8").strip()
+    if state is None:
+        ending = "had their work sent back by the review"
+        wrong = "the previous review problems"
+    else:
+        ending = f"ended with the gate {state}"
+        wrong = "what the gate reports in `.plan-porteiro/gate.log`"
+    said = f" The last agent's final message is in `{last_message}`." if last_message else ""
     return (
         "\n## Earlier attempts\n\n"
-        f"Earlier sessions of this unit ended with the gate {state} and left their edits in this checkout: "
-        f"`git status` and `git diff {base}` show them. Keep what is right, fix what the gate reports in "
-        "`.plan-porteiro/gate.log`, and finish the unit.\n"
+        f"Earlier sessions of this unit {ending} and left their edits in this checkout: "
+        f"`git status` and `git diff {base}` show them.{said} Keep what is right, fix {wrong}, "
+        "and finish the unit.\n"
     )
 
 
-def compaction_notice(compactions: list[int | None], model: str) -> str | None:
-    strong = agent_models.takes_a_whole_change(model)
-    if len(compactions) < (2 if strong else 1):
+def compaction_notice(compactions: list[int | None]) -> str | None:
+    if not compactions:
         return None
     sizes = [size for size in compactions if size is not None]
     largest = f" (largest context before compaction: {max(sizes)} tokens)" if sizes else ""
-    advice = (
-        "check that its parts are one connected change; split the units not yet started whose parts are not"
-        if strong
-        else f"the unit was too big for {model}; split the units not yet started to its size"
-    )
-    return f"compacted {len(compactions)} time(s){largest}: {advice}"
+    return (f"compacted {len(compactions)} time(s){largest}: the unit was too large; "
+            "split the units not yet started")
 
 
 def _shown(text: str) -> str:
@@ -443,11 +461,13 @@ def run_launch(
     effort: str,
     fresh: bool = False,
 ) -> int:
-    code, launch_dir, notice = _launch(agent, brief, unit_dir, checkout, notes, model, effort, fresh)
+    code, launch_dir, notice, lines = _launch(agent, brief, unit_dir, checkout, notes, model, effort, fresh)
     print(f"launch: {launch_dir}")
     print(f"exit: {code}")
     if notice:
         print(notice)
+    for line in lines:
+        print(line)
     return code
 
 
@@ -462,13 +482,15 @@ def run_wave(agent: str, units: list[tuple[str | Path, Path, str, object]], choi
     errored = set()
     for (_, unit_dir, _, _), future in zip(units, futures):
         try:
-            code, launch_dir, notice = future.result()
+            code, launch_dir, notice, lines = future.result()
         except (OSError, RunError) as error:
             errored.add(unit_dir)
             print(f"{unit_dir.name}: error: {error}")
             continue
         failed = failed or code != 0
         print(f"{unit_dir.name}: exit {code}, launch {launch_dir}" + (f", {notice}" if notice else ""))
+        for line in lines:
+            print(f"{unit_dir.name}: {line}")
     return int(failed), errored
 
 
@@ -490,7 +512,7 @@ def _launch(
     model: str,
     effort: str,
     fresh: bool = False,
-) -> tuple[int, Path, str | None]:
+) -> tuple[int, Path, str | None, list[str]]:
     brief_path = Path(brief)
     if not brief_path.is_file():
         raise RunError(f"missing brief: {brief}")
@@ -506,28 +528,32 @@ def _launch(
     env[UNIT_SANDBOX_VARIABLE] = "1"
     env = backend.environment(env)
 
-    def once(auto: tuple[str, str | None] | None) -> tuple[int, Path, list[str]]:
+    def once(auto: tuple[str, str | None] | None) -> tuple[int, Path, list[str], str | None]:
         return _launch_once(
             agent, backend_class, brief_path, unit_dir, checkout, notes, model, effort,
             commands, bridge, env, fresh, auto,
         )
 
-    code, launch_dir, notices = once(None)
-    rounds = auto_rounds() if commands else 0
-    used = 0
-    while used < rounds and code == 0 and not _blocked(launch_dir / "last-message.md"):
-        state = gate_state(unit_dir, checkout, commands)
-        if state == "green":
-            break
-        used += 1
-        resume = None if used == rounds else unit_session.load(launch_dir / "session.json", agent, checkout)
-        code, launch_dir, found = once((state, resume))
-        notices.extend(notice for notice in found if notice not in notices)
-    if used and used == rounds:
-        state = gate_state(unit_dir, checkout, commands)
-        if state != "green":
-            notes.note(f"launch {launch_dir.name}: gate still {state} after {used} automatic round(s)")
-    return code, launch_dir, "; ".join(notices) or None
+    with unit_wave.launch_lock(unit_dir, checkout):
+        code, launch_dir, notices, restarted = once(None)
+        rounds = auto_rounds() if commands else 0
+        used = 0
+        while used < rounds and code == 0 and not _blocked(launch_dir / "last-message.md"):
+            if gate_waived(brief_path, checkout, unit_dir):
+                break
+            state = gate_state(unit_dir, checkout, commands)
+            if state == "green":
+                break
+            used += 1
+            resume = None if used == rounds else unit_session.load(launch_dir / "session.json", agent, checkout)
+            code, launch_dir, found, _ = once((state, resume))
+            notices.extend(notice for notice in found if notice not in notices)
+        if used and used == rounds and not gate_waived(brief_path, checkout, unit_dir):
+            state = gate_state(unit_dir, checkout, commands)
+            if state != "green":
+                notes.note(f"launch {launch_dir.name}: gate still {state} after {used} automatic round(s)")
+    lines = [restarted, unit_cache.agent_line(backend.cache_state(launch_dir / "events.jsonl"))]
+    return code, launch_dir, "; ".join(notices) or None, [line for line in lines if line]
 
 
 def _launch_once(
@@ -544,13 +570,21 @@ def _launch_once(
     env: dict[str, str],
     fresh: bool,
     auto: tuple[str, str | None] | None,
-) -> tuple[int, Path, list[str]]:
+) -> tuple[int, Path, list[str], str | None]:
     backend = backend_class()
     number, launch_dir = _next_launch_dir(unit_dir)
+    restarted = None
     if auto is None:
         label = ""
-        prompt_path = _build_prompt(brief_path, unit_dir, launch_dir, has_gate=bool(commands), bridge=bridge)
-        identifier = None if fresh else _resume_id(unit_dir, number, agent, checkout)
+        extra = (
+            None if _previous_problems(unit_dir) is None
+            else _earlier_attempts(None, unit_dir / "base", _last_message(unit_dir, number))
+        )
+        prompt_path = _build_prompt(
+            brief_path, unit_dir, launch_dir, has_gate=bool(commands), bridge=bridge, extra=extra)
+        identifier, restarted = (
+            (None, None) if fresh else _resume_id(unit_dir, number, agent, checkout, model)
+        )
         continuation_path = (
             _build_continuation(unit_dir, launch_dir, has_gate=bool(commands), bridge=bridge)
             if identifier
@@ -561,7 +595,7 @@ def _launch_once(
         label = f" auto ({state})" if identifier else f" auto fresh ({state})"
         prompt_path = _build_prompt(
             brief_path, unit_dir, launch_dir, has_gate=bool(commands), bridge=bridge,
-            extra=_earlier_attempts(state, unit_dir / "base"),
+            extra=_earlier_attempts(state, unit_dir / "base", _last_message(unit_dir, number)),
         )
         continuation_path = _auto_continuation(launch_dir, state) if identifier else None
 
@@ -573,6 +607,7 @@ def _launch_once(
             commands,
             str(launch_dir / "porteiro.log"),
             receipt_dir=(str(unit_dir) if commands else None),
+            brief_path=brief_path.resolve(),
         )
         if (commands or bridge)
         else contextlib.nullcontext()
@@ -598,6 +633,7 @@ def _launch_once(
     unit_session.save(
         launch_dir / "session.json", agent, checkout,
         backend.session_id(events_path) or (identifier if resumed else None),
+        model,
     )
     (launch_dir / "exit").write_text(f"{code}\n", encoding="utf-8")
     _write_diffstat(checkout, unit_dir / "base", launch_dir / "diffstat.txt")
@@ -605,11 +641,13 @@ def _launch_once(
     if resumed:
         note += f" resumed {identifier}"
     notes.note(note + (" stalled" if outcome["stalled"] else ""))
+    if restarted:
+        notes.note(f"launch {number}: {restarted}")
     found = (
-        compaction_notice(backend.compactions(events_path), model),
+        compaction_notice(backend.compactions(events_path)),
         _report_denials(backend.denials(events_path, launch_dir / "stderr.log"), launch_dir),
     )
     notices = [notice for notice in found if notice]
     for notice in notices:
         notes.note(f"launch {number}: {notice}")
-    return code, launch_dir, notices
+    return code, launch_dir, notices, restarted

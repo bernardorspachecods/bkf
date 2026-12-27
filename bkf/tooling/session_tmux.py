@@ -11,8 +11,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
+import claude_harness
+import pane_state
+
 
 TMUX_MISSING = 127
+AGENT_ENV = "CLAUDECODE"
+CALLER_CLOSE_DELAY = 3
 
 
 class TmuxError(RuntimeError):
@@ -101,8 +106,10 @@ end run
 
 
 def default_runner(args: Sequence[str], stdin: str | None = None) -> Result:
+    # ext: a tmux server keeps the environment of the call that started it, for every later pane.
+    environment = {name: value for name, value in os.environ.items() if name != claude_harness.SESSION_ENV}
     try:
-        done = subprocess.run(list(args), input=stdin, capture_output=True, text=True, check=False)
+        done = subprocess.run(list(args), input=stdin, capture_output=True, text=True, check=False, env=environment)
     except FileNotFoundError:
         return Result(127, "", f"{args[0]} is not installed or not on PATH")
     return Result(done.returncode, done.stdout, done.stderr)
@@ -280,6 +287,19 @@ def close_pane_later(
 ) -> None:
     _tmux(runner or default_runner, environ, "run-shell kill-pane",
           "run-shell", "-b", "-d", str(delay), "-C", f"kill-pane -t {pane}")
+
+
+def close_caller_later(environ: Mapping[str, str]) -> bool:
+    pane = pane_state.current_pane(environ)
+    if pane is None or not environ.get(AGENT_ENV):
+        return False
+    # ext: pane ids repeat between servers, so only the one $TMUX names may be asked, never BKF_TMUX_SOCKET's.
+    own_server = {name: value for name, value in environ.items() if name != "BKF_TMUX_SOCKET"}
+    try:
+        close_pane_later(pane[2], delay=CALLER_CLOSE_DELAY, environ=own_server)
+    except TmuxError:
+        return False
+    return True
 
 
 def pane_of_window(

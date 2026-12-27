@@ -1,13 +1,15 @@
+import hashlib
 import json
 import os
 import shlex
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from enum import Enum
-from fcntl import LOCK_EX, LOCK_NB, flock
+from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
 from pathlib import Path
 from typing import IO, Any
 
+import bkf_store
 from unit_errors import RunError
 
 WAVE_NAMES_FILE = "units.txt"
@@ -58,7 +60,7 @@ def finish_integration(wave_name: str, briefs: list[Path], conflicted: Path | No
         review = "git diff $(cat {0}/marked) -- $(cat {0}/conflicts.txt)".format(conflicted)
     else:
         review = "git diff $(cat {0}/marked) (git named no conflicted file)".format(conflicted)
-    return ("resolve the markers keeping what both briefs ask, send {0} to a reviewer who is not you, then {1}"
+    return ("resolve the markers keeping what both briefs ask, read {0} yourself against both briefs, then {1}"
             .format(review, rerun))
 
 
@@ -94,6 +96,46 @@ def worktree_owner(unit_dir: Path) -> Path:
     return unit_dir / "worktree-checkout"
 
 
+LAUNCH_LOCK = "launch-lock"
+
+
+def _launch_index(environ: Mapping[str, str]) -> Path:
+    return bkf_store.store_dir(environ) / "launching"
+
+
+@contextmanager
+def launch_lock(unit_dir: Path, checkout: str) -> Iterator[None]:
+    owner = worktree_owner(unit_dir)
+    launcher = owner.read_text(encoding="utf-8").rstrip("\n") if owner.is_file() else checkout
+    lock = unit_dir.resolve() / LAUNCH_LOCK
+    index = _launch_index(os.environ)
+    link = index / hashlib.sha1(str(lock).encode()).hexdigest()
+    with lock.open("a", encoding="utf-8") as handle:
+        flock(handle, LOCK_EX)
+        lock.write_text(f"{Path(launcher).resolve()}\n", encoding="utf-8")
+        index.mkdir(parents=True, exist_ok=True)
+        link.unlink(missing_ok=True)
+        link.symlink_to(lock)
+        try:
+            yield
+        finally:
+            link.unlink(missing_ok=True)
+
+
+def launching_units(environ: Mapping[str, str]) -> list[tuple[Path, Path]]:
+    found = []
+    for link in sorted(_launch_index(environ).glob("*")):
+        try:
+            with link.open(encoding="utf-8") as handle:
+                try:
+                    flock(handle, LOCK_SH | LOCK_NB)
+                except BlockingIOError:
+                    found.append((link.resolve().parent, Path(handle.read().rstrip("\n"))))
+        except FileNotFoundError:
+            continue
+    return found
+
+
 def wave_finished(units_dir: Path, names: list[str]) -> bool:
     return all((units_dir / name / "pre-integration").exists() and not worktree_owner(units_dir / name).is_file()
                for name in names)
@@ -109,14 +151,14 @@ def _unfinished_integration(wave_dir: Path, briefs: Path, directory: str | None)
                               marked[-1] if marked else None, directory)
 
 
-def _briefs_not_begun(units_dir: Path, briefs: Path) -> list[str]:
+def briefs_not_begun(units_dir: Path, briefs: Path) -> list[str]:
     return sorted(brief.stem for brief in briefs.glob("*.md") if not (units_dir / brief.stem).is_dir())
 
 
 def step_ahead(wave_dir: Path, state: WaveState, briefs: Path, directory: str | None = None) -> str:
     return _step(state, _unfinished_integration(wave_dir, briefs, directory),
                  unit_command("check", briefs / (wave_dir.name + ".md"), "--apart", directory=directory),
-                 _briefs_not_begun(wave_dir.parent, briefs))
+                 briefs_not_begun(wave_dir.parent, briefs))
 
 
 def is_wave_unit(unit_dir: Path) -> bool:

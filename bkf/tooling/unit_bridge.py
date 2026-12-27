@@ -4,6 +4,7 @@ import json
 import math
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import threading
@@ -13,13 +14,17 @@ import check_plan
 from bkf_common import DECLARATION_NAME
 from unit_errors import RunError
 from unit_gate import (
-    command_timeout, declared_at_base, delegated_environ, is_bkf_test, single_steps, stop_group, _timeout_text,
+    NO_GATE, command_timeout, declared_at_base, delegated_environ, gate_waived, is_bkf_test, single_steps, stop_group,
+    _timeout_text,
 )
-from unit_receipt import receipt_gate_file, receipt_path, write_receipt
+from unit_receipt import forget_receipt, receipt_gate_file, receipt_path, write_receipt
 
 
 _POLL_SECONDS = 0.3
 _OUTPUT_LIMIT = 200000
+_UNIT_TEST_FILES = 50
+_UNIT_TEST_SECONDS = 15 * 60
+_RAN = re.compile(r"ALLOWED exit=\S+ (\d+)s")
 
 
 def porteiro_ponte_script():
@@ -122,6 +127,39 @@ def _log(log_path, unit, status, argv):
         output.write("{0}\t{1}\t{2}\t{3}\n".format(stamp, unit, status, " ".join(argv)))
 
 
+def _unit_logs(log_path):
+    log_path = pathlib.Path(log_path)
+    launches = log_path.parent.parent
+    return sorted(launches.glob("*/" + log_path.name)) if launches.name == "launches" else [log_path]
+
+
+def _tests_run(log_path):
+    names, seconds = set(), 0
+    for log in _unit_logs(log_path):
+        if not log.is_file():
+            continue
+        for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+            _, _, status, command = (line.split("\t", 3) + [""] * 4)[:4]
+            ran = _RAN.fullmatch(status)
+            words = command.split()
+            if ran and is_bkf_test(words):
+                names.update(words[2:])
+                seconds += int(ran[1])
+    return names, seconds
+
+
+def _suite_refusal(log_path, argv):
+    if not is_bkf_test(argv):
+        return ""
+    names, seconds = _tests_run(log_path)
+    new = [name for name in argv[2:] if name not in names]
+    if not new or len(names) < _UNIT_TEST_FILES or seconds < _UNIT_TEST_SECONDS:
+        return ""
+    return ("this unit has run {0} different test files in {1} minutes of bkf test, which is a suite in batches, and "
+            "suites run once, at the merge. It can still run the files it already ran. Not run: {2}. If your change "
+            "needs them, finish and say so in the handoff".format(len(names), seconds // 60, " ".join(new)))
+
+
 def _request_argv(path):
     data = pathlib.Path(path).read_bytes().split(b"\0")
     if data and data[-1] == b"":
@@ -160,8 +198,12 @@ def _restore_gate_log(checkout, receipt_dir):
         pass
 
 
-def _run_gate_request(checkout, receipt_dir, gate_commands, response_path):
+def _run_gate_request(checkout, receipt_dir, gate_commands, response_path, brief_path):
     try:
+        if brief_path is not None and gate_waived(brief_path, checkout, receipt_dir):
+            forget_receipt(receipt_dir)
+            response_path.write_text("Result: {0}.\n".format(NO_GATE), encoding="utf-8")
+            return 0
         data = write_receipt(receipt_dir, checkout, gate_commands, _gate_timeout_value())
     except (OSError, RunError, ValueError) as error:
         response_path.write_text("ponte: the gate could not run: {0}\n".format(error), encoding="utf-8")
@@ -187,13 +229,16 @@ def _run_gate_request(checkout, receipt_dir, gate_commands, response_path):
 
 
 def porteiro_handle(checkout, unit, gate_commands, request_file, log_path, receipt_dir=None,
-                    base=None):
+                    base=None, brief_path=None):
     checkout = pathlib.Path(checkout)
     request_file = pathlib.Path(request_file)
     response_dir = checkout / ".plan-porteiro" / "res"
     identifier = request_file.name
     argv = _request_argv(request_file)
     mode, reason = porteiro_allowed(checkout, gate_commands, argv, receipt_dir, base)
+    if mode == "argv":
+        reason = _suite_refusal(log_path, argv)
+        mode = None if reason else mode
     output_path = response_dir / (identifier + ".run")
     response_path = response_dir / (identifier + ".out")
     done_path = response_dir / (identifier + ".done")
@@ -208,7 +253,7 @@ def porteiro_handle(checkout, unit, gate_commands, request_file, log_path, recei
         _log(log_path, unit, "REFUSED ({0})".format(reason), argv)
     elif mode == "gate":
         started = time.time()
-        exit_code = _run_gate_request(checkout, receipt_dir, gate_commands, response_path)
+        exit_code = _run_gate_request(checkout, receipt_dir, gate_commands, response_path, brief_path)
         elapsed = int(time.time() - started)
         _log(log_path, unit, "ALLOWED exit={0} {1}s".format(exit_code, elapsed), argv)
     else:
@@ -271,7 +316,7 @@ def _add_exclude(checkout):
 
 
 @contextlib.contextmanager
-def porteiro(checkout, unit, base_file, gate_commands, log_path, receipt_dir=None):
+def porteiro(checkout, unit, base_file, gate_commands, log_path, receipt_dir=None, brief_path=None):
     checkout = pathlib.Path(checkout).resolve()
     if receipt_dir is not None:
         receipt_dir = pathlib.Path(receipt_dir).resolve()
@@ -298,7 +343,7 @@ def porteiro(checkout, unit, base_file, gate_commands, log_path, receipt_dir=Non
                 if request_file.name.startswith(".") or not request_file.is_file():
                     continue
                 porteiro_handle(
-                    checkout, unit, gate_commands, request_file, log_path, receipt_dir, base
+                    checkout, unit, gate_commands, request_file, log_path, receipt_dir, base, brief_path
                 )
                 try:
                     request_file.unlink()

@@ -157,15 +157,16 @@ def _build_parsers() -> tuple[argparse.ArgumentParser, Mapping[str, argparse.Arg
         "approve", help="move a pending plan to running and hand it to a new coordinator session",
         usage=f"{shape('approve')} [--model M] [--effort E] [--stay | --here]",
         description="Move the plan to the running root and open its coordinator in a new session, whose first "
-                    "message says the plan is approved and to start with bkf plan status. This session closes "
-                    "unless --stay. With --here no session opens: this session coordinates the plan, for a "
+                    "message says the plan is approved and to start with bkf plan status. Refused while the plan has "
+                    "no brief. This session closes unless --stay, which leaves the plan to the new one all the same. "
+                    "With --here no session opens: this session coordinates the plan, for a "
                     "coordinator whose own brief already approved it.")
     _add_name(approve)
     approve.add_argument("--model", metavar="M",
                          help="the new coordinator's model; without it, the coordinator line of the Models "
                               "section")
     approve.add_argument("--effort", metavar="E", help="the new coordinator's effort")
-    approve.add_argument("--stay", action="store_true", help="keep this session open after the handoff")
+    approve.add_argument("--stay", action="store_true", help="keep this session open; the new one still coordinates the plan")
     approve.add_argument("--here", action="store_true",
                          help="open no session: this session goes on coordinating the plan")
     handoff = commands.add_parser(
@@ -378,6 +379,13 @@ def approve_model(scope: Scope, name: str, model: str | None, effort: str | None
     return chosen, effort if effort is not None else chosen_effort
 
 
+def check_briefed(scope: Scope, name: str) -> None:
+    path = next((folder for state in ("pending", "running") if (folder := scope.folder(state, name)).is_dir()), None)
+    if path is not None and not planned_units(path):
+        raise PlanError(f"plan {name} has no brief: write those of the first wave in {path / 'briefs'} before you hand it "
+                        "to a new session, which has none of what you learned here")
+
+
 def coordinator_prompt(name: str) -> str:
     return (f"Coordinate plan {name} with the agentic-work skill: the user already approved it. "
             f"Start with `bkf plan status {name}`, then launch the next wave.\n")
@@ -406,7 +414,14 @@ def _works_ahead(scope: Scope) -> bool:
     return bkf_settings.read(scope.models).pace is bkf_settings.Pace.FAST
 
 
-def cmd_handoff(scope: Scope, name: str | None) -> int:
+def capped_coordinator(name: str, choice: tuple[str, str], environ: Mapping[str, str]) -> tuple[str, str]:
+    try:
+        return agent_models.cap(f"coordinator of plan {name}", choice, environ)
+    except agent_models.CapError as error:
+        raise PlanError(str(error)) from error
+
+
+def cmd_handoff(scope: Scope, name: str | None, environ: Mapping[str, str]) -> int:
     name, path = find_coordinated_plan(scope, name)
     if path != scope.folder("running", name):
         raise PlanError(f"plan {name} is not running: bkf plan approve hands a pending plan off")
@@ -426,7 +441,7 @@ def cmd_handoff(scope: Scope, name: str | None) -> int:
     coordinator = coordinator_of(_read(plan_md), scope.models) if plan_md.is_file() else None
     if coordinator is None:
         raise PlanError(f"plan {name} has no Models: record them with bkf plan models, as bkf models says")
-    model, effort = coordinator
+    model, effort = capped_coordinator(name, coordinator, environ)
     return hand_off(scope, name, model, effort, stay=False, retry="bkf plan handoff")
 
 
@@ -1021,7 +1036,10 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         if args.command == "new":
             output = cmd_new(scope, args.name)
         elif args.command == "approve":
-            chosen = None if args.here else approve_model(scope, name, args.model, args.effort)
+            chosen = None
+            if not args.here:
+                check_briefed(scope, name)
+                chosen = capped_coordinator(name, approve_model(scope, name, args.model, args.effort), environ)
             sys.stdout.write(cmd_approve(scope, name))
             sys.stdout.flush()
             if chosen is None:
@@ -1029,7 +1047,7 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
                 return 0
             return hand_off(scope, name, *chosen, stay=args.stay, retry="bkf plan approve")
         elif args.command == "handoff":
-            return cmd_handoff(scope, name)
+            return cmd_handoff(scope, name, environ)
         elif args.command == "list":
             output = cmd_list(scope)
         elif args.command == "decide":

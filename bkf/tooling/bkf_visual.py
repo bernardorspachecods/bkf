@@ -93,7 +93,8 @@ def _git_root() -> Path:
 def _unknown(name: str, where: str, section: dict, allowed: frozenset[str]) -> None:
     extra = sorted(set(section) - allowed)
     if extra:
-        raise VisualError(f"{name}: {where} has an unknown key: {extra[0]}")
+        raise VisualError(f"{name}: {where} has an unknown key: {extra[0]}; "
+                          f"the keys are {', '.join(sorted(allowed))}")
 
 
 def _target(name: str, key: str, spec: object) -> Target:

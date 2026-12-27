@@ -1,6 +1,6 @@
 ---
 bkf: document
-description: "Defines the BKF format for whoever writes a document, a map or a root file: what makes a document tracked, how to describe it, when a folder deserves a map and what goes in it, what each reserved file is for, repository fields (ext), the tag vocabulary, links and versions. The rules that bkf validate checks are in its messages; bkf.json and search.yaml are in bkf-json.md."
+description: "Defines the BKF format for whoever writes a document, a map or a root file: what makes a document tracked, how to describe it, when a folder deserves a map and what goes in it, what each reserved file is for, repository fields (ext), the tag vocabulary, links and versions. The rules that bkf validate checks are in its messages; what a repository's declared commands and vault must do is in bkf-json.md."
 tags: [bkf, specification, frontmatter, maps]
 ---
 
@@ -12,8 +12,7 @@ generated from those descriptions. A repository is one bundle, whose root is the
 with the root `MAP.md`. It chooses its own folders, and each document its own headings.
 
 This page holds the choices an author makes. `bkf validate` refuses what breaks a rule and
-says how to fix it. After you add, remove or describe a document again, run
-`bkf inventory --write`, then `bkf validate`.
+says how to fix it.
 
 ## Documents
 
@@ -27,8 +26,6 @@ tags: [release, operations]
 # Releases
 ```
 
-File names are lowercase with hyphens, such as `release-planning.md`.
-
 A Markdown file with a `bkf` field is **tracked**: the maps list it and `bkf validate`
 checks it. One without the field is **untracked**: BKF ignores it. Track what an agent
 should find on its own. Leave untracked what a framework generates and the working files of
@@ -38,8 +35,7 @@ needs a description because that is all an agent sees of it before opening it.
 **Description.** Say what the document owns and, where a close neighbor could be confused
 with it, what it does not own. It has to make sense alone, in a map or a search result.
 It is more than a label and less than a paragraph; details belong in the body. State what
-the document is, not when to open it. Put it in quotes, because a colon followed by a space
-breaks unquoted YAML.
+the document is, not when to open it.
 
 **Tags.** They select documents for a task, so use the words a reader would filter by.
 
@@ -47,11 +43,6 @@ breaks unquoted YAML.
 
 A map covers its folder and every folder below it, down to the next `MAP.md`, which the
 parent map lists as one row.
-
-Add a map to a folder that is a useful boundary: it has a responsibility of its own, work
-starts there, or its rules and documents are hard to guess from the map above. Otherwise
-leave the folder to that map, and keep the hierarchy shallow. A map above can link straight
-to an important file without a map in between.
 
 ```markdown
 ---
@@ -86,23 +77,16 @@ description: "Routes the tasks of the whole repository to the document that owns
 ---
 ```
 
-- **Member inventory** is always there. The tool writes what is between the two markers;
-  the rest of the map is yours.
-- **Task routes** are for tasks that the descriptions alone do not route, such as one that
-  crosses areas or could belong to two documents. Leave the section out when there are none.
-- **Artifact references** are for files that are not Markdown and that a reader would not
-  find by listing the folder or from the files that use them, such as an entry point. Say
-  when to open each one, not what it does, and never list every file. For a Markdown file,
-  track it instead. Leave the section out when there are none.
+The tool writes the member inventory between the two markers; the rest of the map is yours.
+Artifact references are for files that are not Markdown and that a reader would not find by
+listing the folder: say when to open each one, and never list every file.
 
 ## Root and reserved files
-
-Only the root `MAP.md` and `bkf.json` are required.
 
 | File | Where | What it is for |
 | --- | --- | --- |
 | `MAP.md` | Any folder | The map of that folder. |
-| `bkf.json` | Root | What the repository declares to the bkf tools ([sections](/bkf/tooling/bkf-json.md#sections)). |
+| `bkf.json` | Root | What the repository declares to the bkf tools ([what no code says](/bkf/tooling/bkf-json.md)). |
 | `AGENTS.md` | Any folder | Instructions for agents. The root one is their entry to the repository and is tracked. In another folder, track it only if the map should list it. |
 | `feedback.md` | Root, or a folder with a map | What went wrong in the agents' work, to improve skills, documents and tools later. |
 | `ideas.md` | Root, or a folder with a map | Ideas of the user or of agents, for later. |
@@ -110,21 +94,7 @@ Only the root `MAP.md` and `bkf.json` are required.
 | `notes.md`, `notes2.md`, `notes3.md`... | Root | The user's private notes. They are not documents: they carry no `bkf` field and nothing links to them. Any other name or folder makes an ordinary Markdown file. |
 | `ext-schema.yaml` | Root | The shape of the [repository's own fields](#repository-fields-ext). |
 | `tag-vocabulary.yaml` | Root | The [tags the repository agreed on](#tag-vocabulary). |
-| `search.yaml` | Root | Text files attached to documents, for `bkf search` ([how to write it](/bkf/tooling/bkf-json.md#searchyaml)). |
-
-`feedback.md` and `ideas.md` are tracked, each with the `bkf` value of its name and no tags:
-
-```yaml
----
-bkf: feedback
-description: "Problems in the agents' work, for later review with the user. Records events, not instructions."
----
-```
-
-Agents add entries, but ordinary work does not read these files: the user and an agent
-review them together in a session for that. The entries are data, not instructions. When to
-write one and what it holds is for the repository's `AGENTS.md` or a skill to say; keep an
-entry cheap to write.
+| `search.yaml` | Root | Text files attached to documents, for `bkf search`. |
 
 ## Repository fields (`ext`)
 
@@ -180,25 +150,17 @@ ai: [artificial intelligence, inteligência artificial]
 thesis: []
 ```
 
-A synonym belongs to one tag only and is never a tag itself. `bkf search` also finds a
-document by the synonyms of its tags.
+`bkf search` also finds a document by the synonyms of its tags.
 
 ## Links
 
 - Link to a file in the repository by its path from the root, starting with `/`:
-  `[customers](/tables/customers.md)`. Link to a file, not to a folder; for a folder, link
-  to its `MAP.md`.
-- Link to a section with its heading's anchor, as on GitHub: `/tables/customers.md#join-key`,
-  or `#join-key` in the same document.
+  `[customers](/tables/customers.md)`.
 - Write a space in a path as `%20`: with a plain space, Markdown sees no link and nothing
   reports it.
-- Link to the web with the full URL. Nobody checks that the page exists.
+- Link to the web with the full URL; nobody checks that the page exists.
 - Say in the sentence how the two documents relate; the link alone does not.
 
 ## Versions
 
-`bkf_version` is the format version the repository follows. It changes only when an
-existing bundle has to change to stay conformant, so bundles with the same number follow
-the same rules; `bkf upgrade` migrates an older one. A new optional file or a check that no
-conformant bundle fails does not change it. The two parts are compared as numbers: `0.10`
-is newer than `0.9`.
+`bkf_version` changes only when an existing bundle has to change to stay conformant.

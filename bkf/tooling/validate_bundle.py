@@ -213,7 +213,7 @@ class Validator:
                 "BKF_JSON_SECTION_MISSING",
                 self.root,
                 f"{DECLARATION_NAME} is missing: declare each section ({', '.join(SECTIONS)}), "
-                f'or turn each one off with {{"{OFF_KEY}": "<reason>"}}, except security, which is at least {{"version": 1}}',
+                f'or turn each one off with {{"{OFF_KEY}": "<reason>"}}',
             )
             return
         try:
@@ -226,12 +226,9 @@ class Validator:
             return
         for name in SECTIONS:
             if name not in content:
-                remedy = (
-                    'declare it, at least as {"version": 1}; it cannot be off' if name == "security"
-                    else f'declare it, or turn it off with {{"{OFF_KEY}": "<reason>"}}'
-                )
                 self.error(
-                    "BKF_JSON_SECTION_MISSING", self.root, f'{DECLARATION_NAME} has no "{name}" section: {remedy}',
+                    "BKF_JSON_SECTION_MISSING", self.root,
+                    f'{DECLARATION_NAME} has no "{name}" section: declare it, or turn it off with {{"{OFF_KEY}": "<reason>"}}',
                 )
                 continue
             try:

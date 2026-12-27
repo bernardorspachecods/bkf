@@ -20,6 +20,7 @@ NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 LINK_RE = re.compile(
     r"!?(?:\[[^\]]*\])\((?:<([^>]+)>|([^\s)]+))(?:\s+(?:\"[^\"]*\"|'[^']*'))?\)"
 )
+SCRIPT_IMPORT_RE = re.compile(r"^\s*(?:from|import)\s+(\w+)", re.MULTILINE)
 MACHINE_PATH_RE = re.compile(
     r"(?:^|[\s(\[=])(?:/Users/|/home/|/private/var/|~/|[A-Za-z]:[\\/])"
 )
@@ -337,6 +338,14 @@ def _mask_fenced_code(text: str) -> str:
     return "".join(output)
 
 
+def _imported_beside(script: Path) -> set[Path]:
+    try:
+        text = script.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return set()
+    return {script.with_name(f"{name}.py") for name in SCRIPT_IMPORT_RE.findall(text)}
+
+
 def _validate_package_file_links(
     root: Path, package: Path, issues: list[dict[str, Any]]
 ) -> None:
@@ -379,11 +388,10 @@ def _validate_package_file_links(
     pending = [skill_file]
     while pending:
         source = pending.pop()
-        for target in links.get(source, set()):
+        for target in _imported_beside(source) if source.suffix == ".py" else links.get(source, set()):
             if target not in reachable:
                 reachable.add(target)
-                if target in documents:
-                    pending.append(target)
+                pending.append(target)
 
     metadata_file = (package / "agents" / "openai.yaml").resolve()
     for path in package_files:
@@ -401,7 +409,7 @@ def _validate_package_file_links(
                 "error",
                 display_path(root, path),
                 "skill package file is not reachable through links from SKILL.md",
-                "Add a Markdown link from SKILL.md or another reachable package document.",
+                "Add a Markdown link from SKILL.md or another reachable package document, or import it from a linked script.",
             )
         )
 

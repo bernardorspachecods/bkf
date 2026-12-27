@@ -7,6 +7,7 @@ and run `check` again), 3 the check itself failed.
 
 `gate` runs the gate alone and leaves a receipt: the checkout's tree, the gate commands and how many of them failed.
 `check` skips the gate when the receipt is green and still matches the checkout and the brief's gate commands.
+A unit that is not a wave, changed no file and has no gate line in its brief has no gate: nothing runs.
 
 `worktree` begins a unit in a prepared, detached worktree based on the main checkout's current files. `gate` and
 `check` use that worktree from any directory.
@@ -41,10 +42,13 @@ from pathlib import Path
 import unit_agent
 import unit_review
 import unit_wave
-from unit_checkout import add_worktree, clear_worktree, prepare_tree, remove_worktree
+from unit_checkout import add_worktree, clean_worktree, clear_worktree, prepare_tree, remove_worktree
 from unit_diffbase import make_patch, snapshot_base, snapshot_commit, snapshot_tree, write_base
 from unit_errors import RunError
-from unit_gate import gate_commands, gate_commands_at_tree, run_gate, stop_on_signals, unit_gate_commands
+from unit_gate import (
+    NO_GATE, gate_blocks, gate_commands, gate_commands_at_tree, gate_waived, run_gate, stop_on_signals,
+    unit_gate_commands,
+)
 from unit_receipt import forget_receipt, receipt_passes, record_receipt, write_receipt
 
 PASS, BACK, ESCALATE, ERROR = 0, 1, 2, 3
@@ -138,7 +142,9 @@ def _remove_unit_worktree(unit_dir):
     owner = unit_wave.worktree_owner(unit_dir)
     if not owner.is_file():
         raise RunError("no worktree for unit {0}".format(unit_dir.name))
-    remove_worktree(owner.read_text(encoding="utf-8").rstrip("\n"), unit_dir.resolve() / "worktree")
+    checkout, tree = owner.read_text(encoding="utf-8").rstrip("\n"), unit_dir.resolve() / "worktree"
+    clean_worktree(checkout, tree)
+    remove_worktree(checkout, tree)
     owner.unlink()
 
 
@@ -633,6 +639,11 @@ def gate(args):
         print("receipt: none (no gate commands)")
         _next("hand back; then bkf unit check {0}".format(brief))
         return PASS
+    if gate_waived(args.brief, checkout, unit_dir):
+        forget_receipt(unit_dir)
+        print("receipt: none ({0})".format(NO_GATE))
+        _next("hand back; then bkf unit check {0}".format(brief))
+        return PASS
     data = write_receipt(unit_dir, checkout, commands, unit_review.gate_timeout())
     if data["red"]:
         print("receipt: FAIL ({0} of {1})".format(data["red"], len(commands)))
@@ -674,7 +685,7 @@ def _check(brief, unit_dir, apart=False):
         with _integration_lock(checkout) if wave else contextlib.nullcontext():
             number, round_dir = _round_dir(unit_dir)
             unit_wave.integrated_since_check(unit_dir).unlink(missing_ok=True)
-        return _check_round(unit_dir, checkout, commands, apart, number, round_dir)
+        return _check_round(brief, unit_dir, checkout, commands, apart, number, round_dir)
 
 
 _APART = "apart"
@@ -693,7 +704,7 @@ def _apart_worktree(checkout, unit_dir, commit):
         raise
 
 
-def _check_round(unit_dir, checkout, commands, apart, number, round_dir):
+def _check_round(brief, unit_dir, checkout, commands, apart, number, round_dir):
     commit = tree = None
     if apart:
         clear_worktree(checkout, unit_dir / _APART)
@@ -704,7 +715,10 @@ def _check_round(unit_dir, checkout, commands, apart, number, round_dir):
     make_patch(unit_dir, patch, checkout, tree)
 
     gate_text = "none (no gate commands)"
-    if commands and receipt_passes(unit_dir, checkout, commands, tree):
+    if commands and gate_waived(brief, checkout, unit_dir):
+        forget_receipt(unit_dir)
+        gate_text = "none ({0})".format(NO_GATE)
+    elif commands and receipt_passes(unit_dir, checkout, commands, tree):
         gate_text = "pass (receipt, {0} command(s))".format(len(commands))
     elif commands:
         place = _apart_worktree(checkout, unit_dir, commit) if apart else contextlib.nullcontext(checkout)
@@ -767,6 +781,26 @@ def _begin_alone_ahead(brief, unit_dir, checkout):
     print("{0}: begun in a worktree of its own, {1}, because of this: {2}".format(unit_dir.name, tree, reason))
 
 
+_OTHERS_WORK = re.compile(r"units/[^/\s`'\"]+/(?:rounds|worktree)|diff\.patch")
+_ASKS_VERDICT = re.compile(r"\b(?:verdict|veredicto)\b|`(?:pass|back)`|\bpass or back\b|\bpassa ou volta\b",
+                           re.IGNORECASE)
+
+
+def _reviews_another_unit(text, unit):
+    own = r"units/{0}/(?:rounds|worktree)[^\s`'\"]*".format(re.escape(unit))
+    return bool(_OTHERS_WORK.search(re.sub(own, " ", text)) and _ASKS_VERDICT.search(text))
+
+
+def _refuse_unasked_reviewers(units):
+    reviews = [unit_dir.name for brief, unit_dir in units
+               if Path(brief).is_file() and _reviews_another_unit(Path(brief).read_text(encoding="utf-8"), unit_dir.name)]
+    if reviews:
+        raise RunError(
+            "launch refused, nothing begun: {0} review(s) another unit's work. The coordinator reviews units itself. "
+            "If the diff is too large for one read, the unit was too large: split the units not started. If the user "
+            "asked for this reviewer, launch again with --review \"<the user's words>\"".format(", ".join(reviews)))
+
+
 def launch(args):
     if args.unit and len(args.brief) > 1:
         raise RunError("--unit names one unit: give it with one brief")
@@ -795,8 +829,16 @@ def launch(args):
         problem = agent_models.claude_problem(*choice) if args.agent == "claude" else None
         if problem is not None:
             raise RunError("{0}: {1}".format(unit_dir.name, problem))
+        if args.agent == "claude":
+            try:
+                choice = agent_models.cap(unit_dir.name, choice, os.environ)
+            except agent_models.CapError as error:
+                raise RunError(str(error)) from error
         choices.append(choice)
         units.append((brief, unit_dir))
+    asked = " ".join((args.review or "").split())
+    if not asked:
+        _refuse_unasked_reviewers(units)
     import unit_launch
 
     unit_launch.require_backend(args.agent)
@@ -807,7 +849,7 @@ def launch(args):
         for brief, unit_dir in unbegun:
             _require_brief(brief)
             try:
-                gate_commands_at_tree(brief, checkout, tree)
+                gate_commands_at_tree(brief, checkout, tree, unit_dir)
             except (OSError, RunError) as error:
                 raise RunError("{0}: {1}".format(unit_dir.name, error)) from error
     for brief, unit_dir in unbegun:
@@ -818,6 +860,9 @@ def launch(args):
         else:
             begin_in_checkout(brief, unit_dir)
     units = [(brief, unit_dir, _unit_checkout(unit_dir), _Notes(unit_dir / "status.log")) for brief, unit_dir in units]
+    if asked:
+        for *_, notes in units:
+            notes.note("reviewer asked for by the user: {0}".format(asked))
     checkouts = [Path(checkout).resolve() for _, _, checkout, _ in units]
     if len(set(checkouts)) < len(checkouts):
         raise RunError("units launched together need their own worktrees: run bkf unit worktree for each")
@@ -980,12 +1025,12 @@ def wave(args):
             raise RunError("wave brief already exists: {0}".format(wave_brief))
         if (folder / wave_name).exists():
             raise RunError("wave unit already begun: {0}".format(folder / wave_name))
-        gate_lines = []
         for brief in args.brief:
-            gate_lines.extend(_brief_commands(brief))
+            _brief_commands(brief)
+        gates = gate_blocks(args.brief)
         text = "## Result\n" + "".join("- {0}\n".format(name) for name in names)
-        if gate_lines:
-            text += "\n## Gate\n```gate\n" + "".join(line + "\n" for line in dict.fromkeys(gate_lines)) + "```\n"
+        if gates:
+            text += "\n## Gate\n" + gates
         wave_brief.write_text(text, encoding="utf-8")
         unit_dir = _start_unit(str(wave_brief), Path(args.dir) / wave_name, False)
         _begin_unit(unit_dir, wave_brief)
@@ -1055,6 +1100,9 @@ def _parser(prog):
             sub.add_argument("--effort", help="reasoning effort for the agent of a unit outside a plan")
             sub.add_argument("--level", choices=bkf_models.LEVELS,
                              help="difficulty of a unit outside a plan, which takes its model and effort from bkf models")
+            sub.add_argument("--review", metavar="WORDS",
+                             help="the user's words asking for a reviewer: without them, a brief that reviews another "
+                                  "unit's work is refused")
             sub.add_argument("--fresh", action="store_true",
                              help="start a new agent session even on a back round")
         elif name == "check":

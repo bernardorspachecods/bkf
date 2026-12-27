@@ -9,7 +9,7 @@ CHANGING = ("enter", "wait", "verify", "land", "fail", "leave")
 READ_ONLY_ARGS = {"status", "-h", "--help"}
 PYTHON = re.compile(r"python[\d.]*")
 REASON = (
-    "A delegated agent or subagent does not merge: bkf merge enter, wait, verify, land, fail and leave belong to the main agent, "
+    "A delegated agent or subagent does not merge: bkf merge enter, wait, verify, land, fail and leave, and bkf close, belong to the main agent, "
     "which runs the merge flow of its own window. Finish the work, and tell the main agent it is ready."
 )
 
@@ -21,6 +21,8 @@ def _is_agy_subagent(data: dict) -> bool:
 
 
 def _is_changing(args: list[str]) -> bool:
+    if args[:1] == ["close"]:
+        return not {"-h", "--help"} & set(args)
     return bool(args) and args[0] == "merge" and (len(args) < 2 or args[1] not in READ_ONLY_ARGS)
 
 

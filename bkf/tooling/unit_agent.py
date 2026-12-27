@@ -6,6 +6,7 @@ import re
 import subprocess
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -50,6 +51,13 @@ class Refusal:
     reason: str
     call: ToolCall | None = None
     next_call: ToolCall | None = None
+
+
+@dataclass(frozen=True)
+class CacheState:
+    context: int
+    lifetime: int | None
+    last_event: float | None
 
 
 def _tool_call(tool, parameters) -> ToolCall:
@@ -99,6 +107,9 @@ class Backend:
     def denials(self, events_path, stderr_path) -> list[Refusal]:
         return []
 
+    def cache_state(self, events_path) -> Optional[CacheState]:
+        return None
+
 
 def _events(events_path, marker):
     try:
@@ -114,6 +125,16 @@ def _events(events_path, marker):
                     yield event
     except OSError:
         return
+
+
+def _moment(event) -> Optional[float]:
+    text = event.get("timestamp") or event.get("written_at")
+    if not isinstance(text, str):
+        return None
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
 
 
 def _is_error_event(line):
@@ -450,6 +471,30 @@ class ClaudeBackend(Backend):
             before = metadata.get("pre_tokens") if isinstance(metadata, dict) else None
             found.append(before if type(before) is int else None)
         return found
+
+    def cache_state(self, events_path) -> Optional[CacheState]:
+        context = lifetime = last_event = None
+        for event in _events(events_path, '"type"'):
+            moment = _moment(event)
+            if moment is not None:
+                last_event = moment if last_event is None else max(last_event, moment)
+            message = event.get("message")
+            if event.get("type") != "assistant" or event.get("parent_tool_use_id") or not isinstance(message, dict):
+                continue
+            usage = message.get("usage")
+            if not isinstance(usage, dict):
+                continue
+            size = sum(usage.get(key) or 0 for key in
+                       ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+            if not size:
+                continue
+            context = size
+            created = usage.get("cache_creation") or {}
+            if created.get("ephemeral_1h_input_tokens"):
+                lifetime = 3600
+            elif created.get("ephemeral_5m_input_tokens") and lifetime is None:
+                lifetime = 300
+        return None if context is None else CacheState(context, lifetime, last_event)
 
     def denials(self, events_path, stderr_path) -> list[Refusal]:
         calls = {}

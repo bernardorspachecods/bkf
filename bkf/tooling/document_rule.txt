@@ -1,1 +1,1 @@
-documents: before you change, add or organize a document in this repository, read the repo-maintenance skill.
+documents: never put in words what the code already says, in a document, a skill or help text. When you trim, delete; do not move it elsewhere. Write only what the code cannot say: what the user decided and why, and outside facts. Correct or delete what your change makes false. Before you plan or make a change to a document, read the repo-maintenance skill.

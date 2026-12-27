@@ -8,35 +8,38 @@ import os
 import shutil
 import tempfile
 import time
-from collections import Counter
 from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 import bkf_store
-import check_trust
 
 PROOF_LIFETIME_SECONDS = 24 * 60 * 60
 KEPT_RUNS = 20
 RUN_LIFETIME_SECONDS = 24 * 60 * 60
 KEPT_HISTORY = 5000
-KEPT_OLDER_ON_TRUST = 50
 
 
-def _kept(lines: list[str]) -> list[str]:
-    older = len(lines) - KEPT_HISTORY
-    if older <= 0:
-        return lines
-    on_trust: Counter[str] = Counter()
-    kept: list[str] = []
-    for number in reversed(range(len(lines))):
-        entry = json.loads(lines[number])
-        bears = check_trust.bears_on_trust(entry)
-        if bears:
-            on_trust[entry["step"]] += 1
-        if number >= older or bears and on_trust[entry["step"]] <= KEPT_OLDER_ON_TRUST:
-            kept.append(lines[number])
-    return kept[::-1]
+def _age(path: Path) -> float | None:
+    try:
+        age = time.time() - path.stat().st_mtime
+    except OSError:
+        return None
+    return age if 0 <= age < PROOF_LIFETIME_SECONDS else None
+
+
+def _drop_expired(folder: Path) -> None:
+    for path in folder.iterdir():
+        if _age(path) is None:
+            path.unlink(missing_ok=True)
+
+
+@dataclasses.dataclass(frozen=True)
+class Red:
+    machine: str
+    status: str
+    log: Path
+    age: float
 
 
 @dataclasses.dataclass(frozen=True)
@@ -56,25 +59,35 @@ class Store:
         self.locks = base / "locks"
         self.home = base / f"{Path(repo).name}-{digest}"
         self.proofs = self.home / "proofs"
+        self.reds = self.home / "reds"
         self.runs = self.home / "runs"
         self.history = self.home / "history.jsonl"
 
     def proof_age(self, key: str) -> float | None:
-        try:
-            age = time.time() - (self.proofs / key).stat().st_mtime
-        except OSError:
-            return None
-        return age if 0 <= age < PROOF_LIFETIME_SECONDS else None
+        return _age(self.proofs / key)
 
     def prove(self, key: str) -> None:
         self.proofs.mkdir(parents=True, exist_ok=True)
         (self.proofs / key).touch()
-        for proof in self.proofs.iterdir():
-            if self.proof_age(proof.name) is None:
-                proof.unlink(missing_ok=True)
+        _drop_expired(self.proofs)
 
     def forget(self, key: str) -> None:
         (self.proofs / key).unlink(missing_ok=True)
+
+    def red(self, key: str) -> Red | None:
+        age = _age(self.reds / key)
+        if age is None:
+            return None
+        kept = json.loads((self.reds / key).read_text(encoding="utf-8"))
+        return Red(kept["machine"], kept["status"], Path(kept["log"]), age)
+
+    def remember_red(self, key: str, machine: str, status: str, log: Path) -> None:
+        self.reds.mkdir(parents=True, exist_ok=True)
+        bkf_store.write_atomic(self.reds / key, json.dumps({"machine": machine, "status": status, "log": str(log)}))
+        _drop_expired(self.reds)
+
+    def forget_red(self, key: str) -> None:
+        (self.reds / key).unlink(missing_ok=True)
 
     def new_run(self) -> Path:
         self.runs.mkdir(parents=True, exist_ok=True)
@@ -89,7 +102,7 @@ class Store:
         self.home.mkdir(parents=True, exist_ok=True)
         with bkf_store.locked(self.home):
             lines = [*self._history_lines(), json.dumps(entry, ensure_ascii=False)]
-            bkf_store.write_atomic(self.history, "\n".join(_kept(lines)) + "\n")
+            bkf_store.write_atomic(self.history, "\n".join(lines[-KEPT_HISTORY:]) + "\n")
 
     def _history_lines(self) -> list[str]:
         try:

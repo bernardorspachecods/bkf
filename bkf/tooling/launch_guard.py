@@ -40,7 +40,7 @@ SPLIT_REASON = (
     "Another `bkf unit launch` with the same agent, model and effort started seconds ago and is already running. "
     "Put the briefs not in that call together in one new call, or launch with another model or effort."
 )
-LAUNCH_VALUE_OPTIONS = {"--level", "--model", "--effort", "--dir", "--unit"}
+LAUNCH_VALUE_OPTIONS = {"--level", "--model", "--effort", "--dir", "--unit", "--review"}
 LAUNCH_FLAGS = {"--fresh"}
 
 

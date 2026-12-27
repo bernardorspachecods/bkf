@@ -106,15 +106,17 @@ def merge_into(path: str | Path, target: str) -> bool:
     raise GitError(f"git merge {target} failed in {path}: {(result.stderr or result.stdout).strip()}")
 
 
-def remove_worktree(main: str | Path, worktree: str | Path) -> None:
-    result = _git(main, "worktree", "remove", str(worktree))
+def remove_worktree(main: str | Path, worktree: str | Path, *, force: bool = False) -> None:
+    result = _git(main, "worktree", "remove", *(["--force"] if force else []), str(worktree))
     if result.returncode != 0:
         raise GitError(f"git worktree remove {worktree} failed: {(result.stderr or result.stdout).strip()}")
 
 
-def delete_branch(main: str | Path, branch: str, target: str) -> None:
-    if not is_ancestor(main, f"refs/heads/{branch}", f"refs/heads/{target}"):
-        raise GitError(f"the branch {branch} is not contained in {target}: not deleted")
+def count_commits(repo: str | Path, base: str, tip: str) -> int:
+    return int(_output(repo, "rev-list", "--count", f"{base}..{tip}") or 0)
+
+
+def drop_branch(main: str | Path, branch: str) -> None:
     result = _git(main, "branch", "-D", branch)
     if result.returncode != 0:
         raise GitError(f"git branch -D {branch} failed: {(result.stderr or result.stdout).strip()}")

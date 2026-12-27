@@ -14,29 +14,30 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import Any, Iterable, Iterator, Mapping
 
 import bkf_ci
-import bkf_prod
-import bkf_security
 import bkf_store
 import check_broker
 import check_plan
-import check_trust
 import merge_git
 import prepare_record
 import session_prepare
 import unit_checkout
 from check_plan import Budgets, CheckError, Declaration, Plan, Step
 from check_store import KEPT_HISTORY, HeldLock, Store
-from check_trust import EDITED, PASSED, TIMED_OUT, Verdict
-from failed_files import failed_files
 from unit_errors import RunError
 from unit_gate import DELEGATED_VARIABLE, stop_group, tail_of, unit_sandbox_refusal
 
 EXIT_OK = 0
 EXIT_RED = 1
 EXIT_REFUSED = 2
+PASSED = "passed"
+TIMED_OUT = "timed out"
+EDITED = "files changed while it ran"
+EXIT_PREFIX = "exit "
+NOT_RUN_CODE = 125
+NOT_RUN = f"{EXIT_PREFIX}{NOT_RUN_CODE}"
 POLL_SECONDS = 0.05
 MOST_WAITING_THERE = 4
 ANSWER_SECONDS = 5
@@ -46,7 +47,6 @@ NEVER = float("inf")
 SHOWN_FILES = 5
 FAILURE_LINES = 60
 MOST_JOBS = 6
-SECURITY_TIMEOUT = 1200
 NOTE = "Note: "
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 CHANGED_VARIABLE = "BKF_CHANGED"
@@ -55,12 +55,16 @@ LOCK_PLACE_VARIABLE = "BKF_LOCK_PLACE"
 LOCK_VARIABLE = "BKF_LOCK"
 LOCK_PLACES_VARIABLE = "BKF_LOCK_PLACES"
 STARTED_VARIABLE = "BKF_STARTED"
-RUN_VARIABLES = (CHANGED_VARIABLE, LOCK_PLACE_VARIABLE, LOCK_VARIABLE, LOCK_PLACES_VARIABLE, STARTED_VARIABLE)
+RUN_VARIABLES = (CHANGED_VARIABLE, LOCK_PLACE_VARIABLE, LOCK_VARIABLE, LOCK_PLACES_VARIABLE, STARTED_VARIABLE,
+                 check_broker.QUICK_VARIABLE)
 PREPARE_VARIABLE = "BKF_PREPARE"
 START_OR_EXIT_CODE = ("bash", "-c", 'exec -- "$@"', "bash")
 CHANGED_FILE = "changed.txt"
 MODES = ("fast", "full", "all", "steps", "commit")
 CHECKS_MEASURED = 50
+QUICK_PASSES_READ = 20
+QUICK_LEAST_PASSES = 3
+QUICK_SECONDS = 20
 
 
 @dataclasses.dataclass
@@ -71,7 +75,6 @@ class Running:
     load: float
     sign: Path | None = None
     started: float | None = None
-    only: tuple[str, ...] = ()
 
 
 @dataclasses.dataclass
@@ -94,25 +97,18 @@ class Turn:
     number: int
     step: Step
     asks_there_at: float
+    quick: bool = False
     refused: bool = False
     came: float | None = None
     here: Claim | None = None
-    here_for_files: Claim | None = None
     there: Claim | None = None
-    tried: Result | None = None
-    failed_there: tuple[str, ...] = ()
-    files_passed: bool = False
     told: str = ""
 
     def may_go(self, now: float) -> bool:
         return now >= self.asks_there_at
 
-    def running_here(self) -> Claim | None:
-        return next((claim for claim in (self.here, self.here_for_files) if claim is not None and claim.run is not None), None)
-
-    def cores_for_files(self) -> tuple[int, int] | None:
-        least, most = self.step.cores
-        return (1, min(most, len(self.failed_there))) if self.failed_there and least > 1 else None
+    def runs_here(self) -> bool:
+        return self.here is not None and self.here.run is not None
 
     def may_wait_there(self) -> bool:
         return self.there is not None and (self.there.run is None or self.there.run.started is None)
@@ -140,14 +136,14 @@ class Result:
     cores: int = 1
     machine: str | None = None
     load: float | None = None
-    only: tuple[str, ...] = ()
+    remembered: float | None = None
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="bkf check",
         description="Run the checks this work needs: the steps of bkf.json whose inputs changed and that have not "
-                    "already passed on the same content, and the security checks every repository gets. Run it without options when the work is finished.",
+                    "already passed on the same content. Run it without options when the work is finished.",
         epilog="While you write a test, use bkf test FILE...; before a land run nothing, because bkf merge verify runs "
                "this. A step declared ci runs only with --all or when named. If the check says the preparation of the "
                "folder failed, fix the cause and run bkf prepare or this check again before you rely on the result.",
@@ -164,19 +160,10 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def own_steps(everything: bool, target: str | None, staged: bool = False) -> tuple[Step, ...]:
-    options = (["--all"] if everything else []) + (["--target", target] if target else [])
-    command = [sys.executable, str(Path(bkf_security.__file__).resolve()), *options]
-    secrets = [*command, *(["--staged"] if staged else []), "secrets"]
+def own_steps() -> tuple[Step, ...]:
     return (
-        Step(check_plan.OWN_PREFIX + "secrets", shlex.join(secrets), (check_plan.WHOLE_REPOSITORY,),
-             commit=True, timeout=SECURITY_TIMEOUT, always=True),
-        Step(check_plan.OWN_PREFIX + "dependencies", shlex.join([*command, "dependencies", "ci"]),
-             (check_plan.WHOLE_REPOSITORY,), slow=True, timeout=SECURITY_TIMEOUT),
         Step(check_plan.OWN_PREFIX + "ci", shlex.join([sys.executable, str(Path(bkf_ci.__file__).resolve()), "check"]),
              (check_plan.WHOLE_REPOSITORY,)),
-        Step(check_plan.OWN_PREFIX + "prod", shlex.join([sys.executable, str(Path(bkf_prod.__file__).resolve()), "audit"]),
-             (check_plan.WHOLE_REPOSITORY,), always=True),
     )
 
 
@@ -198,8 +185,15 @@ def mode_of(args: argparse.Namespace) -> str:
     return next((mode for mode in ("fast", "all", "commit") if getattr(args, mode)), "full")
 
 
-def choose(plan: Plan, store: Store, args: argparse.Namespace) -> tuple[list[Step], list[str], list[str]]:
+def is_crash(status: str) -> bool:
+    if not status.startswith(EXIT_PREFIX):
+        return status == TIMED_OUT
+    return not 0 <= int(status.removeprefix(EXIT_PREFIX)) <= NOT_RUN_CODE
+
+
+def choose(plan: Plan, store: Store, args: argparse.Namespace) -> tuple[list[Step], list[str], list[str], list[Result]]:
     skipped: list[str] = []
+    red: list[Result] = []
     chosen: list[Step] = []
     notes: list[str] = []
     for step in plan.declaration.steps:
@@ -211,10 +205,15 @@ def choose(plan: Plan, store: Store, args: argparse.Namespace) -> tuple[list[Ste
         age = None if forced else store.proof_age(check_plan.key_of(plan, step))
         if age is None and plan.fast:
             age = store.proof_age(check_plan.key_of(plan, step, fast=True))
+        known = None if forced else store.red(check_plan.key_of(plan, step))
         if not forced and step.name in plan.unchanged:
             notes.append(f"unchanged  {step.name}: same as {plan.unchanged[step.name]}")
         elif age is not None:
             notes.append(f"passed     {step.name}: on this content, {ago(age)}")
+        elif known is not None:
+            notes.append(f"FAILED     {step.name}: on {known.machine} with this content ({known.status}), {ago(known.age)}, "
+                         "so it does not run again")
+            red.append(Result(step, known.status, 0, known.log, 0, machine=known.machine, remembered=known.age))
         elif args.fast and step.slow:
             notes.append(f"left out   {step.name}: slow, bkf check runs it")
         elif step.ci and not (args.all or args.steps):
@@ -224,7 +223,15 @@ def choose(plan: Plan, store: Store, args: argparse.Namespace) -> tuple[list[Ste
             skipped.append(step.name)
         else:
             chosen.append(step)
-    return chosen, notes, skipped
+    return chosen, notes, skipped, red
+
+
+def is_quick(entries: Iterable[Mapping[str, Any]], step: Step, fast: bool) -> bool:
+    passes = [entry["seconds"] for entry in entries
+              if entry.get("step") == step.name and entry["status"] == PASSED
+              and "machine" not in entry and entry.get("whole", True)
+              and (not step.changed or (entry.get("mode") == "fast") == fast)][-QUICK_PASSES_READ:]
+    return len(passes) >= QUICK_LEAST_PASSES and statistics.median(passes) <= QUICK_SECONDS
 
 
 def _give_up(store: Store, claim: Claim) -> None:
@@ -246,8 +253,8 @@ def _no_file(step: Step, tests: check_plan.Tests) -> str:
             f"({', '.join(globs)}): fix its globs or those of an earlier kind that takes its files, or remove the step")
 
 
-def _argv(plan: Plan, step: Step, only: tuple[str, ...]) -> tuple[list[str], Path]:
-    files = only or plan.files.get(step.name)
+def _argv(plan: Plan, step: Step) -> tuple[list[str], Path]:
+    files = plan.files.get(step.name)
     if files is None:
         return ["bash", "-c", step.run], plan.root / step.dir
     if not files:
@@ -256,8 +263,7 @@ def _argv(plan: Plan, step: Step, only: tuple[str, ...]) -> tuple[list[str], Pat
     return ["bash", "-c", command], plan.root / step.dir
 
 
-def _start(plan: Plan, turn: Turn, logs: Path, claim: Claim, changed: Path | None,
-           only: tuple[str, ...] = ()) -> Running:
+def _start(plan: Plan, turn: Turn, logs: Path, claim: Claim, changed: Path | None) -> Running:
     step = turn.step
     environ = {name: value for name, value in os.environ.items() if name not in RUN_VARIABLES}
     if changed is not None and step.changed:
@@ -266,8 +272,8 @@ def _start(plan: Plan, turn: Turn, logs: Path, claim: Claim, changed: Path | Non
     environ[CORES_VARIABLE] = str(claim.cores)
     if claim.lock.place is not None:
         environ[LOCK_PLACE_VARIABLE] = str(claim.lock.place)
-    argv, folder = _argv(plan, step, only)
-    log_name = f"{step.name}-failed-files" if only else step.name
+    argv, folder = _argv(plan, step)
+    log_name = step.name
     sign = None
     if claim.elsewhere is not None:
         log_name = f"{step.name}-{claim.elsewhere.machine}"
@@ -288,7 +294,7 @@ def _start(plan: Plan, turn: Turn, logs: Path, claim: Claim, changed: Path | Non
             start_new_session=True, env=environ,
         )
     launched = time.monotonic()
-    return Running(process, log, launched, load, sign, launched if sign is None else None, only)
+    return Running(process, log, launched, load, sign, launched if sign is None else None)
 
 
 def _finish(store: Store, turn: Turn, claim: Claim, timed_out: bool) -> Result:
@@ -298,7 +304,7 @@ def _finish(store: Store, turn: Turn, claim: Claim, timed_out: bool) -> Result:
     passed = run.process.returncode == 0 and not timed_out
     status = PASSED if passed else TIMED_OUT if timed_out else f"exit {run.process.returncode}"
     result = Result(turn.step, status, time.monotonic() - run.started, run.log, run.started,
-                    waited=run.started - turn.came, cores=claim.cores, only=run.only)
+                    waited=run.started - turn.came, cores=claim.cores)
     if claim.elsewhere is not None:
         return dataclasses.replace(result, machine=claim.elsewhere.machine)
     return dataclasses.replace(result, load=round(max(run.load, os.getloadavg()[0]) / store.core_count, 2))
@@ -327,8 +333,12 @@ class Schedule:
         self.jobs = jobs
         self.logs = logs
         self.changed = changed
-        self.turns = [Turn(number, step, NEVER if self._must_stay_here(step) else 0.0)
-                      for number, step in enumerate(sorted(steps, key=lambda step: (not step.always, not step.slow)))]
+        history = store.past()
+        quick = {step.name for step in steps if is_quick(history, step, plan.fast)}
+        ordered = sorted(steps, key=lambda step: (step.name not in quick, not step.slow))
+        self.turns = [Turn(number, step, NEVER if step.name in quick or self._must_stay_here(step) else 0.0,
+                           quick=step.name in quick)
+                      for number, step in enumerate(ordered)]
         self.results: list[Result] = []
         self.broker = check_broker.discover(os.environ)
         self.broker_knows_there: bool | None = None
@@ -351,8 +361,11 @@ class Schedule:
         return self.results
 
     def _must_stay_here(self, step: Step) -> bool:
-        reads_this_machine = step.always or (self.plan.fast and step.changed)
+        reads_this_machine = self.plan.fast and step.changed
         return reads_this_machine or os.environ.get(check_broker.PLACE_VARIABLE) == check_broker.HERE
+
+    def _outside_the_jobs(self, turn: Turn) -> bool:
+        return turn.quick and self.broker is not None
 
     def _tell(self, turn: Turn, waits: str) -> None:
         if turn.told != waits:
@@ -360,13 +373,7 @@ class Schedule:
             turn.told = waits
 
     def _leave_here(self, turn: Turn) -> None:
-        self._leave_here_for_files(turn)
         claim, turn.here = turn.here, None
-        if claim is not None:
-            _give_up(self.store, claim)
-
-    def _leave_here_for_files(self, turn: Turn) -> None:
-        claim, turn.here_for_files = turn.here_for_files, None
         if claim is not None:
             _give_up(self.store, claim)
 
@@ -403,20 +410,11 @@ class Schedule:
         if ended is None:
             return
         self._leave_there(turn)
-        if ended.status == PASSED:
+        if ended.status != NOT_RUN:
             self._settle(turn, ended)
             return
-        assert ended.machine is not None
-        verdict = check_trust.judge(self.store.past(), turn.step.name, ended.machine, ended.status)
-        if verdict is Verdict.TRUSTED:
-            self._settle(turn, ended)
-            return
-        turn.tried = ended
-        turn.failed_there = _to_run_first(self.plan, ended)
-        what = f"the files that failed there run here first: {', '.join(turn.failed_there)}" if turn.failed_there else "it runs here"
-        checked = " and is the one in ten trusted reds still checked" if verdict is Verdict.STILL_CHECKED else ""
-        print(_there_note(turn.step, f"did not pass on {ended.machine} ({ended.status}){checked}, so {what}", ended.log),
-              flush=True)
+        print(_there_note(turn.step, f"was not run to its end on {ended.machine} ({ended.status}), so it goes on here",
+                          ended.log), flush=True)
 
     def _hear_there(self, turn: Turn, claim: Claim) -> None:
         assert claim.hold is not None
@@ -448,32 +446,14 @@ class Schedule:
         claim = turn.here
         if claim is None:
             return
-        running = turn.running_here()
-        if running is not None:
-            ended = self._ended(turn, running)
-            if ended is None:
-                return
-            if not ended.only or ended.status != PASSED:
+        if claim.run is not None:
+            ended = self._ended(turn, claim)
+            if ended is not None:
                 self._leave_here(turn)
                 self._settle(turn, ended)
-                return
-            turn.files_passed = True
-            print(f"{NOTE}{turn.step.name}: the files that failed there pass here, so the whole step runs here.", flush=True)
-            if running is claim:
-                self._start_here(turn, claim)
-                return
-            self._leave_here_for_files(turn)
+            return
         assert claim.hold is not None
         outcome = claim.hold.outcome
-        for_files = turn.here_for_files
-        if outcome is None and for_files is not None:
-            assert for_files.hold is not None
-            answer = for_files.hold.outcome
-            if isinstance(answer, check_broker.Grant):
-                for_files.accept(answer)
-                for_files.run = _start(self.plan, turn, self.logs, for_files, self.changed, turn.failed_there)
-                return
-            outcome = answer
         if outcome is None:
             self._tell(turn, "is waiting for the machine")
         elif isinstance(outcome, check_broker.Failure):
@@ -489,16 +469,14 @@ class Schedule:
 
     def _start_here(self, turn: Turn, claim: Claim) -> None:
         self._leave_there(turn)
-        self._leave_here_for_files(turn)
-        files = () if turn.files_passed else turn.failed_there
-        claim.run = _start(self.plan, turn, self.logs, claim, self.changed, files)
+        claim.run = _start(self.plan, turn, self.logs, claim, self.changed)
 
     def _go_on_without_the_broker(self, failure: check_broker.Failure) -> None:
         if self.broker is not None:
             print(failure.note(self.broker), flush=True)
         self.broker = None
         for turn in self.turns:
-            if turn.running_here() is None:
+            if not turn.runs_here():
                 self._leave_here(turn)
             if turn.there is not None and turn.there.run is None:
                 self._leave_there(turn)
@@ -513,13 +491,13 @@ class Schedule:
 
     def _settle(self, turn: Turn, ended: Result) -> None:
         self.turns.remove(turn)
-        self.results.append(_settle(self.plan, self.store, self.mode, ended, turn.tried, turn.failed_there))
+        self.results.append(_settle(self.plan, self.store, self.mode, ended))
 
     def _request(self, turn: Turn, place: str | None, cores: tuple[int, int]) -> check_broker.Hold:
         assert self.broker is not None
         step = turn.step
         return check_broker.ask(self.broker, cores, step.memory_gib, self.delegated, self.plan.root, self.plan.tree,
-                                place, f"{self.store.name}/{step.name}")
+                                turn.quick, place, f"{self.store.name}/{step.name}")
 
     def _come(self, turn: Turn) -> float:
         now = time.monotonic()
@@ -531,7 +509,7 @@ class Schedule:
         if self.broker is None or self.broker_knows_there is False:
             return
         for turn in sorted(self.turns, key=lambda turn: turn.refused):
-            if not turn.may_go(time.monotonic()) or turn.there is not None or turn.running_here() is not None:
+            if not turn.may_go(time.monotonic()) or turn.there is not None or turn.runs_here():
                 continue
             if sum(other.may_wait_there() for other in self.turns) >= MOST_WAITING_THERE:
                 return
@@ -544,8 +522,10 @@ class Schedule:
                 continue
             if self.broker is not None and turn.may_go(time.monotonic()) and self.broker_knows_there is None:
                 continue
-            if sum(other.here is not None for other in self.turns) >= self.jobs:
-                return
+            if not self._outside_the_jobs(turn):
+                in_flight = sum(other.here is not None and not self._outside_the_jobs(other) for other in self.turns)
+                if in_flight >= self.jobs:
+                    return
             now = self._come(turn)
             lock: HeldLock | None = HeldLock()
             if turn.step.lock is not None:
@@ -558,8 +538,6 @@ class Schedule:
                 as_an_older_broker_expects = turn.may_go(now) and self.broker_knows_there is False
                 place = None if as_an_older_broker_expects else check_broker.HERE
                 claim.hold = self._request(turn, place, turn.step.cores)
-                if (cores := turn.cores_for_files()) is not None:
-                    turn.here_for_files = Claim(now, HeldLock(place=lock.place), self._request(turn, place, cores))
                 continue
             slots = self.store.take_cores(*turn.step.cores)
             if slots is None:
@@ -591,63 +569,38 @@ def run_steps(plan: Plan, steps: list[Step], store: Store, jobs: int, mode: str)
     return results
 
 
-def _to_run_first(plan: Plan, there: Result) -> tuple[str, ...]:
-    files = plan.files.get(there.step.name, ())
-    tests = plan.declaration.tests
-    if tests is None or not files or check_trust.is_crash(there.status):
-        return ()
-    failed = failed_files(_log_lines(there.log), files, there.step.dir)
-    is_the_whole_step = len(failed) == len(files)
-    return () if is_the_whole_step or len(failed) > tests.max_files else failed
-
-
 def _there_note(step: Step, what: str, log: Path) -> str:
     last = next((line.strip() for line in reversed(_log_lines(log)) if line.strip()), "")
     said = f" Its last line: {last}" if last else ""
     return f"{NOTE}{step.name} {what}.{said}\n      whole log: {log}"
 
 
-def _settle(plan: Plan, store: Store, mode: str, result: Result, tried: Result | None,
-            failed_there: tuple[str, ...]) -> Result:
-    if result.status == PASSED and not result.step.always:
+def _settle(plan: Plan, store: Store, mode: str, result: Result) -> Result:
+    content = check_plan.key_of(plan, result.step)
+    if result.status == PASSED:
         read_the_tree = result.machine is not None
         edited = () if read_the_tree else check_plan.edited_since(plan, result.step)
         if edited:
             result = dataclasses.replace(result, status=EDITED, edited=edited)
         else:
             store.prove(check_plan.key_of(plan, result.step, fast=plan.fast))
-    elif result.status != PASSED:
+            store.forget_red(content)
+    else:
         for fast in (False, True):
             store.forget(check_plan.key_of(plan, result.step, fast=fast))
+        if result.machine is not None:
+            store.remember_red(content, result.machine, result.status, result.log)
     entry = {"at": int(time.time()), "step": result.step.name, "seconds": round(result.seconds, 1),
              "status": result.status, "waited": round(result.waited, 1), "cores": result.cores, "mode": mode}
-    content = check_plan.key_of(plan, result.step)
-    did_the_whole_work = not result.only and not (plan.fast and result.step.changed)
-    if did_the_whole_work and (result.machine is None or result.status == PASSED):
-        doubted = check_trust.doubted_red(store.past(), result.step.name, content, result.status)
-        if doubted is not None:
-            entry["red_there"], entry["content"] = doubted, content
     where = ""
     if result.load is not None:
         entry["load"] = result.load
     if result.machine is not None:
         entry["machine"] = result.machine
         where = f", on {result.machine}"
-        if result.status != PASSED:
-            entry["content"] = content
-    if tried is not None:
-        entry["tried"] = {"machine": tried.machine, "status": tried.status, "seconds": round(tried.seconds, 1)}
-        if failed_there:
-            entry["tried"]["files"] = list(failed_there)
-    if result.only:
-        entry["whole"] = False
-        where = ", only the files that failed there"
     store.record(entry)
     print(f"{'ok' if result.status == PASSED else 'FAILED':<10} {result.step.name} "
           f"({result.seconds:.0f}s, waited {result.waited:.0f}s, {result.cores} cores{where})", flush=True)
-    if result.step.name.startswith(check_plan.OWN_PREFIX):
-        for note in _notes(result.log):
-            print(f"           {note}", flush=True)
     return result
 
 
@@ -658,13 +611,17 @@ def _log_lines(log: Path) -> list[str]:
         return []
 
 
-def _notes(log: Path) -> list[str]:
-    return [line for line in _log_lines(log) if line.startswith(NOTE)]
-
-
 def _some(names: tuple[str, ...]) -> str:
     more = f" and {len(names) - SHOWN_FILES} more" if len(names) > SHOWN_FILES else ""
     return ", ".join(names[:SHOWN_FILES]) + more
+
+
+def _final_there(result: Result) -> str:
+    crash = ("   The step was killed or never ended there: find out why (memory, time, a missing program) "
+             "instead of retrying it.\n") if is_crash(result.status) else ""
+    return (f"   This red came from {result.machine} and is final: nothing repeats it here. Read the log and fix the "
+            f"cause.\n{crash}   After a fix outside the repository, bkf check {shlex.quote(result.step.name)} --again "
+            "runs it anew.\n")
 
 
 def _report_failures(results: list[Result]) -> None:
@@ -674,20 +631,22 @@ def _report_failures(results: list[Result]) -> None:
                   f"{_some(result.edited)}. If you edited them, run bkf check again; if the step writes them, have git "
                   "ignore them.")
             continue
-        only = f"   only these files ran here: {', '.join(result.only)}\n" if result.only else ""
-        trusted = "" if result.machine is None else (
-            f"   This red came from {result.machine} and was not repeated here, because its last reds there were right. "
-            f"When in doubt, run it here: {check_broker.PLACE_VARIABLE}={check_broker.HERE} bkf check "
-            f"{shlex.quote(result.step.name)} --again\n")
-        print(f"\n== {result.step.name}: {result.status}\n   command: {shown_command(result.step)}\n{only}{trusted}"
-              f"   whole log: {result.log}\n")
-        print(tail_of(result.log, FAILURE_LINES))
+        status, final, gone = result.status, "", ""
+        if result.machine is not None:
+            if result.remembered is not None:
+                status = f"{status}, on {result.machine} {ago(result.remembered)}, not run again"
+            final = _final_there(result)
+            gone = "" if result.log.is_file() else " (already gone)"
+        print(f"\n== {result.step.name}: {status}\n   command: {shown_command(result.step)}\n{final}"
+              f"   whole log: {result.log}{gone}\n")
+        if not gone:
+            print(tail_of(result.log, FAILURE_LINES))
 
 
 def check(root: Path, declaration: Declaration, args: argparse.Namespace, landing_on: str | None = None) -> int:
     store = _open_store(root)
     plan = check_plan.build(root, declaration, landing_on, args.fast)
-    chosen, notes, skipped = choose(plan, store, args)
+    chosen, notes, skipped, known = choose(plan, store, args)
     declares = any(not step.name.startswith(check_plan.OWN_PREFIX) for step in declaration.steps)
     if declares and plan.unclaimed and not (args.commit or args.steps):
         print(f"No step declares these changed files, so nothing counts as unchanged: {_some(plan.unclaimed)}. Add them to the inputs "
@@ -701,11 +660,12 @@ def check(root: Path, declaration: Declaration, args: argparse.Namespace, landin
     if landing_on and skipped:
         print(f"Nothing lands with a step it needs left out: {', '.join(skipped)}. Install what is missing.")
         return EXIT_RED
-    if not chosen:
+    if not chosen and not known:
         print("Nothing to run.")
         return EXIT_OK
     started = time.monotonic()
-    results = run_steps(plan, chosen, store, default_jobs(), mode_of(args))
+    ran = run_steps(plan, chosen, store, default_jobs(), mode_of(args)) if chosen else []
+    results = [*known, *ran]
     red = [result for result in results if result.status != PASSED]
     _report_failures(red)
     total = time.monotonic() - started
@@ -829,7 +789,7 @@ def main(argv: list[str] | None = None, directory: str | Path | None = None, lan
     previous = {number: signal.signal(number, _interrupted) for number in STOP_SIGNALS}
     try:
         declaration = check_plan.declared(root) or Declaration(())
-        declaration = dataclasses.replace(declaration, steps=(*declaration.steps, *own_steps(args.all, landing_on, args.commit)))
+        declaration = dataclasses.replace(declaration, steps=(*declaration.steps, *own_steps()))
         unknown = [name for name in args.steps if name not in {step.name for step in declaration.steps}]
         if unknown:
             print(f"bkf check: no step named {', '.join(unknown)}; the steps are "

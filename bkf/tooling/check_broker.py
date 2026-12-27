@@ -14,6 +14,7 @@ from typing import Any, Mapping
 BROKER_VARIABLE = "BKF_BROKER"
 TREE_VARIABLE = "BKF_TREE"
 PLACE_VARIABLE = "BKF_PLACE"
+QUICK_VARIABLE = "BKF_QUICK"
 HERE = "here"
 THERE = "there"
 CONFIG_HOME_VARIABLE = "XDG_CONFIG_HOME"
@@ -207,11 +208,13 @@ def session_of(root: Path) -> Path:
 
 
 def ask(command: str, cores: tuple[int, int], memory_gib: int, delegated: bool, root: Path, tree: str,
-        place: str | None, name: str) -> Hold:
+        quick: bool, place: str | None, name: str) -> Hold:
     arguments = ["--cores", f"{cores[0]}:{cores[1]}", "--memory", str(memory_gib),
                  "--class", UNIT if delegated else INTERACTIVE, "--session", str(session_of(root)), "--name", name]
-    environ = {name: value for name, value in os.environ.items() if name != PLACE_VARIABLE}
+    environ = {name: value for name, value in os.environ.items() if name not in (PLACE_VARIABLE, QUICK_VARIABLE)}
     environ[TREE_VARIABLE] = tree
     if place is not None:
         environ[PLACE_VARIABLE] = place
+    if quick:
+        environ[QUICK_VARIABLE] = "1"
     return Hold(command, arguments, root, environ)

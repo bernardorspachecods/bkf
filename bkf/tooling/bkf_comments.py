@@ -95,11 +95,11 @@ LINK_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://\S+")
 RFC_PATTERN = re.compile(r"RFC \d+(?:(?: section | ?§)\d+(?:\.\d+)*)?")
 PEP723_OPEN = re.compile(r"/// script\s*")
 PEP723_CLOSE = "///"
+SECTION_KEYS = frozenset({"skip"})
 SQL_TAG = re.compile(rb"(\$\w*\$).*", re.DOTALL)
 
 
 EPILOG = """\
-Which comments are allowed is in bkf/tooling/bkf-json.md of the bkf repository, under Allowed comments.
 Enforcement is off until --enforce on.
 
 To merge branches started before a comment cleanup, set the merge driver up in the repository's shared git
@@ -166,9 +166,10 @@ def _skip_patterns(root: Path) -> list[str]:
         return []
     if not isinstance(comments, dict):
         raise CommentsError(f"{name}: comments must be an object")
-    unknown = sorted(set(comments) - {"skip"})
+    unknown = sorted(set(comments) - SECTION_KEYS)
     if unknown:
-        raise CommentsError(f"{name}: comments has an unknown key: {unknown[0]}")
+        raise CommentsError(f"{name}: comments has an unknown key: {unknown[0]}; "
+                            f"the keys are {', '.join(sorted(SECTION_KEYS))}")
     if "skip" not in comments:
         return []
     skip = comments["skip"]
@@ -470,13 +471,6 @@ def listing(findings: list[Finding], per_file: int, total: int | None = None) ->
         if len(items) > len(shown):
             lines.append(f"  ... {len(items) - len(shown)} more")
     return lines
-
-
-def toplevel(directory: Path) -> Path | None:
-    completed = _git(Path(directory), ["rev-parse", "--show-toplevel"])
-    if completed.returncode != 0:
-        return None
-    return Path(completed.stdout.decode("utf-8", "replace").strip())
 
 
 def enforcement_path(home: Path | None = None) -> Path:

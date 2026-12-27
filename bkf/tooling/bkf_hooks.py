@@ -28,7 +28,6 @@ HOOK_GROUPS = {
     "guard": "stops costly reads, reads of the user's private files and unsafe commands; saves work that a git command would discard",
     "tabname": "names the tmux window after the session",
     "context": "asks for a continuation note before compaction; applies bkf context hold",
-    "comments": "tells the agent about disallowed code comments after an edit",
     "merge": "keeps the session's turn in the merge queue while it works",
     "pane": "records the pane state that bkf send checks",
     "prod": "warns when a login or token that an agent could use is open on this Mac",
@@ -43,11 +42,11 @@ to recover work that the guard group saved before a git command discarded it
   git branch <name> <sha>                a branch or a detached HEAD
   git restore --source=<sha> -- <path>   uncommitted files; <sha>^2 is what was staged
                                          (a worktree in conflict has no ^2)"""
-EDIT_TOOLS = "Edit|Write|NotebookEdit|MultiEdit|apply_patch"
 AGY_HOOK_NAME = "bkf"
 AGY_GROUPED_EVENTS = frozenset({"PreToolUse", "PostToolUse"})
-AGY_EDIT_TOOLS = "edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content"
 AGY_GUARD_TOOLS = "read_file|view_file|run_command|grep_search"
+RETIRED_RECORD = re.compile(r"(^|/)bkf hooks run record$")
+RETIRED_COMMENTS = re.compile(r"(^|/)bkf hooks run comments$")
 RETIRED_TASK = re.compile(r"(^|/)bkf hooks run task$")
 RETIRED_PLACE = re.compile(r"(^|/)bkf hooks run place$")
 RETIRED_AUDIT = re.compile(r"(^|/)bkf hooks run audit$")
@@ -157,8 +156,6 @@ def registrations(home: Path, only: str | None) -> list[Registration]:
         Registration("rules", "SessionStart", None, f"{bkf_command(home)} hooks run rules", re.compile(r"(^|/)bkf hooks run rules$")),
         Registration("prod", "SessionStart", None, f"{bkf_command(home)} hooks run prod", re.compile(r"(^|/)bkf hooks run prod$"), 60),
         Registration("check", "SessionStart", None, f"{bkf_command(home)} hooks run snapshot", re.compile(r"(^|/)bkf hooks run snapshot$")),
-        Registration("check", "PostToolUse", EDIT_TOOLS, f"{bkf_command(home)} hooks run record", re.compile(r"(^|/)bkf hooks run record$")),
-        Registration("comments", "PostToolUse", EDIT_TOOLS, f"{bkf_command(home)} hooks run comments", re.compile(r"(^|/)bkf hooks run comments$")),
         Registration("check", "Stop", None, f"{bkf_command(home)} hooks run stop", re.compile(r"(^|/)bkf hooks run stop$"), 60),
         Registration("log", "UserPromptSubmit", None, f"{bkf_command(home)} hooks run log", re.compile(r"(^|/)bkf hooks run log$")),
         Registration("check", "UserPromptSubmit", None, f"{bkf_command(home)} hooks run warnings", re.compile(r"(^|/)bkf hooks run warnings$")),
@@ -188,10 +185,8 @@ def registrations(home: Path, only: str | None) -> list[Registration]:
         Registration("rules", "SessionStart", None, f"{bkf} hooks run rules", re.compile(r"(^|/)bkf hooks run rules$"), targets=("agy",)),
         Registration("prod", "SessionStart", None, f"{bkf} hooks run prod", re.compile(r"(^|/)bkf hooks run prod$"), 60, targets=("agy",)),
         Registration("check", "SessionStart", None, f"{bkf} hooks run snapshot", re.compile(r"(^|/)bkf hooks run snapshot$"), targets=("agy",)),
-        Registration("check", "PostToolUse", AGY_EDIT_TOOLS, f"{bkf} hooks run record", re.compile(r"(^|/)bkf hooks run record$"), targets=("agy",)),
         Registration("check", "Stop", None, f"{bkf} hooks run stop", re.compile(r"(^|/)bkf hooks run stop$"), 60, targets=("agy",)),
         Registration("check", "PreInvocation", None, f"{bkf} hooks run warnings", re.compile(r"(^|/)bkf hooks run warnings$"), targets=("agy",)),
-        Registration("comments", "PostToolUse", AGY_EDIT_TOOLS, f"{bkf} hooks run comments", re.compile(r"(^|/)bkf hooks run comments$"), targets=("agy",)),
         Registration("log", "PreInvocation", None, f"{bkf} hooks run log", re.compile(r"(^|/)bkf hooks run log$"), targets=("agy",)),
         Registration("log", "Stop", None, f"{bkf} hooks run last", re.compile(r"(^|/)bkf hooks run last$"), targets=("agy",)),
         Registration("merge", "PreInvocation", None, merge, merge_owner, targets=("agy",)),
@@ -285,8 +280,10 @@ def _remove_stale_entries(config: dict, target: Target, wanted: list[Registratio
     if not isinstance(hooks, dict):
         return False
     owners = [item.owns for item in wanted]
+    if only in (None, "check"):
+        owners.append(RETIRED_RECORD)
     if only is None:
-        owners += [RETIRED_TASK, RETIRED_PLACE, RETIRED_AUDIT]
+        owners += [RETIRED_COMMENTS, RETIRED_TASK, RETIRED_PLACE, RETIRED_AUDIT]
     kept = [item for item in wanted if item.for_target(target.name)]
 
     def stale(event: str, entry: object) -> bool:
@@ -476,7 +473,7 @@ def _probe_command(command: str, registration: Registration, home: Path) -> str 
             message = None
         return str(message or "systemMessage")
 
-    expect_probe_ok = registration.hook in {"check", "log", "guard", "tabname", "context", "comments", "pane", "prod"} or (
+    expect_probe_ok = registration.hook in {"check", "log", "guard", "tabname", "context", "pane", "prod"} or (
         registration.hook == "orient" and not prints_maps
     )
     if expect_probe_ok:

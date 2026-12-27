@@ -307,8 +307,8 @@ def audit(directory: str | Path | None = None, cli: Runner = _cli, environ: Mapp
 
 DESCRIPTION = """Name every login an agent could use from this Mac: an open session of the Vercel, Railway, Supabase,
 Infisical, Cloudflare or Google Cloud CLI, and a token variable in the environment. In a repository whose bkf.json declares Production
-it also names a Supabase link to a declared project ref, and fails on anything it finds; elsewhere it only lists (bkf check
-and session start run it). Production operations run in CI through bkf release."""
+it also names a Supabase link to a declared project ref, and fails on anything it finds; elsewhere it only lists (session start
+runs it). Production operations run in CI through bkf release."""
 
 
 def build_parser() -> argparse.ArgumentParser:

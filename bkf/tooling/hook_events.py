@@ -21,8 +21,8 @@ STATE_MAX_AGE = 14 * 24 * 3600
 REASON_LIMIT = 2500
 LOG_PREFIX = re.compile(r"^\s*([if])(-?)\s*:", re.IGNORECASE)
 PASTE_TAG = re.compile(r"^[ \t]*</?pasted_content\b[^>\n]*>[ \t]*\n?|</?pasted_content\b[^>\n]*>", re.MULTILINE)
-PATCH_FILE = re.compile(r"^\*\*\* (?:Update|Add|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.MULTILINE)
-EVENTS = {"record", "snapshot", "last", "log", "stop", "guard", "warnings", "tabname", "context", "comments", "merge", "orient", "pane", "prod"}
+EVENTS = {"snapshot", "last", "log", "stop", "guard", "warnings", "tabname", "context", "merge", "orient", "pane", "prod"}
+RETIRED_EVENTS = {"record", "comments"}
 TITLE_TAIL_BYTES = 2_000_000
 TAB_NAME_LIMIT = 80
 STOP_HEADER = "BKF check failed for files changed in this session. Fix these before finishing:"
@@ -87,8 +87,6 @@ def _probe(event: str) -> None:
         importlib.import_module("log_entry")
     elif event == "context":
         importlib.import_module("context_hook")
-    elif event == "comments":
-        importlib.import_module("comments_hook")
     elif event == "merge":
         importlib.import_module("merge_hook")
     elif event == "orient":
@@ -100,7 +98,7 @@ def _probe(event: str) -> None:
     elif event == "stop":
         for module in ("generate_inventory", "validate_bundle", "bkf_common", "navigation_map", "background_limit"):
             importlib.import_module(module)
-    elif event not in {"record", "snapshot", "last", "warnings", "tabname"}:
+    elif event not in {"snapshot", "last", "warnings", "tabname"}:
         raise ValueError(f"unknown event {event!r}")
     print(json.dumps({"probe": "ok"}, separators=(",", ":")))
 
@@ -169,13 +167,6 @@ def _snapshot(repo: Path) -> dict | None:
     return {"repo": str(repo), "head": head, "files": files}
 
 
-def _in_repo(path: Path, repo: Path) -> bool:
-    directory = path if path.is_dir() else path.parent
-    while not directory.is_dir() and directory != directory.parent:
-        directory = directory.parent
-    return _repo(directory) == repo
-
-
 def snapshot(data: dict, state_dir: Path | None = None) -> None:
     target = _state(_session_id(data), "base.json", state_dir)
     if target.exists():
@@ -196,39 +187,13 @@ def _baseline_paths(baseline: dict, current: dict, repo: Path) -> set[Path]:
     for path in before.keys() | after.keys():
         if before.get(path, object()) != after.get(path, object()):
             changed.add(repo / path)
-    if baseline.get("head") != current.get("head") and baseline.get("head"):
-        output = _git(repo, "diff", "--name-only", "--no-renames", str(baseline["head"]), "HEAD")
+    head = baseline.get("head")
+    if head != current.get("head"):
+        since = ("diff", "--name-only", "--no-renames", "-z", str(head), "HEAD") if head else ("ls-tree", "-r", "--name-only", "-z", "HEAD")
+        output = _git(repo, *since)
         if output is not None:
-            changed.update(repo / os.fsdecode(path) for path in output.splitlines() if path)
+            changed.update(repo / os.fsdecode(path) for path in output.split(b"\0") if path)
     return changed
-
-
-def edited_paths(data: dict) -> list[str]:
-    paths: list[str] = []
-    tool_input = data.get("tool_input")
-    if isinstance(tool_input, dict):
-        paths.extend(tool_input[key] for key in ("file_path", "notebook_path") if isinstance(tool_input.get(key), str))
-        patch = tool_input.get("command")
-        if data.get("tool_name") == "apply_patch" and isinstance(patch, str):
-            paths += [first or second for first, second in PATCH_FILE.findall(patch)]
-    if is_agy(data):
-        tool_call = data.get("toolCall")
-        args = tool_call.get("args") if isinstance(tool_call, dict) else None
-        if isinstance(args, dict):
-            paths.extend(args[key] for key in ("Path", "TargetFile") if isinstance(args.get(key), str))
-    return paths
-
-
-def record(data: dict, state_dir: Path | None = None) -> None:
-    cwd = Path(data.get("cwd") or ".")
-    resolved = [str((cwd / path).resolve()) for path in edited_paths(data)]
-    if not resolved:
-        return
-    target = _state(_session_id(data), "touched", state_dir)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with target.open("a", encoding="utf-8") as handle:
-        handle.write("\n".join(resolved) + "\n")
-    _prune(target.parent)
 
 
 def _prune(directory: Path) -> None:
@@ -508,7 +473,6 @@ def stop(data: dict, state_dir: Path | None = None) -> dict | None:
             return None
 
     session_id = _session_id(data)
-    touched = _state(session_id, "touched", state_dir)
     blocks = _state(session_id, "blocks", state_dir)
     baseline_path = _state(session_id, "base.json", state_dir)
     baseline: dict | None = None
@@ -517,18 +481,14 @@ def stop(data: dict, state_dir: Path | None = None) -> dict | None:
         if not isinstance(candidate, dict) or not isinstance(candidate.get("files"), dict):
             raise ValueError(f"invalid git snapshot: {baseline_path}")
         baseline = candidate
-    if not touched.exists() and baseline is None:
-        return None
 
-    paths = {Path(line) for line in touched.read_text(encoding="utf-8").splitlines() if line} if touched.exists() else set()
+    paths: set[Path] = set()
     current: dict | None = None
     current_repo = _repo(data.get("cwd") or ".")
-    if current_repo is not None:
-        paths = {path for path in paths if _in_repo(path, current_repo)}
     if baseline is not None and current_repo is not None:
         current = _snapshot(current_repo)
         if current is not None and str(current_repo) == baseline.get("repo"):
-            paths.update(_baseline_paths(baseline, current, current_repo))
+            paths = _baseline_paths(baseline, current, current_repo)
     roots = sorted({root for path in paths if (root := find_bundle_root(path)) is not None})
     validators: dict[Path, Validator] = {}
     found = problems(roots, validators) if roots else []
@@ -544,7 +504,6 @@ def stop(data: dict, state_dir: Path | None = None) -> dict | None:
                 temporary = baseline_path.with_name(baseline_path.name + ".tmp")
                 temporary.write_text(json.dumps(fresh, sort_keys=True) + "\n", encoding="utf-8")
                 temporary.replace(baseline_path)
-        touched.unlink(missing_ok=True)
         blocks.unlink(missing_ok=True)
         notes = warnings(roots, paths, validators) if roots else []
         shown = _state(session_id, "warned", state_dir)
@@ -645,7 +604,7 @@ def prod_hook(data: dict) -> dict | None:
 
 def main(argv: list[str]) -> int:
     event = argv[0] if argv else ""
-    if event not in EVENTS:
+    if event not in EVENTS | RETIRED_EVENTS:
         report_failure(event or "unknown", ValueError(f"unknown event {event!r}"))
         return 0
     try:
@@ -657,6 +616,11 @@ def main(argv: list[str]) -> int:
             raise ValueError("hook input must be a JSON object")
     except Exception as exc:
         report_failure(event, exc)
+        return 0
+
+    if event in RETIRED_EVENTS:
+        if is_agy(data):
+            print("{}")
         return 0
 
     if data.get("hook_event_name") == "BKFProbe" and data.get("probe") is True:
@@ -680,9 +644,7 @@ def main(argv: list[str]) -> int:
     kind = _prompt_kind(_prompt(data)) if event == "log" else None
     try:
         output = None
-        if event == "record":
-            record(data)
-        elif event == "snapshot":
+        if event == "snapshot":
             snapshot(data)
         elif event == "last":
             last(data)
@@ -713,10 +675,6 @@ def main(argv: list[str]) -> int:
             import pane_state
 
             pane_state.handle(data)
-        elif event == "comments":
-            from comments_hook import handle as comments_handle
-
-            output = comments_handle(data)
         elif event == "guard":
             import background_limit
             import git_guard
