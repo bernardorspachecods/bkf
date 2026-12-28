@@ -100,6 +100,7 @@ py-modules = [
     "teardown",
     "merge_guard",
     "merge_hook",
+    "merge_passes",
     "merge_store",
     "mission_hook",
     "navigation_map",

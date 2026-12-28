@@ -434,7 +434,11 @@ def cmd_land(args: argparse.Namespace, store: Path, environ: Mapping[str, str]) 
               "to clean up, bkf merge --close.")
         return EXIT_OK
 
-    return _mutate(ctx, action) or EXIT_OK
+    code = _mutate(ctx, action) or EXIT_OK
+    import merge_passes
+
+    merge_passes.landed(Path(ctx.worktree), ctx.target)
+    return code
 
 
 def cmd_fail(args: argparse.Namespace, store: Path, environ: Mapping[str, str]) -> int:

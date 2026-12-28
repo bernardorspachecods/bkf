@@ -39,6 +39,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import insights_units
 import unit_agent
 import unit_review
 import unit_wave
@@ -568,11 +569,37 @@ def _print_handoff(unit_dir):
     print(unit_launch.indented(text), end="")
 
 
-def _finish(unit_dir, number, patch, gate_text, verdict, problems):
+_UNIT_LINES = 800
+_OPUS_UNIT_LINES = 1000
+
+
+def _size_note(unit_dir, checkout, patch):
+    if not patch.stat().st_size:
+        return None
+    counted = subprocess.run(["git", "-C", str(checkout), "apply", "--numstat", str(patch.resolve())],
+                             capture_output=True, text=True, check=False)
+    if counted.returncode != 0:
+        raise RunError("cannot count the changed lines of {0}: {1}".format(patch, counted.stderr.strip()))
+    rows = (line.split("\t", 2) for line in counted.stdout.splitlines())
+    files = [(int(added) + int(deleted), path) for added, deleted, path in rows if added != "-"]
+    total = sum(lines for lines, _ in files)
+    log = unit_dir / "status.log"
+    launches = insights_units.LAUNCH.findall(log.read_text(encoding="utf-8", errors="replace")) if log.is_file() else []
+    limit = _OPUS_UNIT_LINES if launches and "opus" in launches[-1][2] else _UNIT_LINES
+    if total <= limit:
+        return None
+    lines, largest = max(files)
+    return ("size: {0} changed lines, above the {1} a unit stays within (largest: {2}, {3}). Unless generated files "
+            "or mechanical edits make the difference, cut the next units smaller.".format(total, limit, largest, lines))
+
+
+def _finish(unit_dir, number, patch, size, gate_text, verdict, problems):
     unit_name = unit_dir.name
     print("unit {0} · round {1}".format(unit_name, number))
     print("patch: {0}".format(patch))
     print("gate: {0}".format(gate_text))
+    if size is not None:
+        print(size)
     _print_handoff(unit_dir)
     if verdict is not None:
         print("VERDICT: {0}".format(verdict))
@@ -713,6 +740,7 @@ def _check_round(brief, unit_dir, checkout, commands, apart, number, round_dir):
     notes = _Notes(unit_dir / "status.log")
     patch = round_dir / "diff.patch"
     make_patch(unit_dir, patch, checkout, tree)
+    size = _size_note(unit_dir, checkout, patch)
 
     gate_text = "none (no gate commands)"
     if commands and gate_waived(brief, checkout, unit_dir):
@@ -731,13 +759,13 @@ def _check_round(brief, unit_dir, checkout, commands, apart, number, round_dir):
             problems.write_text(_gate_problems(gate_file, data["red"], len(commands)), encoding="utf-8")
             (round_dir / "verdict").write_text("back\n", encoding="utf-8")
             notes.note("round {0}: gate failed".format(number))
-            return _finish(unit_dir, number, patch,
+            return _finish(unit_dir, number, patch, size,
                            "FAIL ({0} of {1}; see {2})".format(data["red"], len(commands), gate_file),
                            "back", problems)
         if apart:
             record_receipt(unit_dir, tree, commands, data["red"])
         gate_text = "pass ({0} command(s))".format(len(commands))
-    return _finish(unit_dir, number, patch, gate_text, None, None)
+    return _finish(unit_dir, number, patch, size, gate_text, None, None)
 
 
 def _choice_outside_a_plan(args):

@@ -66,9 +66,12 @@ class Store:
     def proof_age(self, key: str) -> float | None:
         return _age(self.proofs / key)
 
-    def prove(self, key: str) -> None:
+    def proof_machine(self, key: str) -> str:
+        return (self.proofs / key).read_text(encoding="utf-8")
+
+    def prove(self, key: str, machine: str) -> None:
         self.proofs.mkdir(parents=True, exist_ok=True)
-        (self.proofs / key).touch()
+        bkf_store.write_atomic(self.proofs / key, machine)
         _drop_expired(self.proofs)
 
     def forget(self, key: str) -> None:

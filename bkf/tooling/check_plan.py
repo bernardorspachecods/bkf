@@ -610,10 +610,15 @@ def build(root: Path, declaration: Declaration, target: str | None = None, fast:
                 fast=fast, changed=changed, files=files)
 
 
-def key_of(plan: Plan, step: Step, fast: bool = False) -> str:
-    parts = (step.name, step.run, plan.fingerprints[step.name], plan.undeclared, plan.tools)
+def content_key_of(plan: Plan, step: Step) -> str:
+    parts = (step.name, step.run, plan.fingerprints[step.name], plan.undeclared)
     if step.kind is not None:
         parts = (*parts, step.dir)
+    return _hashed("\0".join(parts))
+
+
+def key_of(plan: Plan, step: Step, fast: bool = False) -> str:
+    parts = (content_key_of(plan, step), plan.tools)
     if fast and step.changed:
         parts = (*parts, FAST, _hashed("\n".join(plan.changed)))
     return hashlib.sha256("\0".join(parts).encode()).hexdigest()

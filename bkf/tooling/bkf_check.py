@@ -5,6 +5,7 @@ import contextlib
 import dataclasses
 import json
 import os
+import platform
 import posixpath
 import shlex
 import signal
@@ -21,6 +22,7 @@ import bkf_store
 import check_broker
 import check_plan
 import merge_git
+import merge_passes
 import prepare_record
 import session_prepare
 import unit_checkout
@@ -151,11 +153,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("steps", nargs="*", metavar="STEP", help="run only these steps")
     parser.add_argument("--again", action="store_true",
                         help="run the named steps also when they already passed or are unchanged")
-    parser.add_argument("--fast", action="store_true", help="leave the slow steps out, for a check in the middle of the work")
+    parser.add_argument("--fast", action="store_true", help="leave the slow steps out")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--commit", action="store_true", help="only the steps marked for the commit (the pre-commit hook runs it)")
     mode.add_argument("--ci", action="store_true",
-                      help="every step that has not already passed here on the same content (CI of a push)")
+                      help="every step that has not already passed on the same content, here or at a bkf merge that was "
+                           "pushed; a step declared ci only counts what passed here (CI of a push)")
     mode.add_argument("--all", action="store_true", help="every step, whatever changed or already passed (releases)")
     parser.add_argument("--list", action="store_true", help="say what would run and why, and run nothing")
     parser.add_argument("--times", action="store_true", help="show how long steps and checks have taken in this repository, against its budgets")
@@ -193,7 +196,8 @@ def is_crash(status: str) -> bool:
     return not 0 <= int(status.removeprefix(EXIT_PREFIX)) <= NOT_RUN_CODE
 
 
-def choose(plan: Plan, store: Store, args: argparse.Namespace) -> tuple[list[Step], list[str], list[str], list[Result]]:
+def choose(plan: Plan, store: Store, args: argparse.Namespace,
+           merged: Mapping[str, merge_passes.Record]) -> tuple[list[Step], list[str], list[str], list[Result]]:
     skipped: list[str] = []
     red: list[Result] = []
     chosen: list[Step] = []
@@ -216,6 +220,9 @@ def choose(plan: Plan, store: Store, args: argparse.Namespace) -> tuple[list[Ste
             notes.append(f"FAILED     {step.name}: on {known.machine} with this content ({known.status}), {ago(known.age)}, "
                          "so it does not run again")
             red.append(Result(step, known.status, 0, known.log, 0, machine=known.machine, remembered=known.age))
+        elif merge_passes.may_carry(step) and (record := merged.get(check_plan.content_key_of(plan, step))) is not None:
+            notes.append(f"passed     {step.name}: on this content at a merge, on {record.machine}, "
+                         f"{ago(max(0, int(time.time()) - record.at))}")
         elif args.fast and step.slow:
             notes.append(f"left out   {step.name}: slow, bkf check runs it")
         elif step.ci and not (args.ci or args.all or args.steps):
@@ -585,11 +592,12 @@ def _settle(plan: Plan, store: Store, mode: str, result: Result) -> Result:
         if edited:
             result = dataclasses.replace(result, status=EDITED, edited=edited)
         else:
-            store.prove(check_plan.key_of(plan, result.step, fast=plan.fast))
+            store.prove(check_plan.key_of(plan, result.step, fast=plan.fast), result.machine or platform.node())
             store.forget_red(content)
     else:
         for fast in (False, True):
             store.forget(check_plan.key_of(plan, result.step, fast=fast))
+        merge_passes.drop_unsent(store, check_plan.content_key_of(plan, result.step))
         if result.machine is not None:
             store.remember_red(content, result.machine, result.status, result.log)
     entry = {"at": int(time.time()), "step": result.step.name, "seconds": round(result.seconds, 1),
@@ -648,7 +656,7 @@ def _report_failures(results: list[Result]) -> None:
 def check(root: Path, declaration: Declaration, args: argparse.Namespace, landing_on: str | None = None) -> int:
     store = _open_store(root)
     plan = check_plan.build(root, declaration, landing_on, args.fast)
-    chosen, notes, skipped, known = choose(plan, store, args)
+    chosen, notes, skipped, known = choose(plan, store, args, merge_passes.passed_at_a_merge(root) if args.ci else {})
     declares = any(not step.name.startswith(check_plan.OWN_PREFIX) for step in declaration.steps)
     if declares and plan.unclaimed and not (args.commit or args.ci or args.steps):
         print(f"No step declares these changed files, so nothing counts as unchanged: {_some(plan.unclaimed)}. Add them to the inputs "

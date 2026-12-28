@@ -4,7 +4,7 @@
 
 **A unit is one connected change that a reviewer judges in one read.** Its parts share a decision, a contract or a flow. Parts that only share a theme, a screen or a folder are separate units: two features under one title are two, one feature through every layer is one. Small leftovers can share a unit, because each one costs a brief, a launch, a gate and a review.
 
-**It stays within about 15 files or 800 changed lines,** tests and documents included, generated files and mechanical edits not. The size is the same for every model, because they all work in the same context window. Opus may go to about 20 files or 1,000 lines when the cut would fall inside a connected change. Above that, cut along the seams of the work (a layer, a contract, a flow), and no smaller than the size asks. A mechanical change across many files is a unit of its own.
+**It stays within about 800 changed lines,** tests and documents included, generated files and mechanical edits not. The size is the same for every model, because they all work in the same context window. Opus may go to about 1,000 lines when the cut would fall inside a connected change. Above that, cut along the seams of the work (a layer, a contract, a flow), and no smaller than the size asks. A mechanical change across many files is a unit of its own.
 
 When the split depends on something you do not know yet, first run a unit that only reads and reports.
 
