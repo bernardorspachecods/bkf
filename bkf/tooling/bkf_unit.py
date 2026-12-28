@@ -42,6 +42,7 @@ from pathlib import Path
 import insights_units
 import unit_agent
 import unit_review
+import unit_role
 import unit_wave
 from unit_checkout import add_worktree, clean_worktree, clear_worktree, prepare_tree, remove_worktree
 from unit_diffbase import make_patch, snapshot_base, snapshot_commit, snapshot_tree, write_base
@@ -114,6 +115,8 @@ def _unit_dir(args):
 
 def _default_dir(brief):
     folder = Path(brief).resolve().parent
+    if unit_role.is_plan_review(brief):
+        return str(folder)
     if folder.name != "briefs":
         raise RunError("give --dir: the brief is not in a briefs folder, so the units folder cannot be found")
     return str(folder.parent / "units")
@@ -768,17 +771,20 @@ def _check_round(brief, unit_dir, checkout, commands, apart, number, round_dir):
     return _finish(unit_dir, number, patch, size, gate_text, None, None)
 
 
-def _choice_outside_a_plan(args):
+def _choice_outside_a_plan(args, default_level=None):
     import bkf_models
     import bkf_settings
 
-    if args.level is not None:
+    level = args.level
+    if level is None and args.model is None and args.effort is None and args.agent == "claude":
+        level = default_level
+    if level is not None:
         if args.model is not None or args.effort is not None:
             raise RunError("--level already names a model and effort: leave out --model and --effort")
         if args.agent != "claude":
             raise RunError("levels name Claude models: give {0} --model and --effort".format(args.agent))
         try:
-            choice = bkf_settings.read(bkf_settings.config_path(os.environ)).models.default(args.level)
+            choice = bkf_settings.read(bkf_settings.config_path(os.environ)).models.default(level)
         except bkf_settings.SettingsError as error:
             raise RunError(str(error)) from error
         if choice is None:
@@ -809,19 +815,10 @@ def _begin_alone_ahead(brief, unit_dir, checkout):
     print("{0}: begun in a worktree of its own, {1}, because of this: {2}".format(unit_dir.name, tree, reason))
 
 
-_OTHERS_WORK = re.compile(r"units/[^/\s`'\"]+/(?:rounds|worktree)|diff\.patch")
-_ASKS_VERDICT = re.compile(r"\b(?:verdict|veredicto)\b|`(?:pass|back)`|\bpass or back\b|\bpassa ou volta\b",
-                           re.IGNORECASE)
-
-
-def _reviews_another_unit(text, unit):
-    own = r"units/{0}/(?:rounds|worktree)[^\s`'\"]*".format(re.escape(unit))
-    return bool(_OTHERS_WORK.search(re.sub(own, " ", text)) and _ASKS_VERDICT.search(text))
-
-
 def _refuse_unasked_reviewers(units):
     reviews = [unit_dir.name for brief, unit_dir in units
-               if Path(brief).is_file() and _reviews_another_unit(Path(brief).read_text(encoding="utf-8"), unit_dir.name)]
+               if Path(brief).is_file() and not unit_role.is_plan_review(brief)
+               and unit_role.reviews_another_unit(Path(brief).read_text(encoding="utf-8"), unit_dir.name)]
     if reviews:
         raise RunError(
             "launch refused, nothing begun: {0} review(s) another unit's work. The coordinator reviews units itself. "
@@ -832,6 +829,10 @@ def _refuse_unasked_reviewers(units):
 def launch(args):
     if args.unit and len(args.brief) > 1:
         raise RunError("--unit names one unit: give it with one brief")
+    plan_review = any(unit_role.is_plan_review(brief) for brief in args.brief)
+    if plan_review and (len(args.brief) > 1 or args.dir or args.unit):
+        raise RunError("a plan review is launched alone and keeps its folder in the plan: give its brief only, "
+                       "with no --dir and no --unit")
     import agent_models
     import bkf_models
     import bkf_plan
@@ -853,7 +854,7 @@ def launch(args):
             except (bkf_plan.PlanError, bkf_models.ModelsError, bkf_settings.SettingsError) as error:
                 raise RunError(str(error)) from error
         else:
-            choice = _choice_outside_a_plan(args)
+            choice = _choice_outside_a_plan(args, "hardest" if plan_review else None)
         problem = agent_models.claude_problem(*choice) if args.agent == "claude" else None
         if problem is not None:
             raise RunError("{0}: {1}".format(unit_dir.name, problem))
@@ -883,7 +884,7 @@ def launch(args):
     for brief, unit_dir in unbegun:
         if len(units) > 1:
             begin_in_worktree(brief, unit_dir)
-        elif _works_ahead():
+        elif _works_ahead() and not plan_review:
             _begin_alone_ahead(brief, unit_dir, checkout)
         else:
             begin_in_checkout(brief, unit_dir)
@@ -911,8 +912,12 @@ def launch(args):
         except (OSError, RunError) as error:
             errored.add(unit_dir)
             print("{0}: error: {1}".format(unit_dir.name, error))
-    _next("review each unit above under the review guide and record bkf unit verdict for it; relaunch together "
-          "the units that went back")
+    if plan_review:
+        _next("correct the briefs from the report, ask the user to approve the start checkpoint, then bkf plan "
+              "approve {0}".format(units[0][1].parent.name))
+    else:
+        _next("review each unit above under the review guide and record bkf unit verdict for it; relaunch together "
+              "the units that went back")
     if errored:
         return ERROR
     return PASS if passed else BACK

@@ -12,6 +12,7 @@ import bkf_git
 import bkf_plan
 import git_trash
 import merge_git
+import publish_hint
 import session_tmux
 import teardown
 import unit_wave
@@ -163,6 +164,8 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         else:
             close(checkout, worktree, merge_git.branch_of(worktree), merge_git.detect_target(checkout),
                   drop=args.drop, environ=environ)
+            if not args.drop:
+                publish_hint.say_if_publishable(checkout)
     except (merge_git.GitError, bkf_plan.PlanError, RunError, OSError) as error:
         print(f"bkf close: {error}", file=sys.stderr)
         return 1

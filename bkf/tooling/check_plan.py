@@ -19,6 +19,7 @@ from typing import Any, Callable, Iterable, Iterator
 
 import merge_git
 import bkf_common
+import check_store
 from bkf_common import DECLARATION_NAME, DIAGRAM_NAME
 from unit_diffbase import snapshot_tree
 
@@ -102,6 +103,13 @@ class Declaration:
 
 
 @dataclasses.dataclass(frozen=True)
+class Changes:
+    paths: tuple[str, ...]
+    read: check_store.Start | None
+    since: check_store.Start | None
+
+
+@dataclasses.dataclass(frozen=True)
 class Plan:
     root: Path
     declaration: Declaration
@@ -112,7 +120,7 @@ class Plan:
     undeclared: str
     tools: str
     fast: bool = False
-    changed: tuple[str, ...] = ()
+    changes: dict[str, Changes] = dataclasses.field(default_factory=dict)
     files: dict[str, tuple[str, ...]] = dataclasses.field(default_factory=dict)
 
 
@@ -583,7 +591,30 @@ def _tool_versions(root: Path, commands: tuple[str, ...]) -> str:
     return hashlib.sha256("\n".join(lines).encode()).hexdigest()
 
 
-def build(root: Path, declaration: Declaration, target: str | None = None, fast: bool = False) -> Plan:
+def start_identity(root: Path, step: Step, tools: str) -> str:
+    return _hashed(json.dumps([str(root), step.name, step.run, step.kind, step.dir, step.inputs, tools]))
+
+
+def _has_tree(root: Path, tree: str) -> bool:
+    try:
+        _listing(root, tree)
+    except CheckError:
+        return False
+    return True
+
+
+def _changes_of(plan: Plan, step: Step, base: str, store: check_store.Store | None, forced: bool) -> Changes:
+    read = store.start(plan.root, step.name) if store else None
+    usable = (not forced and read is not None and read.identity == start_identity(plan.root, step, plan.tools)
+              and check_store.age_of(read.at) is not None and store.proof_age(read.proof) is not None
+              and _has_tree(plan.root, read.tree))
+    since = read if usable else None
+    before = since.tree if since else base or EMPTY_TREE
+    return Changes(changed_files(plan.root, before, plan.tree, _everything), read, since)
+
+
+def build(root: Path, declaration: Declaration, target: str | None = None, fast: bool = False,
+          store: check_store.Store | None = None, forced: bool = False) -> Plan:
     tree = snapshot_tree(root)
     files = kind_files(root, tree, declaration.tests, declaration.steps)
     current = fingerprints(root, tree, declaration.steps, files, strict=True)
@@ -603,11 +634,13 @@ def build(root: Path, declaration: Declaration, target: str | None = None, fast:
             if value == current[name] and files.get(name) != ():
                 unchanged.setdefault(name, label)
     nothing_unchanged_for = unclaimed_since[0] if unclaimed_since and all(unclaimed_since) else ()
-    listed = any(step.changed for step in declaration.steps)
-    changed = changed_files(root, base or EMPTY_TREE, tree, _everything) if listed else ()
-    return Plan(root, declaration, tree, current, unchanged, nothing_unchanged_for,
+    plan = Plan(root, declaration, tree, current, unchanged, nothing_unchanged_for,
                 _fingerprint_undeclared(root, tree, declaration), _tool_versions(root, declaration.tools),
-                fast=fast, changed=changed, files=files)
+                fast=fast, files=files)
+    if not fast:
+        return plan
+    changes = {step.name: _changes_of(plan, step, base, store, forced) for step in declaration.steps if step.changed}
+    return dataclasses.replace(plan, changes=changes)
 
 
 def content_key_of(plan: Plan, step: Step) -> str:
@@ -620,7 +653,7 @@ def content_key_of(plan: Plan, step: Step) -> str:
 def key_of(plan: Plan, step: Step, fast: bool = False) -> str:
     parts = (content_key_of(plan, step), plan.tools)
     if fast and step.changed:
-        parts = (*parts, FAST, _hashed("\n".join(plan.changed)))
+        parts = (*parts, FAST)
     return hashlib.sha256("\0".join(parts).encode()).hexdigest()
 
 

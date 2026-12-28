@@ -14,6 +14,7 @@ from pathlib import Path
 import check_plan
 import unit_cache
 import unit_review
+import unit_role
 import unit_session
 import unit_wave
 from unit_agent import STALLED_EXIT, AgentRequest, Refusal, get_backend, stall_seconds
@@ -275,13 +276,17 @@ def _build_prompt(
     extra: str | None = None,
 ) -> Path:
     text = brief_path.read_text(encoding="utf-8")
-    guide = Path(unit_review.guides_path()) / "agentic-work-implementation.md"
+    name = unit_role.guide_of(brief_path, unit_dir.name)
+    guide = Path(unit_review.guides_path()) / name
     try:
         role = guide_text(str(guide))
     except InjectionError as error:
         raise RunError(str(error)) from error
+    if unit_role.is_plan_review(brief_path):
+        text = f"# Review of the plan in `{brief_path.resolve().parent}`\n\n{text}"
     text = _append_section(text, "\n---\n## Role\n" + role.rstrip("\n") + "\n")
-    text = _append_review_sections(text, unit_dir, has_gate, bridge)
+    text = _append_review_sections(
+        text, unit_dir, has_gate and name == unit_role.IMPLEMENTATION_GUIDE, bridge)
     if extra is not None:
         text = _append_section(text, extra)
     prompt_path = launch_dir / "brief.md"

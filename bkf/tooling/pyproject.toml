@@ -31,6 +31,7 @@ bkf = "bkf_cli:main"
 
 [tool.setuptools]
 py-modules = [
+    "publish_hint",
     "git_path",
     "agent_models",
     "bkf_models",
@@ -130,6 +131,7 @@ py-modules = [
     "unit_inject",
     "unit_launch",
     "unit_review",
+    "unit_role",
     "unit_receipt",
     "unit_wave",
     "unit_session",

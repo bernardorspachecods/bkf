@@ -20,12 +20,16 @@ RUN_LIFETIME_SECONDS = 24 * 60 * 60
 KEPT_HISTORY = 5000
 
 
+def age_of(moment: float) -> float | None:
+    age = time.time() - moment
+    return age if 0 <= age < PROOF_LIFETIME_SECONDS else None
+
+
 def _age(path: Path) -> float | None:
     try:
-        age = time.time() - path.stat().st_mtime
+        return age_of(path.stat().st_mtime)
     except OSError:
         return None
-    return age if 0 <= age < PROOF_LIFETIME_SECONDS else None
 
 
 def _drop_expired(folder: Path) -> None:
@@ -40,6 +44,14 @@ class Red:
     status: str
     log: Path
     age: float
+
+
+@dataclasses.dataclass(frozen=True)
+class Start:
+    identity: str
+    tree: str
+    at: float
+    proof: str
 
 
 @dataclasses.dataclass(frozen=True)
@@ -60,6 +72,7 @@ class Store:
         self.home = base / f"{Path(repo).name}-{digest}"
         self.proofs = self.home / "proofs"
         self.reds = self.home / "reds"
+        self.starts = self.home / "starts"
         self.runs = self.home / "runs"
         self.history = self.home / "history.jsonl"
 
@@ -69,13 +82,40 @@ class Store:
     def proof_machine(self, key: str) -> str:
         return (self.proofs / key).read_text(encoding="utf-8")
 
-    def prove(self, key: str, machine: str) -> None:
+    def prove(self, key: str, machine: str, at: float | None = None) -> None:
         self.proofs.mkdir(parents=True, exist_ok=True)
-        bkf_store.write_atomic(self.proofs / key, machine)
+        bkf_store.write_atomic(self.proofs / key, machine, modified=at)
         _drop_expired(self.proofs)
 
     def forget(self, key: str) -> None:
         (self.proofs / key).unlink(missing_ok=True)
+
+    def _start_path(self, root: Path, step: str) -> Path:
+        return self.starts / hashlib.sha256(f"{root}\0{step}".encode()).hexdigest()
+
+    def start(self, root: Path, step: str) -> Start | None:
+        try:
+            return Start(**json.loads(self._start_path(root, step).read_text(encoding="utf-8")))
+        except FileNotFoundError:
+            return None
+
+    def keep_start(self, root: Path, step: str, start: Start) -> None:
+        with bkf_store.locked(self.home):
+            self._write_start(root, step, start)
+
+    def replace_start(self, root: Path, step: str, read: Start | None, start: Start) -> None:
+        with bkf_store.locked(self.home):
+            if self.start(root, step) == read:
+                self._write_start(root, step, start)
+
+    def _write_start(self, root: Path, step: str, start: Start) -> None:
+        self.starts.mkdir(parents=True, exist_ok=True)
+        bkf_store.write_atomic(self._start_path(root, step), json.dumps(dataclasses.asdict(start)))
+        _drop_expired(self.starts)
+
+    def forget_start(self, root: Path, step: str) -> None:
+        with bkf_store.locked(self.home):
+            self._start_path(root, step).unlink(missing_ok=True)
 
     def red(self, key: str) -> Red | None:
         age = _age(self.reds / key)

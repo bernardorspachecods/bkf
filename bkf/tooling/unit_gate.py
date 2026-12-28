@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import check_plan
+import unit_role
 import unit_wave
 from unit_diffbase import snapshot_tree
 from unit_errors import RunError
@@ -180,6 +181,8 @@ def _base_tree(unit_dir):
 
 
 def unit_gate_commands(brief_path, checkout, unit_dir):
+    if unit_role.is_plan_review(brief_path):
+        return []
     return gate_commands_at_tree(brief_path, checkout, _base_tree(unit_dir), unit_dir)
 
 

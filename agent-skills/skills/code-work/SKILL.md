@@ -20,6 +20,10 @@ description: "Use whenever you write, fix, plan or review code: the rules for bu
 
 - **Every required behavior has a test, type check or script.** Reading code is not evidence. One test per rule, with the expected value taken from the requirement, asserting what the code's users observe.
 - **Prove each thing once,** where its result can still change something: another test, or another run, needs a risk you can name that nothing else covers.
+- **Tests do not pile up.** Speed is not the reason to delete one; having nothing left to catch is:
+  - A test goes when what it guards can no longer break: a migration Production already has, code that is gone. A rule still in force inside it moves first to a test of the code as it is now.
+  - A test of a file nobody may change, such as a published migration, can never fail: replace it with one that runs the current code.
+  - Prove a rule in the cheapest place that would catch it, and add a slower test only for what the cheaper one cannot see.
 - **A check must be able to fail:** break what it guards once and watch it fail. Never weaken one, nor silence a lint rule that catches real bugs. Its message says where, what is wrong and how to fix it.
 - **Prove the class and the join:** a test that finds every instance in the code, so that a new one is covered, and one that runs two real layers together, not each against a double.
 - **Tests stay fast,** because a slow suite makes every session on this machine wait, and every new test copies the setup it finds:

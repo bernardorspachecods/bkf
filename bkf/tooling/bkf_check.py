@@ -27,7 +27,7 @@ import prepare_record
 import session_prepare
 import unit_checkout
 from check_plan import Budgets, CheckError, Declaration, Plan, Step
-from check_store import KEPT_HISTORY, HeldLock, Store
+from check_store import KEPT_HISTORY, HeldLock, Start, Store
 from unit_errors import RunError
 from unit_gate import DELEGATED_VARIABLE, stop_group, tail_of, unit_sandbox_refusal
 
@@ -61,7 +61,6 @@ RUN_VARIABLES = (CHANGED_VARIABLE, LOCK_PLACE_VARIABLE, LOCK_VARIABLE, LOCK_PLAC
                  check_broker.QUICK_VARIABLE)
 PREPARE_VARIABLE = "BKF_PREPARE"
 START_OR_EXIT_CODE = ("bash", "-c", 'exec -- "$@"', "bash")
-CHANGED_FILE = "changed.txt"
 MODES = ("fast", "full", "ci", "all", "steps", "commit")
 CHECKS_MEASURED = 50
 QUICK_PASSES_READ = 20
@@ -209,7 +208,7 @@ def choose(plan: Plan, store: Store, args: argparse.Namespace,
             continue
         forced = args.all or args.again
         age = None if forced else store.proof_age(check_plan.key_of(plan, step))
-        if age is None and plan.fast:
+        if age is None and plan.fast and not forced:
             age = store.proof_age(check_plan.key_of(plan, step, fast=True))
         known = None if forced else store.red(check_plan.key_of(plan, step))
         if not (forced or args.ci) and step.name in plan.unchanged:
@@ -272,11 +271,14 @@ def _argv(plan: Plan, step: Step) -> tuple[list[str], Path]:
     return ["bash", "-c", command], plan.root / step.dir
 
 
-def _start(plan: Plan, turn: Turn, logs: Path, claim: Claim, changed: Path | None) -> Running:
+def _start(plan: Plan, turn: Turn, logs: Path, claim: Claim) -> Running:
     step = turn.step
     environ = {name: value for name, value in os.environ.items() if name not in RUN_VARIABLES}
-    if changed is not None and step.changed:
-        environ[CHANGED_VARIABLE] = str(changed)
+    changes = plan.changes.get(step.name)
+    if changes is not None:
+        listed = logs / f"{turn.number}.changed"
+        listed.write_text("".join(f"{path}\n" for path in changes.paths), encoding="utf-8", errors="surrogateescape")
+        environ[CHANGED_VARIABLE] = str(listed)
     environ.update(claim.env)
     environ[CORES_VARIABLE] = str(claim.cores)
     if claim.lock.place is not None:
@@ -334,14 +336,12 @@ def _stop_signals_held() -> Iterator[list[int]]:
 
 
 class Schedule:
-    def __init__(self, plan: Plan, steps: list[Step], store: Store, jobs: int, logs: Path, changed: Path | None,
-                 mode: str) -> None:
+    def __init__(self, plan: Plan, steps: list[Step], store: Store, jobs: int, logs: Path, mode: str) -> None:
         self.plan = plan
         self.mode = mode
         self.store = store
         self.jobs = jobs
         self.logs = logs
-        self.changed = changed
         history = store.past()
         quick = {step.name for step in steps if is_quick(history, step, plan.fast)}
         ordered = sorted(steps, key=lambda step: (step.name not in quick, not (step.slow or step.ci)))
@@ -449,7 +449,7 @@ class Schedule:
     def _send(self, turn: Turn, claim: Claim, grant: check_broker.Grant) -> None:
         turn.asks_there_at = NEVER
         claim.accept(grant)
-        claim.run = _start(self.plan, turn, self.logs, claim, self.changed)
+        claim.run = _start(self.plan, turn, self.logs, claim)
 
     def _follow_here(self, turn: Turn) -> None:
         claim = turn.here
@@ -478,7 +478,7 @@ class Schedule:
 
     def _start_here(self, turn: Turn, claim: Claim) -> None:
         self._leave_there(turn)
-        claim.run = _start(self.plan, turn, self.logs, claim, self.changed)
+        claim.run = _start(self.plan, turn, self.logs, claim)
 
     def _go_on_without_the_broker(self, failure: check_broker.Failure) -> None:
         if self.broker is not None:
@@ -566,12 +566,7 @@ def busy_seconds(intervals: Iterable[tuple[float, float]]) -> float:
 
 
 def run_steps(plan: Plan, steps: list[Step], store: Store, jobs: int, mode: str) -> list[Result]:
-    logs = store.new_run()
-    changed = None
-    if plan.fast:
-        changed = logs / CHANGED_FILE
-        changed.write_text("".join(f"{path}\n" for path in plan.changed), encoding="utf-8", errors="surrogateescape")
-    results = Schedule(plan, steps, store, jobs, logs, changed, mode).run()
+    results = Schedule(plan, steps, store, jobs, store.new_run(), mode).run()
     busy = busy_seconds((result.started, result.started + result.seconds) for result in results)
     store.record({"at": int(time.time()), "check": mode, "run_seconds": round(busy, 1),
                   "steps": [result.step.name for result in results]})
@@ -584,6 +579,20 @@ def _there_note(step: Step, what: str, log: Path) -> str:
     return f"{NOTE}{step.name} {what}.{said}\n      whole log: {log}"
 
 
+def _record_pass(plan: Plan, store: Store, step: Step, machine: str) -> None:
+    changes = plan.changes.get(step.name)
+    at = changes.since.at if changes and changes.since else time.time()
+    proof = check_plan.key_of(plan, step, fast=plan.fast)
+    store.prove(proof, machine, at)
+    if not step.changed:
+        return
+    start = Start(check_plan.start_identity(plan.root, step, plan.tools), plan.tree, at, proof)
+    if changes is None:
+        store.keep_start(plan.root, step.name, start)
+    else:
+        store.replace_start(plan.root, step.name, changes.read, start)
+
+
 def _settle(plan: Plan, store: Store, mode: str, result: Result) -> Result:
     content = check_plan.key_of(plan, result.step)
     if result.status == PASSED:
@@ -592,9 +601,12 @@ def _settle(plan: Plan, store: Store, mode: str, result: Result) -> Result:
         if edited:
             result = dataclasses.replace(result, status=EDITED, edited=edited)
         else:
-            store.prove(check_plan.key_of(plan, result.step, fast=plan.fast), result.machine or platform.node())
+            _record_pass(plan, store, result.step, result.machine or platform.node())
             store.forget_red(content)
     else:
+        changes = plan.changes.get(result.step.name)
+        if changes is None or changes.since is None:
+            store.forget_start(plan.root, result.step.name)
         for fast in (False, True):
             store.forget(check_plan.key_of(plan, result.step, fast=fast))
         merge_passes.drop_unsent(store, check_plan.content_key_of(plan, result.step))
@@ -655,7 +667,7 @@ def _report_failures(results: list[Result]) -> None:
 
 def check(root: Path, declaration: Declaration, args: argparse.Namespace, landing_on: str | None = None) -> int:
     store = _open_store(root)
-    plan = check_plan.build(root, declaration, landing_on, args.fast)
+    plan = check_plan.build(root, declaration, landing_on, args.fast, store, forced=args.again or args.all)
     chosen, notes, skipped, known = choose(plan, store, args, merge_passes.passed_at_a_merge(root) if args.ci else {})
     declares = any(not step.name.startswith(check_plan.OWN_PREFIX) for step in declaration.steps)
     if declares and plan.unclaimed and not (args.commit or args.ci or args.steps):

@@ -15,6 +15,8 @@ What the code of bkf does not say. The keys and their rules are in the readers a
 - A kind of `check.tests`: its `run` line runs every file it is given.
 - A kind of cases: with no case its `run` line runs the whole suite, the suite's runner refuses a name it does not know,
   and it limits its own workers.
+- A step with `changed`: the list in `BKF_CHANGED` starts at the step's last green, so its command runs every test it
+  cannot rule out for a listed file, and everything when it cannot tell.
 - A step with `lock_places` uses only the copy that `BKF_LOCK_PLACE` names.
 - `open`: a server's command picks its own port for each checkout and prints the URL in its ready line, so that two
   checkouts never share a fixed port.

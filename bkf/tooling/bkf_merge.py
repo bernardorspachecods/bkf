@@ -23,6 +23,7 @@ import bkf_help
 import bkf_store
 import merge_git
 import merge_store
+import publish_hint
 import session_tmux
 from bkf_store import StoreError
 from merge_store import MergeError
@@ -438,6 +439,7 @@ def cmd_land(args: argparse.Namespace, store: Path, environ: Mapping[str, str]) 
     import merge_passes
 
     merge_passes.landed(Path(ctx.worktree), ctx.target)
+    publish_hint.say_if_publishable(merge_git.main_checkout(Path(ctx.worktree)) or ctx.worktree)
     return code
 
 

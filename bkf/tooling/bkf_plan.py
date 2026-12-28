@@ -30,6 +30,7 @@ import bkf_models
 import bkf_settings
 import bkf_store
 import context_hook
+import unit_role
 from unit_wave import (WaveState, is_done, is_wave_unit, latest_round, open_units, step_ahead, unit_folders, unit_report,
                        unsettled_wave)
 
@@ -155,10 +156,11 @@ def _build_parsers() -> tuple[argparse.ArgumentParser, Mapping[str, argparse.Arg
     new.add_argument("name")
     approve = commands.add_parser(
         "approve", help="move a pending plan to running and hand it to a new coordinator session",
-        usage=f"{shape('approve')} [--model M] [--effort E] [--stay | --here]",
+        usage=f"{shape('approve')} [--model M] [--effort E] [--stay | --here] [--no-review WORDS]",
         description="Move the plan to the running root and open its coordinator in a new session, whose first "
                     "message says the plan is approved and to start with bkf plan status. Refused while the plan has "
-                    "no brief. This session closes unless --stay, which leaves the plan to the new one all the same. "
+                    f"no brief, or no report of a review launched on its {unit_role.PLAN_REVIEW_BRIEF}. "
+                    "This session closes unless --stay, which leaves the plan to the new one all the same. "
                     "With --here no session opens: this session coordinates the plan, for a "
                     "coordinator whose own brief already approved it.")
     _add_name(approve)
@@ -169,6 +171,8 @@ def _build_parsers() -> tuple[argparse.ArgumentParser, Mapping[str, argparse.Arg
     approve.add_argument("--stay", action="store_true", help="keep this session open; the new one still coordinates the plan")
     approve.add_argument("--here", action="store_true",
                          help="open no session: this session goes on coordinating the plan")
+    approve.add_argument("--no-review", metavar="WORDS",
+                         help="the user's words waiving the plan's review")
     handoff = commands.add_parser(
         "handoff", help="hand a running plan to a fresh coordinator session", usage="bkf plan handoff [NAME]",
         description="Open the next coordinator of a running plan in a new session, with the coordinator line of its "
@@ -340,11 +344,20 @@ def cmd_new(scope: Scope, name: str) -> str:
     _write_coordinator(scope, path)
     return (f"{path.resolve()}\n"
             f"next: write plan.md and the briefs, record each unit's level or model as bkf models says with "
-            f'bkf plan models {name} "lines", ask the user to approve the start checkpoint, '
-            f"then bkf plan approve {name}\n")
+            f'bkf plan models {name} "lines", have the plan reviewed by writing what to look at first in '
+            f"{path.resolve() / unit_role.PLAN_REVIEW_BRIEF} and running bkf unit launch claude on it, ask the user "
+            f"to approve the start checkpoint, then bkf plan approve {name}\n")
 
 
-def cmd_approve(scope: Scope, name: str) -> str:
+def review_first(name: str, plan: Path) -> str:
+    brief = plan / unit_role.PLAN_REVIEW_BRIEF
+    return (f"plan {name} was not reviewed, and every plan is before it runs: write in {brief} only what its "
+            f"reviewer should look at first in this plan, run bkf unit launch claude {brief} in a background call, "
+            "correct the briefs from its report, then approve again. Only the user waives it: "
+            '--no-review "<their words>"')
+
+
+def cmd_approve(scope: Scope, name: str, waiver: str | None = None) -> str:
     check_name(name)
     source = scope.folder("pending", name)
     target = scope.folder("running", name)
@@ -358,6 +371,11 @@ def cmd_approve(scope: Scope, name: str) -> str:
     for unit in unit_folders(source / "units"):
         if (unit / "worktree-checkout").exists():
             raise PlanError(f"unit {unit.name} has a worktree-checkout, so the plan cannot move")
+    waiver = " ".join((waiver or "").split())
+    if not unit_role.plan_reviewed(source):
+        if not waiver:
+            raise PlanError(review_first(name, source))
+        cmd_decide(scope, f"plan review waived by the user: {waiver}", name, None, [])
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(source), str(target))
     _write_coordinator(scope, target)
@@ -1040,7 +1058,7 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
             if not args.here:
                 check_briefed(scope, name)
                 chosen = capped_coordinator(name, approve_model(scope, name, args.model, args.effort), environ)
-            sys.stdout.write(cmd_approve(scope, name))
+            sys.stdout.write(cmd_approve(scope, name, args.no_review))
             sys.stdout.flush()
             if chosen is None:
                 print(f"this session coordinates plan {name}; start with bkf plan status {name}")
