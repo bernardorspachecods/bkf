@@ -60,7 +60,7 @@ RUN_VARIABLES = (CHANGED_VARIABLE, LOCK_PLACE_VARIABLE, LOCK_VARIABLE, LOCK_PLAC
 PREPARE_VARIABLE = "BKF_PREPARE"
 START_OR_EXIT_CODE = ("bash", "-c", 'exec -- "$@"', "bash")
 CHANGED_FILE = "changed.txt"
-MODES = ("fast", "full", "all", "steps", "commit")
+MODES = ("fast", "full", "ci", "all", "steps", "commit")
 CHECKS_MEASURED = 50
 QUICK_PASSES_READ = 20
 QUICK_LEAST_PASSES = 3
@@ -145,7 +145,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Run the checks this work needs: the steps of bkf.json whose inputs changed and that have not "
                     "already passed on the same content. Run it without options when the work is finished.",
         epilog="While you write a test, use bkf test FILE...; before a land run nothing, because bkf merge verify runs "
-               "this. A step declared ci runs only with --all or when named. If the check says the preparation of the "
+               "this. A step declared ci runs only with --ci, with --all or when named. If the check says the preparation of the "
                "folder failed, fix the cause and run bkf prepare or this check again before you rely on the result.",
     )
     parser.add_argument("steps", nargs="*", metavar="STEP", help="run only these steps")
@@ -154,7 +154,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--fast", action="store_true", help="leave the slow steps out, for a check in the middle of the work")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--commit", action="store_true", help="only the steps marked for the commit (the pre-commit hook runs it)")
-    mode.add_argument("--all", action="store_true", help="every step, whatever changed or already passed (CI and releases)")
+    mode.add_argument("--ci", action="store_true",
+                      help="every step that has not already passed here on the same content (CI of a push)")
+    mode.add_argument("--all", action="store_true", help="every step, whatever changed or already passed (releases)")
     parser.add_argument("--list", action="store_true", help="say what would run and why, and run nothing")
     parser.add_argument("--times", action="store_true", help="show how long steps and checks have taken in this repository, against its budgets")
     return parser
@@ -182,7 +184,7 @@ def ago(seconds: float) -> str:
 def mode_of(args: argparse.Namespace) -> str:
     if args.steps:
         return "steps"
-    return next((mode for mode in ("fast", "all", "commit") if getattr(args, mode)), "full")
+    return next((mode for mode in ("fast", "ci", "all", "commit") if getattr(args, mode)), "full")
 
 
 def is_crash(status: str) -> bool:
@@ -206,7 +208,7 @@ def choose(plan: Plan, store: Store, args: argparse.Namespace) -> tuple[list[Ste
         if age is None and plan.fast:
             age = store.proof_age(check_plan.key_of(plan, step, fast=True))
         known = None if forced else store.red(check_plan.key_of(plan, step))
-        if not forced and step.name in plan.unchanged:
+        if not (forced or args.ci) and step.name in plan.unchanged:
             notes.append(f"unchanged  {step.name}: same as {plan.unchanged[step.name]}")
         elif age is not None:
             notes.append(f"passed     {step.name}: on this content, {ago(age)}")
@@ -216,7 +218,7 @@ def choose(plan: Plan, store: Store, args: argparse.Namespace) -> tuple[list[Ste
             red.append(Result(step, known.status, 0, known.log, 0, machine=known.machine, remembered=known.age))
         elif args.fast and step.slow:
             notes.append(f"left out   {step.name}: slow, bkf check runs it")
-        elif step.ci and not (args.all or args.steps):
+        elif step.ci and not (args.ci or args.all or args.steps):
             notes.append(f"left out   {step.name}: CI runs it")
         elif check_plan.missing_program(step):
             notes.append(f"SKIPPED    {step.name}: {step.requires} is not installed")
@@ -335,7 +337,7 @@ class Schedule:
         self.changed = changed
         history = store.past()
         quick = {step.name for step in steps if is_quick(history, step, plan.fast)}
-        ordered = sorted(steps, key=lambda step: (step.name not in quick, not step.slow))
+        ordered = sorted(steps, key=lambda step: (step.name not in quick, not (step.slow or step.ci)))
         self.turns = [Turn(number, step, NEVER if step.name in quick or self._must_stay_here(step) else 0.0,
                            quick=step.name in quick)
                       for number, step in enumerate(ordered)]
@@ -648,7 +650,7 @@ def check(root: Path, declaration: Declaration, args: argparse.Namespace, landin
     plan = check_plan.build(root, declaration, landing_on, args.fast)
     chosen, notes, skipped, known = choose(plan, store, args)
     declares = any(not step.name.startswith(check_plan.OWN_PREFIX) for step in declaration.steps)
-    if declares and plan.unclaimed and not (args.commit or args.steps):
+    if declares and plan.unclaimed and not (args.commit or args.ci or args.steps):
         print(f"No step declares these changed files, so nothing counts as unchanged: {_some(plan.unclaimed)}. Add them to the inputs "
               "of the steps that read them, or to check.ignore in bkf.json when no step does.")
     for note in notes:
@@ -770,14 +772,14 @@ def main(argv: list[str] | None = None, directory: str | Path | None = None, lan
     if refusal:
         print(f"{refusal} Single steps are `.plan-porteiro/ponte bkf check STEP...`.", file=sys.stderr)
         return EXIT_REFUSED
-    if args.steps and (args.fast or args.commit or args.all):
-        print("bkf check: name steps, or pass --fast, --commit or --all, not both", file=sys.stderr)
+    if args.steps and (args.fast or args.commit or args.ci or args.all):
+        print("bkf check: name steps, or pass --fast, --commit, --ci or --all, not both", file=sys.stderr)
         return EXIT_REFUSED
     if args.again and not args.steps:
         print("bkf check: --again runs named steps once more, so name the steps, or pass --all for every step", file=sys.stderr)
         return EXIT_REFUSED
-    if args.fast and (args.commit or args.all):
-        print("bkf check: --fast runs some steps with less work, so it cannot be combined with --commit or --all", file=sys.stderr)
+    if args.fast and (args.commit or args.ci or args.all):
+        print("bkf check: --fast runs some steps with less work, so it cannot be combined with --commit, --ci or --all", file=sys.stderr)
         return EXIT_REFUSED
     for name in [name for name in os.environ if name.startswith("GIT_")]:
         del os.environ[name]
