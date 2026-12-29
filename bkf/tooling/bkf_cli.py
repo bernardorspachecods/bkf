@@ -30,7 +30,7 @@ OFF_SECTIONS = {
 
 PASSTHROUGH = frozenset({"hand"})
 
-RUN_BY_A_PERSON = ("context", "hand", "release", "vault")
+RUN_BY_A_PERSON = ("context", "hand", "vault")
 
 COMMANDS = {
     "insights": (
@@ -85,7 +85,7 @@ COMMANDS = {
     ),
     "release": (
         "bkf_release",
-        "sign and push the release tag of an environment, from your own terminal",
+        "a person signs releases in a terminal; agents run 'ENV status' and see summaries",
         "install and repository setup",
     ),
     "prod": (

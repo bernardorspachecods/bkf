@@ -31,6 +31,23 @@ What the code of bkf does not say. The keys and their rules are in the readers a
 - A step's `rung` is the lowest where it can still change the outcome.
 - A flow's `covers` names all the code it tests: a change to a path left out waits for the step's rung.
 
+## Operations
+
+An operation's command runs from `main` over what an older commit published, ends in the same place when run twice, and
+succeeds only when the environment serves what it should.
+
+A rollback's command restores what `BKF_RELEASE_TO` published, refuses by itself when that code cannot run on the data as
+it is now, and leaves the repository's own records saying what is now served.
+
+The workflow of an environment with operations holds no job that asks for green CI, because an operation must run while
+CI is red; `release.yml` asks for it itself where it applies.
+
+A private repository keeps GitHub's workflow runs 400 days (settings, Actions; 90 is the default, and the most a public
+one may set), because they prove which releases succeeded.
+
+A repository that declares `hotfix` runs `ci.yml` on a push to `hotfix/**` too. Its `refuses` is for what a hotfix
+cannot undo once published, such as migrations.
+
 ## Vault section
 
 Make one folder for each different set of releases that reads it, and no more: each is one more secret that Google
@@ -67,9 +84,11 @@ Every workflow that releases or rotates the same environment of the section sets
 concurrency:
   group: vault-<environment of the section>
   cancel-in-progress: false
+  queue: max
 ```
 
-GitHub keeps one run waiting in a group and cancels it when another arrives, so sign the next only when none waits.
+Without `queue: max`, GitHub keeps one run waiting in a group and cancels it when another arrives; with it, up to 100
+wait. It cannot be combined with `cancel-in-progress: true`.
 
 ## Weekly report of the vault
 

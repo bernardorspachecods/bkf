@@ -106,11 +106,15 @@ jobs:
           fi
 
           ref="$GITHUB_REF"
-          if [[ ! "$ref" =~ ^refs/tags/release/([A-Za-z0-9_-]+)/([0-9]{8}T[0-9]{6}Z)$ ]]; then
-            fail "the ref '$ref' is not a tag refs/tags/release/<environment>/<stamp>" "create the tag with bkf release, as release/<environment>/YYYYMMDDTHHMMSSZ"
+          if [[ ! "$ref" =~ ^refs/tags/release/([A-Za-z0-9_-]+)/([0-9]{8}T[0-9]{6}Z)(-([a-z][a-z0-9]*(-[a-z0-9]+)*))?$ ]]; then
+            fail "the ref '$ref' is not a tag refs/tags/release/<environment>/<stamp>[-<operation>]" "create the tag with bkf release, as release/<environment>/YYYYMMDDTHHMMSSZ, with -<operation> for an operation"
           fi
           environment="${BASH_REMATCH[1]}"
           stamp="${BASH_REMATCH[2]}"
+          operation="${BASH_REMATCH[4]:-release}"
+          if [[ -n "${BASH_REMATCH[3]}" && ( "$operation" == "release" || "$operation" == "status" ) ]]; then
+            fail "'$operation' is not an operation" "create the tag with bkf release"
+          fi
 
           if [[ "$RUN_ATTEMPT" != "1" ]]; then
             fail "this is attempt $RUN_ATTEMPT of the run; only the first attempt may release secrets" "create a new tag with bkf release instead of rerunning"
@@ -156,24 +160,43 @@ jobs:
           if ! git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then
             fail "this checkout has no origin/main" "check out with fetch-depth: 0"
           fi
-          if ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+          # A hotfix is the one tag outside main: further down, its bkf.base stands for this check.
+          if [[ "$operation" != "hotfix" ]] && ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
             fail "the tagged commit is not on main" "land the commit on main before creating the tag"
           fi
 
           git show "$commit:bkf.json" > "$RUNNER_TEMP/bkf.json" \
             || fail "the tagged commit has no bkf.json" "add a bkf.json with release.version and release.environments.$environment.run"
-          if ! jq -e '.release.version == 1 or .release.version == 2' "$RUNNER_TEMP/bkf.json" >/dev/null; then
-            fail "bkf.json does not have release.version 1 or 2" "set release.version to 1, or to 2 to use after"
+          if ! jq -e '.release.version == 1 or .release.version == 2 or .release.version == 3' "$RUNNER_TEMP/bkf.json" >/dev/null; then
+            fail "bkf.json does not have release.version 1, 2 or 3" "set release.version to 1, to 2 to use after, or to 3 to use operations"
           fi
           version=$(jq -r '.release.version' "$RUNNER_TEMP/bkf.json")
-          if ! jq -e --arg environment "$environment" '.release.environments[$environment].run | type == "string" and length > 0' "$RUNNER_TEMP/bkf.json" >/dev/null; then
-            fail "bkf.json has no release.environments.$environment.run" "declare the release command of that environment in bkf.json, or use one that exists"
+          if [[ "$operation" == "release" || "$operation" == "hotfix" ]]; then
+            if ! jq -e --arg environment "$environment" '.release.environments[$environment].run | type == "string" and length > 0' "$RUNNER_TEMP/bkf.json" >/dev/null; then
+              fail "bkf.json has no release.environments.$environment.run" "declare the release command of that environment in bkf.json, or use one that exists"
+            fi
+          else
+            if [[ "$version" != "3" ]]; then
+              fail "an operation needs release.version 3" "set release.version to 3 in bkf.json and create a new tag with bkf release"
+            fi
+            if ! jq -e --arg environment "$environment" --arg operation "$operation" '.release.environments[$environment].operations[$operation].run | type == "string" and length > 0' "$RUNNER_TEMP/bkf.json" >/dev/null; then
+              fail "bkf.json has no release.environments.$environment.operations.$operation.run" "declare that operation in bkf.json, or run one that exists"
+            fi
+          fi
+
+          # What a hotfix may do is read from main, which its branch cannot change.
+          if [[ "$operation" == "hotfix" ]]; then
+            git show refs/remotes/origin/main:bkf.json > "$RUNNER_TEMP/main-bkf.json" \
+              || fail "main has no bkf.json" "declare environments.$environment.operations.hotfix in bkf.json on main"
+            if ! jq -e --arg environment "$environment" '.release.version == 3 and (.release.environments[$environment].operations.hotfix.refuses | type) == "array"' "$RUNNER_TEMP/main-bkf.json" >/dev/null; then
+              fail "bkf.json on main does not declare release.environments.$environment.operations.hotfix" "declare it on main with release.version 3 and create a new tag with bkf release"
+            fi
           fi
 
           # after names the environment this one is promoted from; only the released environment's entry is read.
           after=""
-          if jq -e --arg environment "$environment" '.release.environments[$environment] | has("after")' "$RUNNER_TEMP/bkf.json" >/dev/null; then
-            if [[ "$version" != "2" ]]; then
+          if [[ "$operation" == "release" ]] && jq -e --arg environment "$environment" '.release.environments[$environment] | has("after")' "$RUNNER_TEMP/bkf.json" >/dev/null; then
+            if [[ "$version" == "1" ]]; then
               fail "release.environments.$environment.after needs release.version 2" "set release.version to 2"
             fi
             if ! jq -e --arg environment "$environment" '
@@ -186,7 +209,7 @@ jobs:
             after=$(jq -r --arg environment "$environment" '.release.environments[$environment].after' "$RUNNER_TEMP/bkf.json")
           fi
 
-          # A signed release tag of the environment this one is promoted from, as the tag check above demands of the ref:
+          # A signed release tag of the environment this one is promoted from, or that a rollback names, as the tag check above demands of the ref:
           # a tag object named after its own ref that verifies with the listed signers.
           valid_release() {
             [[ "$(git cat-file -t "$1" 2>/dev/null)" == "tag" ]] || return 1
@@ -211,6 +234,7 @@ jobs:
 
           WORKFLOW = "bernardorspachecods/bkf/.github/workflows/release.yml@"
           CI = "ci.yml"
+          COMMAND_STEP = "Run the release command"
           MAIN = "main"
           PER_PAGE = 100
           MAX_PAGES = 10
@@ -222,7 +246,7 @@ jobs:
           SHA = re.compile(r"[0-9a-fA-F]{40}")
           REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
           USAGE = ("usage: release_runs.py release <owner/name> <commit> <pin> <tag> [<tag>...] (tags newest first)"
-                   " or release_runs.py ci <owner/name> <commit>")
+                   " or release_runs.py ci|ci-any <owner/name> <commit>")
 
 
           class FetchError(Exception):
@@ -237,6 +261,22 @@ jobs:
           @dataclasses.dataclass(frozen=True)
           class Rejected:
               reasons: tuple[str, ...]
+
+
+          class Untouched(Rejected):
+              pass
+
+
+          class Changed(Rejected):
+              pass
+
+
+          class Pending(Rejected):
+              pass
+
+
+          class Unlisted(Rejected):
+              pass
 
 
           @dataclasses.dataclass(frozen=True)
@@ -291,7 +331,7 @@ jobs:
               return ids
 
 
-          def _check_run(fetch: Fetch, repository: str, tag: str, commit: str, pin: str, run_id: int) -> Succeeded | str:
+          def _check_run(fetch: Fetch, repository: str, tag: str, commit: str, pin: str, run_id: int) -> Succeeded | Rejected:
               path = f"repos/{repository}/actions/runs/{run_id}/attempts/1"
               attempt = fetch(path)
 
@@ -303,14 +343,24 @@ jobs:
               for key, wanted in expected:
                   actual = read(key, type(wanted), type(None))
                   if actual != wanted:
-                      return (
+                      return Unlisted((
                           f"{label} has {key} {actual!r} where the first attempt of the push of {tag} at {commit}"
-                          f" has {wanted!r}, so it is not that push; ignore it, and if no other run succeeded, release again"
-                      )
+                          f" has {wanted!r}, so it is not that push; ignore it, and if no other run succeeded, release again",
+                      ))
               status = read("status", str)
               if status != "completed":
-                  return f"{label} is still {status}: wait for it to finish, then check again"
-              conclusion = read("conclusion", str)
+                  return Pending((f"{label} is still {status}: wait for it to finish, then check again",))
+              reason = _run_problem(fetch, path, attempt, label, pin)
+              jobs = _jobs(fetch, f"{path}/jobs?")
+              reason = reason or _jobs_problem(jobs, label)
+              if reason is None:
+                  return Succeeded(read("html_url", str))
+              kind = Untouched if all(_before_the_command(job) for name, _, job in jobs if _of_bkf(name)) else Changed
+              return kind((reason,))
+
+
+          def _run_problem(fetch: Fetch, path: str, attempt: object, label: str, pin: str) -> str | None:
+              conclusion = _field(attempt, "conclusion", (str,), path, "")
               if conclusion == "startup_failure":
                   return (
                       f"{label} did not start (startup_failure): the job that calls bkf's release.yml must grant"
@@ -334,23 +384,44 @@ jobs:
                           f"{label} calls bkf's release.yml at {sha}, not at the pinned {pin}: every environment's workflow"
                           f" must pin the same bkf commit; pin {pin} and release again"
                       )
-              return _check_jobs(fetch, f"{path}/jobs?", label) or Succeeded(read("html_url", str))
+              return None
 
 
-          def _check_jobs(fetch: Fetch, prefix: str, label: str) -> str | None:
-              jobs: list[tuple[str, str | None]] = []
+          def _jobs(fetch: Fetch, prefix: str) -> list[tuple[str, str | None, object]]:
+              jobs = []
               for path, index, job in _pages(fetch, prefix, "jobs", "jobs in this run"):
                   where = f"jobs[{index}]."
-                  jobs.append((_field(job, "name", (str,), path, where), _field(job, "conclusion", (str, type(None)), path, where)))
+                  name = _field(job, "name", (str,), path, where)
+                  jobs.append((name, _field(job, "conclusion", (str, type(None)), path, where), job))
+              return jobs
+
+
+          def _of_bkf(name: str) -> bool:
+              return name.endswith(" / release")
+
+
+          def _before_the_command(job: dict) -> bool:
+              if job.get("conclusion") == "skipped":
+                  return True
+              steps = job.get("steps")
+              if not isinstance(steps, list):
+                  return False
+              if not steps:
+                  return job.get("status") == "completed"
+              return any(isinstance(step, dict) and step.get("name") == COMMAND_STEP and step.get("conclusion") == "skipped"
+                         for step in steps)
+
+
+          def _jobs_problem(jobs: list[tuple[str, str | None, object]], label: str) -> str | None:
               if not jobs:
                   return f"{label} has no jobs: the environment's workflow must hold the job that calls bkf's release.yml; fix it and release again"
-              failed = [f"{name!r} ({conclusion or 'no conclusion'})" for name, conclusion in jobs if conclusion != "success"]
+              failed = [f"{name!r} ({conclusion or 'no conclusion'})" for name, conclusion, _ in jobs if conclusion != "success"]
               if failed:
                   return (
                       f"{label} has jobs that did not succeed: {', '.join(failed)}; the environment's workflow must hold only"
                       " the job that calls bkf, conditional jobs going to a workflow of their own; fix it and release again"
                   )
-              if not any(name.endswith(" / release") for name, _ in jobs):
+              if not any(_of_bkf(name) for name, _, _ in jobs):
                   return (
                       f"{label} has no job of bkf's release workflow (no job name ends with ' / release'): the environment's"
                       " workflow must call bkf's release.yml; fix it and release again"
@@ -362,18 +433,20 @@ jobs:
               try:
                   run_ids = _run_ids(fetch, repository, tag, commit)
                   if not run_ids:
-                      return Rejected((
+                      return Unlisted((
                           f"GitHub lists no push run of {tag} at {commit}: it may not be listed yet (wait a minute and check"
                           " again), the environment's workflow may not trigger on that tag, Actions may be disabled, the commit"
                           " message may skip CI, or the run may have expired; fix the cause and release again",
                       ))
-                  reasons: list[str] = []
+                  rejected: list[Rejected] = []
                   for run_id in run_ids:
                       outcome = _check_run(fetch, repository, tag, commit, pin, run_id)
                       if isinstance(outcome, Succeeded):
                           return outcome
-                      reasons.append(outcome)
-                  return Rejected(tuple(reasons))
+                      rejected.append(outcome)
+                  kinds = {type(outcome) for outcome in rejected}
+                  kind = next((kind for kind in (Pending, Changed, Untouched) if kind in kinds), Unlisted)
+                  return kind(tuple(reason for outcome in rejected for reason in outcome.reasons))
               except (FetchError, _Unanswered) as error:
                   return Unknown(str(error))
 
@@ -394,9 +467,12 @@ jobs:
               return Rejected(tuple(reasons))
 
 
-          def ci_passed(fetch: Fetch, repository: str, commit: str) -> Succeeded | Rejected | Unknown:
-              prefix = f"repos/{repository}/actions/workflows/{CI}/runs?head_sha={commit}&event=push&branch={MAIN}&"
-              expected = {"head_sha": commit, "event": "push", "head_branch": MAIN}
+          def ci_passed(fetch: Fetch, repository: str, commit: str, branch: str | None = MAIN) -> Succeeded | Rejected | Unknown:
+              of_branch = f"branch={branch}&" if branch else ""
+              prefix = f"repos/{repository}/actions/workflows/{CI}/runs?head_sha={commit}&event=push&{of_branch}"
+              expected = {"head_sha": commit, "event": "push", **({"head_branch": branch} if branch else {})}
+              on = f" on {branch}" if branch else ""
+              pushes = f"push to {branch}" if branch else "push of this branch"
               reasons: list[str] = []
               try:
                   for path, index, run in _pages(fetch, prefix, "workflow_runs", f"push runs of {CI} at this commit"):
@@ -415,8 +491,8 @@ jobs:
               except (FetchError, _Unanswered) as error:
                   return Unknown(str(error))
               return Rejected(tuple(reasons) or (
-                  f"GitHub lists no push run of {CI} on {MAIN} at {commit}: it may not be listed yet (wait a minute), {CI} may not"
-                  f" run on every push to {MAIN}, or the commit message may skip CI",
+                  f"GitHub lists no push run of {CI}{on} at {commit}: it may not be listed yet (wait a minute), {CI} may not"
+                  f" run on every {pushes}, or the commit message may skip CI",
               ))
 
 
@@ -489,7 +565,7 @@ jobs:
 
 
           def main(argv: Sequence[str], environ: Mapping[str, str]) -> int:
-              of_ci = len(argv) == 3 and argv[0] == "ci"
+              of_ci = len(argv) == 3 and argv[0] in ("ci", "ci-any")
               if not of_ci and (len(argv) < 5 or argv[0] != "release"):
                   print(USAGE, file=sys.stderr)
                   return 2
@@ -509,7 +585,10 @@ jobs:
                   print("GITHUB_TOKEN is not set: pass the job's github.token as GITHUB_TOKEN and run again", file=sys.stderr)
                   return 2
               fetch = bounded(http_fetch(environ.get("GITHUB_API_URL") or DEFAULT_API, token), BOUND_SECONDS)
-              result = ci_passed(fetch, repository, commit) if of_ci else first_success(fetch, repository, commit, pins[0], tags)
+              if of_ci:
+                  result = ci_passed(fetch, repository, commit, MAIN if argv[0] == "ci" else None)
+              else:
+                  result = first_success(fetch, repository, commit, pins[0], tags)
               if isinstance(result, Unknown):
                   print(result.cause, file=sys.stderr)
                   return 2
@@ -536,7 +615,7 @@ jobs:
             candidates=()
             releases=$(git for-each-ref --sort=-refname --format='%(refname)' "refs/tags/release/$after/")
             while IFS= read -r release; do
-              [[ -n "$release" ]] || continue
+              [[ "$release" =~ ^refs/tags/release/[^/]+/[0-9]{8}T[0-9]{6}Z$ ]] || continue
               peeled=$(git rev-parse -q --verify "$release^{commit}") || continue
               [[ "$peeled" == "$commit" ]] || continue
               if valid_release "$release"; then
@@ -573,6 +652,9 @@ jobs:
               elif any($entries[] | .releases | objects; has($environment)) then "release"
               else "" end
           ' "$RUNNER_TEMP/bkf.json")
+          if [[ "$named" == "rotation" && "$operation" != "release" ]]; then
+            fail "$environment is a rotation of the vault, which has no operations" "run the operation on a release environment"
+          fi
           if [[ "$named" == "rotation" && "$SYSTEM" != "Linux-X64" ]]; then
             fail "$environment is a rotation of the vault, which runs only on Linux-X64, not on $SYSTEM" "leave runner out of its workflow, for ubuntu-latest"
           elif [[ "$named" == "rotation" && -n "$IDENTITY_ID$PROJECT_ID" && ( -z "$IDENTITY_ID" || -z "$PROJECT_ID" ) ]]; then
@@ -583,18 +665,31 @@ jobs:
             fail "nothing says where the secrets of $environment are" "name $environment in the vault section of bkf.json, under releases with the folders it reads, or pass both identity-id and project-id to read them from Infisical"
           fi
 
-          # A rotation publishes no code, and must be able to replace a leaked value while CI is red.
-          if [[ "$named" != "rotation" ]]; then
-            if git cat-file -e "$commit:.github/workflows/ci.yml" 2>/dev/null; then
+          # A rotation and a declared operation publish no new code, and must work while CI is red. Whether CI is required is
+          # read from the tagged commit, or for a hotfix from main.
+          if [[ "$named" != "rotation" && ( "$operation" == "release" || "$operation" == "hotfix" ) ]]; then
+            ci_of="$commit"
+            ci_declaration="$RUNNER_TEMP/bkf.json"
+            ci_rule=ci
+            ci_where="on main"
+            ci_required_by="bkf.json declares ci"
+            if [[ "$operation" == "hotfix" ]]; then
+              ci_of=refs/remotes/origin/main
+              ci_declaration="$RUNNER_TEMP/main-bkf.json"
+              ci_rule=ci-any
+              ci_where="on a push of a branch"
+              ci_required_by="CI is required on main"
+            fi
+            if git cat-file -e "$ci_of:.github/workflows/ci.yml" 2>/dev/null || jq -e '.ci | objects | has("off") | not' "$ci_declaration" >/dev/null; then
+              git cat-file -e "$commit:.github/workflows/ci.yml" 2>/dev/null \
+                || fail "$ci_required_by, but the tagged commit has no .github/workflows/ci.yml to prove green" "name the workflow that runs on every push to main ci.yml, and for a hotfix keep it in the branch"
               ci=0
-              python3 -I "$RUNNER_TEMP/release_runs.py" ci "$GITHUB_REPOSITORY" "$commit" || ci=$?
+              python3 -I "$RUNNER_TEMP/release_runs.py" "$ci_rule" "$GITHUB_REPOSITORY" "$commit" || ci=$?
               case "$ci" in
                 0) ;;
-                1) fail "CI is not green on main at $commit" "do what the reason above says, then create a new tag with bkf release" ;;
+                1) fail "CI is not green $ci_where at $commit" "do what the reason above says, then create a new tag with bkf release" ;;
                 *) fail "GitHub's CI runs could not be read" "check that the job calling release.yml grants actions: read, then create a new tag with bkf release once GitHub answers" ;;
               esac
-            elif jq -e '.ci | objects | has("off") | not' "$RUNNER_TEMP/bkf.json" >/dev/null; then
-              fail "bkf.json declares ci, but the tagged commit has no .github/workflows/ci.yml to prove green" "name the workflow that runs on every push to main ci.yml"
             fi
           fi
 
@@ -640,9 +735,41 @@ jobs:
           }
           params=()
           param_keys=()
+          reasons=()
+          from_tags=()
+          to_tags=()
+          bases=()
           body=$(git for-each-ref --format='%(contents:body)' "$ref")
           while IFS= read -r line; do
             if [[ -z "$line" ]]; then
+              continue
+            fi
+            if [[ "${line%%=*}" == "bkf.base" && "$line" == *=* && "$operation" == "hotfix" ]]; then
+              if (( ${#bases[@]} > 0 )); then
+                fail "the tag gives bkf.base twice" "create the tag with bkf release"
+              fi
+              bases+=("${line#*=}")
+              continue
+            fi
+            if [[ "${line%%=*}" == bkf.* && "$line" == *=* ]]; then
+              if [[ "$operation" == "rollback" && ( "${line%%=*}" == "bkf.from" || "${line%%=*}" == "bkf.to" ) ]]; then
+                if [[ "${line%%=*}" == "bkf.from" ]]; then
+                  from_tags+=("${line#*=}")
+                else
+                  to_tags+=("${line#*=}")
+                fi
+                continue
+              fi
+              if [[ "${line%%=*}" != "bkf.reason" || "$operation" == "release" ]]; then
+                fail "the tag of $operation has '${line%%=*}', which it does not take" "create the tag with bkf release"
+              fi
+              if (( ${#reasons[@]} > 0 )); then
+                fail "the tag gives bkf.reason twice" "create the tag with bkf release"
+              fi
+              if ! python3 -I -c 'import sys; reason = sys.argv[1]; sys.exit(not (0 < len(reason) <= 500 and reason.isprintable()))' "${line#*=}"; then
+                fail "the reason is not one line of printable text of 1 to 500 characters" "create the tag with bkf release"
+              fi
+              reasons+=("${line#*=}")
               continue
             fi
             if (( ${#params[@]} >= 20 )); then
@@ -667,6 +794,44 @@ jobs:
             param_keys+=("$key")
             params+=("$line")
           done <<<"$body"
+          # In place of "on main": the hotfix starts at a commit that a signed release or hotfix of this environment holds.
+          if [[ "$operation" == "hotfix" ]]; then
+            if (( ${#bases[@]} == 0 )); then
+              fail "the tag of a hotfix has no bkf.base" "create the tag with bkf release"
+            fi
+            base="${bases[0]}"
+            if [[ ! "$base" =~ ^release/$environment/[0-9]{8}T[0-9]{6}Z(-hotfix)?$ ]] || ! valid_release "refs/tags/$base"; then
+              fail "bkf.base '$base' is not a signed release or hotfix tag of $environment" "create the tag with bkf release $environment hotfix"
+            fi
+            if ! git merge-base --is-ancestor "refs/tags/$base^{commit}" "$commit"; then
+              fail "the tagged commit does not descend from $base" "start the hotfix branch at the commit $environment runs"
+            fi
+          fi
+          if [[ "$operation" != "release" ]]; then
+            if (( ${#reasons[@]} == 0 )); then
+              fail "the tag of $operation has no bkf.reason" "create the tag with bkf release, which asks why"
+            fi
+            echo "release: $operation, because: ${reasons[0]}"
+          fi
+          # The commit of the release or hotfix tag that a fact of a rollback names. GitHub is not asked about it again.
+          named_commit() {
+            local fact="$1" count=$(( $# - 1 ))
+            shift
+            if (( count != 1 )); then
+              fail "the tag of $operation gives $fact $count times, not once" "create the tag with bkf release"
+            fi
+            if [[ ! "$1" =~ ^release/$environment/[0-9]{8}T[0-9]{6}Z(-hotfix)?$ ]] || ! valid_release "refs/tags/$1"; then
+              fail "$fact names '$1', which is not a signed release or hotfix tag of $environment" "create the tag with bkf release"
+            fi
+            git rev-parse --verify "refs/tags/$1^{commit}"
+          }
+          from=""
+          to=""
+          if [[ "$operation" == "rollback" ]]; then
+            from=$(named_commit bkf.from ${from_tags[@]+"${from_tags[@]}"})
+            to=$(named_commit bkf.to ${to_tags[@]+"${to_tags[@]}"})
+            echo "release: from $from to $to"
+          fi
           : > "$RUNNER_TEMP/release-params"
           for line in ${params[@]+"${params[@]}"}; do
             echo "release: parameter $line"
@@ -675,8 +840,11 @@ jobs:
 
           echo "environment=$environment" >> "$GITHUB_OUTPUT"
           echo "infisical-environment=$infisical_environment" >> "$GITHUB_OUTPUT"
-          echo "tag=release/$environment/$stamp" >> "$GITHUB_OUTPUT"
+          echo "operation=$operation" >> "$GITHUB_OUTPUT"
+          echo "tag=${ref#refs/tags/}" >> "$GITHUB_OUTPUT"
           echo "promoted-from=$promoted" >> "$GITHUB_OUTPUT"
+          echo "from=$from" >> "$GITHUB_OUTPUT"
+          echo "to=$to" >> "$GITHUB_OUTPUT"
           echo "vault=$named" >> "$GITHUB_OUTPUT"
           if [[ -n "$named" && -z "$IDENTITY_ID" ]]; then
             folders=()
@@ -766,15 +934,21 @@ jobs:
           env-slug: ${{ steps.check.outputs.infisical-environment }}
           secret-path: ${{ steps.check.outputs.path-5 }}
           export-type: env
-      - env:
+      - name: Run the release command
+        env:
           ENVIRONMENT: ${{ steps.check.outputs.environment }}
+          BKF_RELEASE_OPERATION: ${{ steps.check.outputs.operation }}
           BKF_RELEASE_PROMOTED_FROM: ${{ steps.check.outputs.promoted-from }}
+          BKF_RELEASE_FROM: ${{ steps.check.outputs.from }}
+          BKF_RELEASE_TO: ${{ steps.check.outputs.to }}
           BKF_VAULT_CI: ${{ steps.vault-code.outputs.program }}
           BKF_VAULT_AGE: ${{ steps.age.outputs.program }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          command=$(jq -er --arg environment "$ENVIRONMENT" '.release.environments[$environment].run' bkf.json)
+          command=$(jq -er --arg environment "$ENVIRONMENT" --arg operation "$BKF_RELEASE_OPERATION" '
+            .release.environments[$environment] | if $operation == "release" or $operation == "hotfix" then .run else .operations[$operation].run end
+          ' bkf.json)
           # Each parameter of the signed tag becomes BKF_PARAM_<KEY>; the prefix keeps a tag from setting any other variable.
           words=()
           while IFS= read -r line; do
