@@ -11,11 +11,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+import bkf_check
 import bkf_common
+import check_plan
+import check_store
 import merge_git
 import release_runs
 import vault_section
 import vault_store
+from unit_errors import RunError
 
 EXIT_OK = 0
 EXIT_DECLINED = 1
@@ -385,6 +389,25 @@ def _history(root: Path, environment: str) -> History:
     return History(tags[0], None, tuple(rejected))
 
 
+def _is_rotation(root: Path, commit: str, environment: str) -> bool:
+    try:
+        vault = vault_section.parse(json.loads(_output(root, "show", f"{commit}:{bkf_common.DECLARATION_NAME}")))
+    except vault_section.SectionError as error:
+        raise ReleaseError(f"{error}; commit it on {TARGET}, push it and run this again") from None
+    return vault is not None and any(entry.rotation == environment for entry in vault.environments.values())
+
+
+def _require_release_rung(root: Path, short: str) -> None:
+    try:
+        missing = bkf_check.without_a_pass(root, check_plan.Rung.RELEASE)
+    except (check_plan.CheckError, RunError) as error:
+        raise ReleaseError(f"the steps of the release rung cannot be read: {error}") from None
+    if missing:
+        hours = check_store.PROOF_LIFETIME_SECONDS // 3600
+        raise ReleaseError(f"these steps of the release rung have no pass on the content of HEAD {short} from the last {hours} "
+                           f"hours: {', '.join(missing)}. Run `bkf check --release`, then run this again")
+
+
 def _refusals(root: Path, environment: str) -> tuple[list[str], str | None, str | None]:
     problems: list[str] = []
     branch = merge_git.branch_of(root)
@@ -464,6 +487,8 @@ def _plan(root: Path, environment: str, run: str, after: str | None) -> Plan:
     commit = _output(root, "rev-parse", "HEAD")
     short = _output(root, "rev-parse", "--short", "HEAD")
     promoted = _promotion(root, after, commit, short) if after is not None else None
+    if promoted is None and not _is_rotation(root, commit, environment):
+        _require_release_rung(root, short)
     history = _history(root, environment)
     return Plan(
         environment=environment,

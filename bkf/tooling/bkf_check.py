@@ -189,6 +189,21 @@ def own_steps() -> tuple[Step, ...]:
     )
 
 
+def _declared(root: Path) -> Declaration:
+    declaration = check_plan.declared(root) or Declaration(())
+    return dataclasses.replace(declaration, steps=(*declaration.steps, *own_steps()))
+
+
+def without_a_pass(root: Path, rung: Rung) -> list[str]:
+    declaration = _declared(root)
+    steps = [step for step in declaration.steps if step.rung == rung]
+    if not steps:
+        return []
+    plan = check_plan.build(root, declaration)
+    store = Store(bkf_store.repo_identity(root))
+    return [step.name for step in steps if store.proof_age(check_plan.key_of(plan, step)) is None]
+
+
 def default_jobs() -> int:
     return max(2, min(MOST_JOBS, (os.cpu_count() or 2) // 2))
 
@@ -983,8 +998,7 @@ def main(argv: list[str] | None = None, directory: str | Path | None = None, lan
     root = Path(top).resolve()
     previous = {number: signal.signal(number, _interrupted) for number in STOP_SIGNALS}
     try:
-        declaration = check_plan.declared(root) or Declaration(())
-        declaration = dataclasses.replace(declaration, steps=(*declaration.steps, *own_steps()))
+        declaration = _declared(root)
         unknown = _unknown_names(declaration, args.steps)
         if unknown is not None:
             print(f"bkf check: {unknown}", file=sys.stderr)

@@ -194,25 +194,8 @@ jobs:
             git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$signers" verify-tag "$1" 2>/dev/null
           }
 
-          # after holds only if GitHub's run history shows a successful run of one of those tags at this commit (rule R,
-          # bkf/tooling/release_runs.py, embedded below byte for byte).
-          promoted=""
-          if [[ -n "$after" ]]; then
-            candidates=()
-            releases=$(git for-each-ref --sort=-refname --format='%(refname)' "refs/tags/release/$after/")
-            while IFS= read -r release; do
-              [[ -n "$release" ]] || continue
-              peeled=$(git rev-parse -q --verify "$release^{commit}") || continue
-              [[ "$peeled" == "$commit" ]] || continue
-              if valid_release "$release"; then
-                candidates+=("${release#refs/tags/}")
-              fi
-            done <<<"$releases"
-            if (( ${#candidates[@]} == 0 )); then
-              fail "commit $commit has no signed release to $after" "release it to $after with bkf release $after, wait for that run to pass, then release this environment again"
-            fi
-            rule=0
-            python3 -I - "$GITHUB_REPOSITORY" "$commit" "$WORKFLOW_SHA" "${candidates[@]}" <<'RULE' >"$RUNNER_TEMP/promoted" || rule=$?
+          # What GitHub's run history proves: bkf/tooling/release_runs.py, embedded byte for byte.
+          cat > "$RUNNER_TEMP/release_runs.py" <<'RULE'
           from __future__ import annotations
 
           import dataclasses
@@ -227,6 +210,8 @@ jobs:
           from collections.abc import Callable, Mapping, Sequence
 
           WORKFLOW = "bernardorspachecods/bkf/.github/workflows/release.yml@"
+          CI = "ci.yml"
+          MAIN = "main"
           PER_PAGE = 100
           MAX_PAGES = 10
           ATTEMPTS = 3
@@ -236,7 +221,8 @@ jobs:
           DEFAULT_API = "https://api.github.com"
           SHA = re.compile(r"[0-9a-fA-F]{40}")
           REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
-          USAGE = "usage: release_runs.py <owner/name> <commit> <pin> <tag> [<tag>...] (tags newest first)"
+          USAGE = ("usage: release_runs.py release <owner/name> <commit> <pin> <tag> [<tag>...] (tags newest first)"
+                   " or release_runs.py ci <owner/name> <commit>")
 
 
           class FetchError(Exception):
@@ -408,6 +394,32 @@ jobs:
               return Rejected(tuple(reasons))
 
 
+          def ci_passed(fetch: Fetch, repository: str, commit: str) -> Succeeded | Rejected | Unknown:
+              prefix = f"repos/{repository}/actions/workflows/{CI}/runs?head_sha={commit}&event=push&branch={MAIN}&"
+              expected = {"head_sha": commit, "event": "push", "head_branch": MAIN}
+              reasons: list[str] = []
+              try:
+                  for path, index, run in _pages(fetch, prefix, "workflow_runs", f"push runs of {CI} at this commit"):
+                      where = f"workflow_runs[{index}]."
+                      if any(_field(run, key, (str, type(None)), path, where) != wanted for key, wanted in expected.items()):
+                          continue
+                      url = _field(run, "html_url", (str,), path, where)
+                      status = _field(run, "status", (str,), path, where)
+                      conclusion = _field(run, "conclusion", (str, type(None)), path, where)
+                      if status != "completed":
+                          reasons.append(f"run {url} is still {status}: wait for it to finish")
+                      elif conclusion == "success":
+                          return Succeeded(url)
+                      else:
+                          reasons.append(f"run {url} ended {conclusion!r}, not 'success': open it and fix what failed, or run it again")
+              except (FetchError, _Unanswered) as error:
+                  return Unknown(str(error))
+              return Rejected(tuple(reasons) or (
+                  f"GitHub lists no push run of {CI} on {MAIN} at {commit}: it may not be listed yet (wait a minute), {CI} may not"
+                  f" run on every push to {MAIN}, or the commit message may skip CI",
+              ))
+
+
           def bounded(fetch: Fetch, seconds: float, now: Callable[[], float] = time.monotonic) -> Fetch:
               deadline = now() + seconds
 
@@ -477,11 +489,14 @@ jobs:
 
 
           def main(argv: Sequence[str], environ: Mapping[str, str]) -> int:
-              if len(argv) < 4:
+              of_ci = len(argv) == 3 and argv[0] == "ci"
+              if not of_ci and (len(argv) < 5 or argv[0] != "release"):
                   print(USAGE, file=sys.stderr)
                   return 2
-              repository, commit, pin, *tags = argv
-              for name, value, pattern in (("repository", repository, REPOSITORY), ("commit", commit, SHA), ("pin", pin, SHA)):
+              _, repository, commit, *rest = argv
+              pins, tags = rest[:1], rest[1:]
+              shapes = [("repository", repository, REPOSITORY), ("commit", commit, SHA), *(("pin", pin, SHA) for pin in pins)]
+              for name, value, pattern in shapes:
                   if not pattern.fullmatch(value):
                       shape = "owner/name" if pattern is REPOSITORY else "a full 40-character SHA"
                       print(f"the {name} {value!r} is not {shape}; {USAGE}", file=sys.stderr)
@@ -494,7 +509,7 @@ jobs:
                   print("GITHUB_TOKEN is not set: pass the job's github.token as GITHUB_TOKEN and run again", file=sys.stderr)
                   return 2
               fetch = bounded(http_fetch(environ.get("GITHUB_API_URL") or DEFAULT_API, token), BOUND_SECONDS)
-              result = first_success(fetch, repository, commit, pin, tags)
+              result = ci_passed(fetch, repository, commit) if of_ci else first_success(fetch, repository, commit, pins[0], tags)
               if isinstance(result, Unknown):
                   print(result.cause, file=sys.stderr)
                   return 2
@@ -502,6 +517,9 @@ jobs:
                   for reason in result.reasons:
                       print(reason, file=sys.stderr)
                   return 1
+              if isinstance(result, Succeeded):
+                  print(result.url, file=sys.stderr)
+                  return 0
               tag, succeeded = result
               print(tag)
               print(succeeded.url, file=sys.stderr)
@@ -511,6 +529,25 @@ jobs:
           if __name__ == "__main__":
               raise SystemExit(main(sys.argv[1:], os.environ))
           RULE
+
+          # after holds only if that history shows a successful run of one of those tags at this commit.
+          promoted=""
+          if [[ -n "$after" ]]; then
+            candidates=()
+            releases=$(git for-each-ref --sort=-refname --format='%(refname)' "refs/tags/release/$after/")
+            while IFS= read -r release; do
+              [[ -n "$release" ]] || continue
+              peeled=$(git rev-parse -q --verify "$release^{commit}") || continue
+              [[ "$peeled" == "$commit" ]] || continue
+              if valid_release "$release"; then
+                candidates+=("${release#refs/tags/}")
+              fi
+            done <<<"$releases"
+            if (( ${#candidates[@]} == 0 )); then
+              fail "commit $commit has no signed release to $after" "release it to $after with bkf release $after, wait for that run to pass, then release this environment again"
+            fi
+            rule=0
+            python3 -I "$RUNNER_TEMP/release_runs.py" release "$GITHUB_REPOSITORY" "$commit" "$WORKFLOW_SHA" "${candidates[@]}" >"$RUNNER_TEMP/promoted" || rule=$?
             case "$rule" in
               0) promoted=$(<"$RUNNER_TEMP/promoted") ;;
               1) fail "GitHub shows no successful run of $after at $commit" "release $after again with bkf release $after, wait for that run to pass, then release this environment again" ;;
@@ -544,6 +581,21 @@ jobs:
             fail "the secrets of $environment have two sources, the vault section of bkf.json and Infisical" "stop passing identity-id and project-id in its workflow, or take $environment out of the vault section"
           elif [[ -z "$named" && ( -z "$IDENTITY_ID" || -z "$PROJECT_ID" ) ]]; then
             fail "nothing says where the secrets of $environment are" "name $environment in the vault section of bkf.json, under releases with the folders it reads, or pass both identity-id and project-id to read them from Infisical"
+          fi
+
+          # A rotation publishes no code, and must be able to replace a leaked value while CI is red.
+          if [[ "$named" != "rotation" ]]; then
+            if git cat-file -e "$commit:.github/workflows/ci.yml" 2>/dev/null; then
+              ci=0
+              python3 -I "$RUNNER_TEMP/release_runs.py" ci "$GITHUB_REPOSITORY" "$commit" || ci=$?
+              case "$ci" in
+                0) ;;
+                1) fail "CI is not green on main at $commit" "do what the reason above says, then create a new tag with bkf release" ;;
+                *) fail "GitHub's CI runs could not be read" "check that the job calling release.yml grants actions: read, then create a new tag with bkf release once GitHub answers" ;;
+              esac
+            elif jq -e '.ci | objects | has("off") | not' "$RUNNER_TEMP/bkf.json" >/dev/null; then
+              fail "bkf.json declares ci, but the tagged commit has no .github/workflows/ci.yml to prove green" "name the workflow that runs on every push to main ci.yml"
+            fi
           fi
 
           if [[ ! "$DOMAIN" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]]; then

@@ -12,6 +12,8 @@ import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 
 WORKFLOW = "bernardorspachecods/bkf/.github/workflows/release.yml@"
+CI = "ci.yml"
+MAIN = "main"
 PER_PAGE = 100
 MAX_PAGES = 10
 ATTEMPTS = 3
@@ -21,7 +23,8 @@ BOUND_SECONDS = 300
 DEFAULT_API = "https://api.github.com"
 SHA = re.compile(r"[0-9a-fA-F]{40}")
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
-USAGE = "usage: release_runs.py <owner/name> <commit> <pin> <tag> [<tag>...] (tags newest first)"
+USAGE = ("usage: release_runs.py release <owner/name> <commit> <pin> <tag> [<tag>...] (tags newest first)"
+         " or release_runs.py ci <owner/name> <commit>")
 
 
 class FetchError(Exception):
@@ -193,6 +196,32 @@ def first_success(
     return Rejected(tuple(reasons))
 
 
+def ci_passed(fetch: Fetch, repository: str, commit: str) -> Succeeded | Rejected | Unknown:
+    prefix = f"repos/{repository}/actions/workflows/{CI}/runs?head_sha={commit}&event=push&branch={MAIN}&"
+    expected = {"head_sha": commit, "event": "push", "head_branch": MAIN}
+    reasons: list[str] = []
+    try:
+        for path, index, run in _pages(fetch, prefix, "workflow_runs", f"push runs of {CI} at this commit"):
+            where = f"workflow_runs[{index}]."
+            if any(_field(run, key, (str, type(None)), path, where) != wanted for key, wanted in expected.items()):
+                continue
+            url = _field(run, "html_url", (str,), path, where)
+            status = _field(run, "status", (str,), path, where)
+            conclusion = _field(run, "conclusion", (str, type(None)), path, where)
+            if status != "completed":
+                reasons.append(f"run {url} is still {status}: wait for it to finish")
+            elif conclusion == "success":
+                return Succeeded(url)
+            else:
+                reasons.append(f"run {url} ended {conclusion!r}, not 'success': open it and fix what failed, or run it again")
+    except (FetchError, _Unanswered) as error:
+        return Unknown(str(error))
+    return Rejected(tuple(reasons) or (
+        f"GitHub lists no push run of {CI} on {MAIN} at {commit}: it may not be listed yet (wait a minute), {CI} may not"
+        f" run on every push to {MAIN}, or the commit message may skip CI",
+    ))
+
+
 def bounded(fetch: Fetch, seconds: float, now: Callable[[], float] = time.monotonic) -> Fetch:
     deadline = now() + seconds
 
@@ -262,11 +291,14 @@ def http_fetch(api_url: str, token: str, sleep: Callable[[float], None] = time.s
 
 
 def main(argv: Sequence[str], environ: Mapping[str, str]) -> int:
-    if len(argv) < 4:
+    of_ci = len(argv) == 3 and argv[0] == "ci"
+    if not of_ci and (len(argv) < 5 or argv[0] != "release"):
         print(USAGE, file=sys.stderr)
         return 2
-    repository, commit, pin, *tags = argv
-    for name, value, pattern in (("repository", repository, REPOSITORY), ("commit", commit, SHA), ("pin", pin, SHA)):
+    _, repository, commit, *rest = argv
+    pins, tags = rest[:1], rest[1:]
+    shapes = [("repository", repository, REPOSITORY), ("commit", commit, SHA), *(("pin", pin, SHA) for pin in pins)]
+    for name, value, pattern in shapes:
         if not pattern.fullmatch(value):
             shape = "owner/name" if pattern is REPOSITORY else "a full 40-character SHA"
             print(f"the {name} {value!r} is not {shape}; {USAGE}", file=sys.stderr)
@@ -279,7 +311,7 @@ def main(argv: Sequence[str], environ: Mapping[str, str]) -> int:
         print("GITHUB_TOKEN is not set: pass the job's github.token as GITHUB_TOKEN and run again", file=sys.stderr)
         return 2
     fetch = bounded(http_fetch(environ.get("GITHUB_API_URL") or DEFAULT_API, token), BOUND_SECONDS)
-    result = first_success(fetch, repository, commit, pin, tags)
+    result = ci_passed(fetch, repository, commit) if of_ci else first_success(fetch, repository, commit, pins[0], tags)
     if isinstance(result, Unknown):
         print(result.cause, file=sys.stderr)
         return 2
@@ -287,6 +319,9 @@ def main(argv: Sequence[str], environ: Mapping[str, str]) -> int:
         for reason in result.reasons:
             print(reason, file=sys.stderr)
         return 1
+    if isinstance(result, Succeeded):
+        print(result.url, file=sys.stderr)
+        return 0
     tag, succeeded = result
     print(tag)
     print(succeeded.url, file=sys.stderr)
