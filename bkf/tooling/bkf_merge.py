@@ -202,9 +202,9 @@ def _refuse_comments(scan: _CommentScan | None, entry: dict[str, Any], head: str
     if scan is None:
         return
     if scan.worktree != entry["worktree"]:
-        raise Stop(EXIT_REFUSED, "the branch was not checked for comments: run bkf merge verify again")
+        raise Stop(EXIT_REFUSED, "the branch was not checked for comments: run bkf merge again")
     if scan.head != head:
-        raise Stop(EXIT_REFUSED, "the branch changed while bkf comments checked it: run bkf merge verify again")
+        raise Stop(EXIT_REFUSED, "the branch changed while bkf comments checked it: run bkf merge again")
     if scan.refusal is not None:
         raise Stop(EXIT_REFUSED, scan.refusal)
 
@@ -226,14 +226,13 @@ def _run_checks(ctx: Context) -> str | None:
         entry["verified"] = None
         main = merge_git.ref_sha(ctx.repo, f"refs/heads/{ctx.target}")
         if main is None or not merge_git.is_ancestor(ctx.repo, main, f"refs/heads/{entry['branch']}"):
-            raise Stop(EXIT_MOVED, f"the branch does not contain {ctx.target}: git merge {ctx.target} into it, "
-                                   "then verify again")
+            raise Stop(EXIT_MOVED, f"the branch does not contain {ctx.target}: run bkf merge again, which merges it")
 
     _mutate(ctx, ready)
     head = merge_git.head_of(worktree)
     if bkf_check.main([], worktree, landing_on=ctx.target) != bkf_check.EXIT_OK:
         raise CheckFailed(EXIT_REFUSED, "bkf check did not pass on the branch, so it cannot land: fix it, commit and "
-                                        "run bkf merge verify again, or give up the turn with bkf merge fail --reason TEXT")
+                                        "run bkf merge again, or give up the turn with bkf merge fail --reason TEXT")
     return head
 
 
@@ -330,9 +329,10 @@ def cmd_wait(args: argparse.Namespace, store: Path, environ: Mapping[str, str]) 
         joined = True
         entry = queue["entries"][index]
         if entry["state"] == "turn":
-            print(f"Your turn on {ctx.target}: branch {entry['branch']}. Next: git merge {ctx.target} into the "
-                  "branch (a merge commit, no rebase), then bkf merge verify, which runs the checks bkf.json "
-                  "declares (run the repository's own first when it declares none), and bkf merge land. Resolve conflicts yourself; if you cannot, bkf merge fail --reason TEXT.")
+            print(f"Your turn on {ctx.target}: branch {entry['branch']}. Next, unless bkf merge is what waited: bkf "
+                  f"merge, which keeps this turn, merges {ctx.target} into the branch, runs the checks bkf.json declares "
+                  "(run the repository's own first when it declares none) and lands. Resolve conflicts yourself; if you "
+                  "cannot, bkf merge fail --reason TEXT.")
             return EXIT_OK
         if now - merge_store.parse(entry["seen"]) >= SEEN_EVERY:
             entry["seen"] = merge_store.stamp(now)
@@ -386,7 +386,7 @@ def cmd_verify(args: argparse.Namespace, store: Path, environ: Mapping[str, str]
             raise Stop(EXIT_REFUSED, f"cannot read the branch {entry['branch']} or {ctx.target}")
         _refuse_comments(scan, entry, head)
         if checked is not None and checked != head:
-            raise Stop(EXIT_REFUSED, "the branch changed while bkf check ran: run bkf merge verify again")
+            raise Stop(EXIT_REFUSED, "the branch changed while bkf check ran: run bkf merge again")
         entry["verified"] = {"head": head, "main": main}
         entry["phase"] = "testing"
         merge_store.log(queue, now, ctx.branch, "verified", f"{head[:12]} on {ctx.target} at {main[:12]}")
@@ -404,19 +404,17 @@ def cmd_land(args: argparse.Namespace, store: Path, environ: Mapping[str, str]) 
         _check_here(ctx, entry)
         verified = entry["verified"]
         if verified is None:
-            raise Stop(EXIT_MOVED, "not verified: run bkf merge verify first")
+            raise Stop(EXIT_MOVED, "not verified: run bkf merge, which verifies and lands")
         head = merge_git.head_of(entry["worktree"])
         if head != verified["head"]:
-            raise Stop(EXIT_MOVED, "the branch changed after verify: merge the target, then verify again")
+            raise Stop(EXIT_MOVED, "the branch changed after verify: run bkf merge again")
         main = merge_git.ref_sha(ctx.repo, f"refs/heads/{ctx.target}")
         if main != verified["main"]:
             merge_store.log(queue, now, ctx.branch, "main-moved",
                             f"{ctx.target} moved from {verified['main'][:12]} to {(main or '-')[:12]}")
-            raise Stop(EXIT_MOVED, f"{ctx.target} moved after verify: git merge {ctx.target} into the branch, "
-                                   "then verify again")
+            raise Stop(EXIT_MOVED, f"{ctx.target} moved after verify: run bkf merge again, which merges it")
         if main is None or not merge_git.is_ancestor(ctx.repo, main, head):
-            raise Stop(EXIT_MOVED, f"the branch does not contain {ctx.target}: git merge {ctx.target} into it, "
-                                   "then verify again")
+            raise Stop(EXIT_MOVED, f"the branch does not contain {ctx.target}: run bkf merge again, which merges it")
         checkout = merge_git.checkout_of(ctx.repo, ctx.target)
         if checkout is not None and not merge_git.is_clean(checkout):
             raise Stop(EXIT_MAIN_REFUSED, f"the checkout of {ctx.target} at {checkout} has uncommitted changes; "

@@ -5,12 +5,16 @@ import math
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import subprocess
 import threading
 import time
 
+import check_ladder
 import check_plan
+import check_store
+import verify_guard
 from bkf_common import DECLARATION_NAME
 from unit_errors import RunError
 from unit_gate import (
@@ -70,23 +74,77 @@ def _changed_since_base(current, base, steps):
     return ["check.steps." + name for name in steps if now.get(name) != before[name]]
 
 
-def _bkf_allowed(checkout, base, argv):
+def _changed_for_picks(current, base):
+    before = single_steps(base)
+    now = {} if current is None else single_steps(current)
+    changed = _changed_since_base(current, base, [])
+    changed += ["check.steps." + name for name in sorted(before.keys() | now.keys()) if before.get(name) != now.get(name)]
+    if current is not None and current.tools != base.tools:
+        changed.append("check.tools")
+    return changed
+
+
+def _changed_for_checks(current, base, names):
+    if current is None or not names:
+        return [] if current == base else ["check"]
+    changed = _changed_since_base(current, base, [])
+    if current.tools != base.tools:
+        changed.append("check.tools")
+    now = {step.name: step for step in current.steps}
+    before = {step.name: step for step in base.steps}
+    for name in names:
+        found = check_plan.step_and_flow(current, name) or check_plan.step_and_flow(base, name)
+        if found is not None and now.get(found[0].name) != before.get(found[0].name):
+            changed.append("check.steps." + found[0].name)
+    return changed
+
+
+def _placed_allowed(checkout, base, argv, base_tree):
+    root = pathlib.Path(checkout).resolve()
+    where = check_ladder.Where(os.fspath(root))
+    touched = check_plan.touched_by_work(root, base_tree)
+    if argv[0] != "bkf":
+        owners = verify_guard.owners_by_hand(argv, verify_guard.Repository(os.fspath(root), base))
+        return None, check_ladder.by_hand(base, owners, argv, where, touched, in_unit=True)
+    if argv[1:2] not in (["check"], ["test"]):
+        return None, "This bridge runs only the gate, bkf test and bkf check: use `{0}`.".format(check_ladder.UNIT_GATE)
+    refusal = check_ladder.refusal(base, argv[1:], check_store.last_results(root), where, touched, in_unit=True)
+    if refusal:
+        return None, refusal
+
+    def changed(current):
+        if argv[1] == "check":
+            return _changed_for_checks(current, base, [word for word in argv[2:] if not word.startswith("-")])
+        return _changed_since_base(current, base, []) if argv[2:] else _changed_for_picks(current, base)
+
+    return _unchanged(checkout, argv, changed)
+
+
+def _bkf_allowed(checkout, base, argv, base_tree):
+    if base.placed:
+        return _placed_allowed(checkout, base, argv, base_tree)
     steps = argv[2:] if argv[:2] == ["bkf", "check"] and set(argv[2:]) <= single_steps(base).keys() else []
-    if not steps and not is_bkf_test(argv):
+    picks = argv == ["bkf", "test"]
+    if not (steps or picks or is_bkf_test(argv)):
         return None, "not allowed: this bridge runs only gate and " + _bkf_forms(base)
+    return _unchanged(checkout, argv, lambda current: (
+        _changed_for_picks(current, base) if picks else _changed_since_base(current, base, steps)))
+
+
+def _unchanged(checkout, argv, changed_in):
     command = " ".join(argv[:2])
     try:
         current = check_plan.declared(pathlib.Path(checkout))
     except (OSError, check_plan.CheckError) as error:
         return None, "{0} cannot run: {1}".format(command, error)
-    changed = _changed_since_base(current, base, steps)
+    changed = changed_in(current)
     if changed:
-        return None, "{0} cannot run: {1} in {2} differs from the unit's base".format(
-            command, ", ".join(changed), DECLARATION_NAME)
+        return None, "{0} cannot run: {1} in {2} differs from the unit's base; `{3}` runs the changed declaration".format(
+            command, ", ".join(changed), DECLARATION_NAME, check_ladder.UNIT_GATE)
     return "argv", ""
 
 
-def porteiro_allowed(checkout, gate_commands, argv, receipt_dir=None, base=None):
+def porteiro_allowed(checkout, gate_commands, argv, receipt_dir=None, base=None, base_tree=None):
     argv = list(argv)
     if not argv:
         return None, "empty request"
@@ -97,7 +155,7 @@ def porteiro_allowed(checkout, gate_commands, argv, receipt_dir=None, base=None)
             return None, "gate is not available: the brief has no gate commands"
         return "gate", ""
     if base is not None:
-        return _bkf_allowed(checkout, base, argv)
+        return _bkf_allowed(checkout, base, argv, base_tree)
     if " ".join(argv) in gate_commands:
         return "shell", ""
     return None, "not allowed: only the gate commands of the brief" + _gate_hint(gate_commands, argv)
@@ -229,13 +287,13 @@ def _run_gate_request(checkout, receipt_dir, gate_commands, response_path, brief
 
 
 def porteiro_handle(checkout, unit, gate_commands, request_file, log_path, receipt_dir=None,
-                    base=None, brief_path=None):
+                    base=None, brief_path=None, base_tree=None):
     checkout = pathlib.Path(checkout)
     request_file = pathlib.Path(request_file)
     response_dir = checkout / ".plan-porteiro" / "res"
     identifier = request_file.name
     argv = _request_argv(request_file)
-    mode, reason = porteiro_allowed(checkout, gate_commands, argv, receipt_dir, base)
+    mode, reason = porteiro_allowed(checkout, gate_commands, argv, receipt_dir, base, base_tree)
     if mode == "argv":
         reason = _suite_refusal(log_path, argv)
         mode = None if reason else mode
@@ -249,6 +307,8 @@ def porteiro_handle(checkout, unit, gate_commands, request_file, log_path, recei
             if base is None else "gate and " + _bkf_forms(base)
         )
         refusal = "ponte: refused ({0}).\nAllowed: {1}.\n".format(reason, allowed)
+        if base is not None and base.placed:
+            refusal = "ponte: refused. {0}\n".format(reason)
         response_path.write_text(refusal, encoding="utf-8")
         _log(log_path, unit, "REFUSED ({0})".format(reason), argv)
     elif mode == "gate":
@@ -259,7 +319,7 @@ def porteiro_handle(checkout, unit, gate_commands, request_file, log_path, recei
     else:
         base_timeout, _ = _timeout_value()
         command_line = " ".join(argv)
-        effective_timeout = command_timeout(command_line, base_timeout)
+        effective_timeout = command_timeout(command_line if mode == "shell" else shlex.join(argv), base_timeout)
         started = time.time()
         command = ["bash", "-c", command_line] if mode == "shell" else argv
         with output_path.open("wb") as output:
@@ -321,6 +381,7 @@ def porteiro(checkout, unit, base_file, gate_commands, log_path, receipt_dir=Non
     if receipt_dir is not None:
         receipt_dir = pathlib.Path(receipt_dir).resolve()
     base = declared_at_base(checkout, base_file)
+    base_tree = pathlib.Path(base_file).read_text(encoding="utf-8").strip()
     bridge_dir = checkout / ".plan-porteiro"
     shutil.rmtree(str(bridge_dir), ignore_errors=True)
     (bridge_dir / "req").mkdir(parents=True)
@@ -343,7 +404,7 @@ def porteiro(checkout, unit, base_file, gate_commands, log_path, receipt_dir=Non
                 if request_file.name.startswith(".") or not request_file.is_file():
                     continue
                 porteiro_handle(
-                    checkout, unit, gate_commands, request_file, log_path, receipt_dir, base, brief_path
+                    checkout, unit, gate_commands, request_file, log_path, receipt_dir, base, brief_path, base_tree
                 )
                 try:
                     request_file.unlink()

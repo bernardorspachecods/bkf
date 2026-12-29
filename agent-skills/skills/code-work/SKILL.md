@@ -27,6 +27,7 @@ description: "Use whenever you write, fix, plan or review code: the rules for bu
 - **A check must be able to fail:** break what it guards once and watch it fail. Never weaken one, nor silence a lint rule that catches real bugs. Its message says where, what is wrong and how to fix it.
 - **Prove the class and the join:** a test that finds every instance in the code, so that a new one is covered, and one that runs two real layers together, not each against a double.
 - **Tests stay fast,** because a slow suite makes every session on this machine wait, and every new test copies the setup it finds:
+  - A slow suite is split into flows, each with the code it covers, so that one change runs the least.
   - No waiting in real time: simulated time, or the event.
   - Each worker has its own database, app or browser, made once and copied: never one for all, nor a new one for each file. What exists only once (a port, a lock, an account) makes a suite slow as it grows.
   - A step runs only when a file its tests read has changed, and its memory is counted with every session that runs it at the same time.

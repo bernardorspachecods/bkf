@@ -51,7 +51,7 @@ class Record:
 
 
 def may_carry(step: check_plan.Step) -> bool:
-    return not step.ci and not step.name.startswith(check_plan.OWN_PREFIX)
+    return check_plan.runs_at(step, check_plan.Rung.MERGE) and not step.name.startswith(check_plan.OWN_PREFIX)
 
 
 def _parsed(line: str) -> Record | None:

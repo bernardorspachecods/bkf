@@ -55,7 +55,7 @@ bkf test e2e:sign-in
 What the reviewer judges that no command checks.
 ~~~
 
-**The gate.** Where `bkf.json` declares `check`, `bkf check --fast` is added by itself: write a line only for a criterion that needs one, and ask for a whole suite nowhere in the brief, because they run at the merge. A `ci` step that the plan touches runs once, in the gate of the last wave: note it in that wave's entry in `Waves`. Where `check` is off, never invent a gate: use a check you have seen, or let the reviewer judge alone.
+**The gate.** Where `bkf.json` declares `check`, `bkf check --fast` is added by itself: write a line only for a criterion that needs one, as `bkf test FILE...`, `bkf test KIND:CASE...` or, for a flow, `bkf check STEP:FLOW`. Where `check` is off, never invent a gate: use a check you have seen, or let the reviewer judge alone.
 
 ## The level
 

@@ -94,6 +94,12 @@ def median(values: Sequence[float]) -> Measure:
     return Measure(statistics.median(values) if values else None, len(values))
 
 
+def p90(values: Sequence[float]) -> Measure:
+    if len(values) < 2:
+        return median(values)
+    return Measure(statistics.quantiles(values, n=10, method="inclusive")[-1], len(values))
+
+
 def total(values: Sequence[float]) -> Measure:
     return Measure(sum(values) if values else None, len(values))
 

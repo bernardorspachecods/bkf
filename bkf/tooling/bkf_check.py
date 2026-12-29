@@ -26,15 +26,14 @@ import merge_passes
 import prepare_record
 import session_prepare
 import unit_checkout
-from check_plan import Budgets, CheckError, Declaration, Plan, Step
-from check_store import KEPT_HISTORY, HeldLock, Start, Store
+from check_plan import Budgets, CheckError, Declaration, Plan, Rung, Step
+from check_store import KEPT_HISTORY, PASSED, HeldLock, Start, Store
 from unit_errors import RunError
 from unit_gate import DELEGATED_VARIABLE, stop_group, tail_of, unit_sandbox_refusal
 
 EXIT_OK = 0
 EXIT_RED = 1
 EXIT_REFUSED = 2
-PASSED = "passed"
 TIMED_OUT = "timed out"
 EDITED = "files changed while it ran"
 EXIT_PREFIX = "exit "
@@ -61,11 +60,19 @@ RUN_VARIABLES = (CHANGED_VARIABLE, LOCK_PLACE_VARIABLE, LOCK_VARIABLE, LOCK_PLAC
                  check_broker.QUICK_VARIABLE)
 PREPARE_VARIABLE = "BKF_PREPARE"
 START_OR_EXIT_CODE = ("bash", "-c", 'exec -- "$@"', "bash")
-MODES = ("fast", "full", "ci", "all", "steps", "commit")
+MODES = ("fast", "full", "ci", "release", "all", "steps", "commit")
+TOP_RUNGS = {"commit": Rung.COMMIT, "fast": Rung.PIECE, "full": Rung.MERGE, "ci": Rung.MAIN, "all": Rung.MAIN,
+             "release": Rung.RELEASE}
+LEFT_OUT = {Rung.MERGE: "slow, bkf check runs it", Rung.MAIN: "CI runs it",
+            Rung.RELEASE: "bkf check --release runs it"}
+LEFT_TO_THE_MERGE = "slow, bkf merge runs it"
 CHECKS_MEASURED = 50
+FLOW_MODES = ("fast", "full")
 QUICK_PASSES_READ = 20
 QUICK_LEAST_PASSES = 3
 QUICK_SECONDS = 20
+TEST_MODE = "test"
+TEST_STEP_SECONDS = 15
 
 
 @dataclasses.dataclass
@@ -140,25 +147,36 @@ class Result:
     remembered: float | None = None
 
 
+def asked_words(value: str) -> str:
+    words = " ".join(value.split())
+    if not words:
+        raise argparse.ArgumentTypeError("write the user's own words asking for this run")
+    return words
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="bkf check",
-        description="Run the checks this work needs: the steps of bkf.json whose inputs changed and that have not "
-                    "already passed on the same content. Run it without options when the work is finished.",
-        epilog="While you write a test, use bkf test FILE...; before a land run nothing, because bkf merge verify runs "
-               "this. A step declared ci runs only with --ci, with --all or when named. If the check says the preparation of the "
-               "folder failed, fix the cause and run bkf prepare or this check again before you rely on the result.",
+        description="Run the steps of bkf.json whose inputs changed and that have not already passed on the same "
+                    "content.",
+        epilog="When a piece is done, run bkf check --fast.",
     )
-    parser.add_argument("steps", nargs="*", metavar="STEP", help="run only these steps")
+    parser.add_argument("steps", nargs="*", metavar="STEP",
+                        help="run only these steps, or STEP:FLOW for one flow of the step's covers")
     parser.add_argument("--again", action="store_true",
                         help="run the named steps also when they already passed or are unchanged")
-    parser.add_argument("--fast", action="store_true", help="leave the slow steps out")
+    parser.add_argument("--fast", action="store_true", help="only up to the piece rung: leave the slow steps out")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--commit", action="store_true", help="only the steps marked for the commit (the pre-commit hook runs it)")
+    mode.add_argument("--commit", action="store_true", help="only the steps of the commit rung (the pre-commit hook runs it)")
     mode.add_argument("--ci", action="store_true",
                       help="every step that has not already passed on the same content, here or at a bkf merge that was "
-                           "pushed; a step declared ci only counts what passed here (CI of a push)")
-    mode.add_argument("--all", action="store_true", help="every step, whatever changed or already passed (releases)")
+                           "pushed; a step of the main rung only counts what passed here (CI of a push)")
+    mode.add_argument("--release", action="store_true",
+                      help="like --ci, and the steps of the release rung too")
+    mode.add_argument("--all", action="store_true",
+                      help="every step up to the main rung, whatever changed or already passed")
+    parser.add_argument("--asked", metavar="WORDS", type=asked_words,
+                        help="the user's own words asking for this run, kept in the history")
     parser.add_argument("--list", action="store_true", help="say what would run and why, and run nothing")
     parser.add_argument("--times", action="store_true", help="show how long steps and checks have taken in this repository, against its budgets")
     return parser
@@ -186,7 +204,7 @@ def ago(seconds: float) -> str:
 def mode_of(args: argparse.Namespace) -> str:
     if args.steps:
         return "steps"
-    return next((mode for mode in ("fast", "ci", "all", "commit") if getattr(args, mode)), "full")
+    return next((mode for mode in ("fast", "ci", "release", "all", "commit") if getattr(args, mode)), "full")
 
 
 def is_crash(status: str) -> bool:
@@ -195,51 +213,130 @@ def is_crash(status: str) -> bool:
     return not 0 <= int(status.removeprefix(EXIT_PREFIX)) <= NOT_RUN_CODE
 
 
+def _named_flows(declaration: Declaration, names: list[str]) -> dict[str, list[str]]:
+    flows: dict[str, list[str]] = {}
+    for name in dict.fromkeys(names):
+        found = check_plan.step_and_flow(declaration, name)
+        if found is not None and found[1] is not None:
+            flows.setdefault(found[0].name, []).append(found[1])
+    return flows
+
+
+def _unknown_names(declaration: Declaration, names: list[str]) -> str | None:
+    found = {name: check_plan.step_and_flow(declaration, name) for name in names}
+    unknown = [name for name, named in found.items() if named is None]
+    if unknown:
+        return (f"no step named {', '.join(unknown)}; the steps are "
+                f"{', '.join(step.name for step in declaration.steps)}")
+    for step, flow in filter(None, found.values()):
+        if flow is not None and flow not in dict(step.covers):
+            return (f"the step {step.name} has no flow {flow} in its covers; its flows are "
+                    f"{', '.join(name for name, _ in step.covers) or 'none'}")
+    return None
+
+
 def choose(plan: Plan, store: Store, args: argparse.Namespace,
            merged: Mapping[str, merge_passes.Record]) -> tuple[list[Step], list[str], list[str], list[Result]]:
     skipped: list[str] = []
     red: list[Result] = []
     chosen: list[Step] = []
     notes: list[str] = []
+    top = TOP_RUNGS.get(mode_of(args))
+    named_flows = _named_flows(plan.declaration, args.steps)
+    by_content = args.ci or args.release
+
+    def result_is_of(name: str, status: str) -> None:
+        if not args.list:
+            store.keep_last(plan.root, name, status)
+
+    def result_is(step: Step, status: str) -> None:
+        result_is_of(step.name, status)
+
+    def flows_of(step: Step, names: Iterable[str]) -> None:
+        group: list[str] = []
+        for name in names:
+            label = check_plan.flow_name(step, name)
+            age = None if args.again else store.proof_age(plan.flows[step.name][name].key)
+            known = None if args.again else store.red(check_plan.flow_red_key(plan, step, name))
+            if age is not None:
+                notes.append(f"passed     {label}: on this content, {ago(age)}")
+                result_is_of(label, PASSED)
+            elif known is not None:
+                notes.append(f"FAILED     {label}: on {known.machine} with this content ({known.status}), "
+                             f"{ago(known.age)}, so it does not run again")
+                red.append(Result(flows_step(step, (name,)), known.status, 0, known.log, 0, machine=known.machine,
+                                  remembered=known.age))
+                result_is_of(label, known.status)
+            elif check_plan.missing_program(step):
+                notes.append(f"SKIPPED    {label}: {step.requires} is not installed")
+                skipped.append(label)
+            else:
+                group.append(name)
+        if group:
+            chosen.append(flows_step(step, tuple(group)))
+
+    def flows_step(step: Step, flows: tuple[str, ...]) -> Step:
+        command = check_plan.flow_command(plan.declaration.tests, step, flows)
+        return dataclasses.replace(step, run=command, flows=flows, changed=False)
+
     for step in plan.declaration.steps:
         if args.steps and step.name not in args.steps:
+            flows_of(step, named_flows.get(step.name, ()))
             continue
-        if args.commit and not step.commit:
+        if args.commit and not check_plan.runs_at(step, top):
             continue
         forced = args.all or args.again
         age = None if forced else store.proof_age(check_plan.key_of(plan, step))
         if age is None and plan.fast and not forced:
             age = store.proof_age(check_plan.key_of(plan, step, fast=True))
         known = None if forced else store.red(check_plan.key_of(plan, step))
-        if not (forced or args.ci) and step.name in plan.unchanged:
+        if not (forced or by_content) and step.name in plan.unchanged:
             notes.append(f"unchanged  {step.name}: same as {plan.unchanged[step.name]}")
         elif age is not None:
             notes.append(f"passed     {step.name}: on this content, {ago(age)}")
+            result_is(step, PASSED)
         elif known is not None:
             notes.append(f"FAILED     {step.name}: on {known.machine} with this content ({known.status}), {ago(known.age)}, "
                          "so it does not run again")
             red.append(Result(step, known.status, 0, known.log, 0, machine=known.machine, remembered=known.age))
+            result_is(step, known.status)
         elif merge_passes.may_carry(step) and (record := merged.get(check_plan.content_key_of(plan, step))) is not None:
             notes.append(f"passed     {step.name}: on this content at a merge, on {record.machine}, "
                          f"{ago(max(0, int(time.time()) - record.at))}")
-        elif args.fast and step.slow:
-            notes.append(f"left out   {step.name}: slow, bkf check runs it")
-        elif step.ci and not (args.ci or args.all or args.steps):
-            notes.append(f"left out   {step.name}: CI runs it")
+            result_is(step, PASSED)
+        elif not args.steps and not check_plan.runs_at(step, top):
+            to_the_merge = plan.declaration.placed and step.rung == Rung.MERGE
+            notes.append(f"left out   {step.name}: {LEFT_TO_THE_MERGE if to_the_merge else LEFT_OUT[step.rung]}")
         elif check_plan.missing_program(step):
             notes.append(f"SKIPPED    {step.name}: {step.requires} is not installed")
             skipped.append(step.name)
         else:
             chosen.append(step)
+        if mode_of(args) in FLOW_MODES:
+            runs_part_of_itself = plan.fast and step.changed
+            whole = (step in chosen and not runs_part_of_itself or known is not None
+                     or store.proof_age(check_plan.key_of(plan, step)) is not None)
+            if not whole:
+                flows_of(step, [name for name, flow in plan.flows.get(step.name, {}).items() if flow.changed])
     return chosen, notes, skipped, red
 
 
+def _whole_passes(entries: Iterable[Mapping[str, Any]], step: Step, fast: bool) -> list[float]:
+    return [entry["seconds"] for entry in entries
+            if entry.get("step") == step.name and entry["status"] == PASSED
+            and "machine" not in entry and entry.get("whole", True)
+            and (not step.changed or (entry.get("mode") in ("fast", TEST_MODE)) == fast)][-QUICK_PASSES_READ:]
+
+
 def is_quick(entries: Iterable[Mapping[str, Any]], step: Step, fast: bool) -> bool:
-    passes = [entry["seconds"] for entry in entries
-              if entry.get("step") == step.name and entry["status"] == PASSED
-              and "machine" not in entry and entry.get("whole", True)
-              and (not step.changed or (entry.get("mode") == "fast") == fast)][-QUICK_PASSES_READ:]
+    passes = _whole_passes(entries, step, fast)
     return len(passes) >= QUICK_LEAST_PASSES and statistics.median(passes) <= QUICK_SECONDS
+
+
+def test_seconds(entries: Iterable[Mapping[str, Any]], step: Step) -> float | None:
+    passes = _whole_passes(entries, step, True)
+    median = statistics.median(passes) if passes else None
+    return median if median is not None and median <= TEST_STEP_SECONDS else None
 
 
 def _give_up(store: Store, claim: Claim) -> None:
@@ -262,7 +359,7 @@ def _no_file(step: Step, tests: check_plan.Tests) -> str:
 
 
 def _argv(plan: Plan, step: Step) -> tuple[list[str], Path]:
-    files = plan.files.get(step.name)
+    files = None if step.flows else plan.files.get(step.name)
     if files is None:
         return ["bash", "-c", step.run], plan.root / step.dir
     if not files:
@@ -274,7 +371,7 @@ def _argv(plan: Plan, step: Step) -> tuple[list[str], Path]:
 def _start(plan: Plan, turn: Turn, logs: Path, claim: Claim) -> Running:
     step = turn.step
     environ = {name: value for name, value in os.environ.items() if name not in RUN_VARIABLES}
-    changes = plan.changes.get(step.name)
+    changes = None if step.flows else plan.changes.get(step.name)
     if changes is not None:
         listed = logs / f"{turn.number}.changed"
         listed.write_text("".join(f"{path}\n" for path in changes.paths), encoding="utf-8", errors="surrogateescape")
@@ -284,7 +381,7 @@ def _start(plan: Plan, turn: Turn, logs: Path, claim: Claim) -> Running:
     if claim.lock.place is not None:
         environ[LOCK_PLACE_VARIABLE] = str(claim.lock.place)
     argv, folder = _argv(plan, step)
-    log_name = step.name
+    log_name = f"{step.name}.flows" if step.flows else step.name
     sign = None
     if claim.elsewhere is not None:
         log_name = f"{step.name}-{claim.elsewhere.machine}"
@@ -336,15 +433,17 @@ def _stop_signals_held() -> Iterator[list[int]]:
 
 
 class Schedule:
-    def __init__(self, plan: Plan, steps: list[Step], store: Store, jobs: int, logs: Path, mode: str) -> None:
+    def __init__(self, plan: Plan, steps: list[Step], store: Store, jobs: int, logs: Path, mode: str,
+                 kept: Mapping[str, str] | None = None) -> None:
         self.plan = plan
+        self.kept = kept or {}
         self.mode = mode
         self.store = store
         self.jobs = jobs
         self.logs = logs
         history = store.past()
         quick = {step.name for step in steps if is_quick(history, step, plan.fast)}
-        ordered = sorted(steps, key=lambda step: (step.name not in quick, not (step.slow or step.ci)))
+        ordered = sorted(steps, key=lambda step: (step.name not in quick, check_plan.runs_at(step, Rung.PIECE)))
         self.turns = [Turn(number, step, NEVER if step.name in quick or self._must_stay_here(step) else 0.0,
                            quick=step.name in quick)
                       for number, step in enumerate(ordered)]
@@ -378,7 +477,7 @@ class Schedule:
 
     def _tell(self, turn: Turn, waits: str) -> None:
         if turn.told != waits:
-            print(f"Waiting: {turn.step.name} {waits}.", flush=True)
+            print(f"Waiting: {turn.step.label} {waits}.", flush=True)
             turn.told = waits
 
     def _leave_here(self, turn: Turn) -> None:
@@ -500,7 +599,7 @@ class Schedule:
 
     def _settle(self, turn: Turn, ended: Result) -> None:
         self.turns.remove(turn)
-        self.results.append(_settle(self.plan, self.store, self.mode, ended))
+        self.results.append(_settle(self.plan, self.store, self.mode, ended, self.kept))
 
     def _request(self, turn: Turn, place: str | None, cores: tuple[int, int]) -> check_broker.Hold:
         assert self.broker is not None
@@ -565,18 +664,33 @@ def busy_seconds(intervals: Iterable[tuple[float, float]]) -> float:
     return total
 
 
-def run_steps(plan: Plan, steps: list[Step], store: Store, jobs: int, mode: str) -> list[Result]:
+def _history_names(step: Step) -> list[str]:
+    return [check_plan.flow_name(step, flow) for flow in step.flows] or [step.name]
+
+
+def asked_entry(asked: str | None) -> dict[str, str]:
+    return {} if asked is None else {"asked": asked}
+
+
+def run_steps(plan: Plan, steps: list[Step], store: Store, jobs: int, mode: str, asked: str | None = None) -> list[Result]:
     results = Schedule(plan, steps, store, jobs, store.new_run(), mode).run()
-    busy = busy_seconds((result.started, result.started + result.seconds) for result in results)
-    store.record({"at": int(time.time()), "check": mode, "run_seconds": round(busy, 1),
-                  "steps": [result.step.name for result in results]})
+    record_run(store, mode, results, asked=asked)
     return results
+
+
+def record_run(store: Store, mode: str, results: Iterable[Result],
+               others: Iterable[tuple[str, float, float]] = (), asked: str | None = None) -> None:
+    ran = [(name, result.started, result.seconds) for result in results for name in _history_names(result.step)]
+    ran += others
+    busy = busy_seconds((started, started + seconds) for _, started, seconds in ran)
+    store.record({"at": int(time.time()), "check": mode, **asked_entry(asked), "run_seconds": round(busy, 1),
+                  "steps": [name for name, _, _ in ran]})
 
 
 def _there_note(step: Step, what: str, log: Path) -> str:
     last = next((line.strip() for line in reversed(_log_lines(log)) if line.strip()), "")
     said = f" Its last line: {last}" if last else ""
-    return f"{NOTE}{step.name} {what}.{said}\n      whole log: {log}"
+    return f"{NOTE}{step.label} {what}.{said}\n      whole log: {log}"
 
 
 def _record_pass(plan: Plan, store: Store, step: Step, machine: str) -> None:
@@ -593,35 +707,56 @@ def _record_pass(plan: Plan, store: Store, step: Step, machine: str) -> None:
         store.replace_start(plan.root, step.name, changes.read, start)
 
 
-def _settle(plan: Plan, store: Store, mode: str, result: Result) -> Result:
+def _keep_step(plan: Plan, store: Store, result: Result) -> None:
     content = check_plan.key_of(plan, result.step)
     if result.status == PASSED:
-        read_the_tree = result.machine is not None
-        edited = () if read_the_tree else check_plan.edited_since(plan, result.step)
+        _record_pass(plan, store, result.step, result.machine or platform.node())
+        store.forget_red(content)
+        return
+    changes = plan.changes.get(result.step.name)
+    if changes is None or changes.since is None:
+        store.forget_start(plan.root, result.step.name)
+    for fast in (False, True):
+        store.forget(check_plan.key_of(plan, result.step, fast=fast))
+    for flow in plan.flows.get(result.step.name, {}).values():
+        store.forget(flow.key)
+    merge_passes.drop_unsent(store, check_plan.content_key_of(plan, result.step))
+    if result.machine is not None:
+        store.remember_red(content, result.machine, result.status, result.log)
+
+
+def _keep_flows(plan: Plan, store: Store, result: Result) -> None:
+    for name in result.step.flows:
+        key = plan.flows[result.step.name][name].key
+        red_key = check_plan.flow_red_key(plan, result.step, name)
+        if result.status == PASSED:
+            store.prove(key, result.machine or platform.node())
+            store.forget_red(red_key)
+        else:
+            store.forget(key)
+            if result.machine is not None:
+                store.remember_red(red_key, result.machine, result.status, result.log)
+
+
+def _settle(plan: Plan, store: Store, mode: str, result: Result, kept: Mapping[str, str]) -> Result:
+    if result.status == PASSED and result.machine is None:
+        edited = check_plan.edited_since(plan, result.step)
         if edited:
             result = dataclasses.replace(result, status=EDITED, edited=edited)
-        else:
-            _record_pass(plan, store, result.step, result.machine or platform.node())
-            store.forget_red(content)
-    else:
-        changes = plan.changes.get(result.step.name)
-        if changes is None or changes.since is None:
-            store.forget_start(plan.root, result.step.name)
-        for fast in (False, True):
-            store.forget(check_plan.key_of(plan, result.step, fast=fast))
-        merge_passes.drop_unsent(store, check_plan.content_key_of(plan, result.step))
-        if result.machine is not None:
-            store.remember_red(content, result.machine, result.status, result.log)
-    entry = {"at": int(time.time()), "step": result.step.name, "seconds": round(result.seconds, 1),
-             "status": result.status, "waited": round(result.waited, 1), "cores": result.cores, "mode": mode}
+    if result.status != EDITED:
+        (_keep_flows if result.step.flows else _keep_step)(plan, store, result)
+    entry = {"at": int(time.time()), "seconds": round(result.seconds, 1),
+             "status": result.status, "waited": round(result.waited, 1), "cores": result.cores, "mode": mode, **kept}
     where = ""
     if result.load is not None:
         entry["load"] = result.load
     if result.machine is not None:
         entry["machine"] = result.machine
         where = f", on {result.machine}"
-    store.record(entry)
-    print(f"{'ok' if result.status == PASSED else 'FAILED':<10} {result.step.name} "
+    for name in _history_names(result.step):
+        store.record({**entry, "step": name, **({"whole": False} if result.step.flows else {})})
+        store.keep_last(plan.root, name, result.status)
+    print(f"{'ok' if result.status == PASSED else 'FAILED':<10} {result.step.label} "
           f"({result.seconds:.0f}s, waited {result.waited:.0f}s, {result.cores} cores{where})", flush=True)
     return result
 
@@ -642,15 +777,23 @@ def _final_there(result: Result) -> str:
     crash = ("   The step was killed or never ended there: find out why (memory, time, a missing program) "
              "instead of retrying it.\n") if is_crash(result.status) else ""
     return (f"   This red came from {result.machine} and is final: nothing repeats it here. Read the log and fix the "
-            f"cause.\n{crash}   After a fix outside the repository, bkf check {shlex.quote(result.step.name)} --again "
+            f"cause.\n{crash}   After a fix outside the repository, bkf check {shlex.join(_history_names(result.step))} --again "
             "runs it anew.\n")
 
 
-def _report_failures(results: list[Result]) -> None:
+def _whose(step: Step) -> str:
+    if check_plan.runs_at(step, Rung.MERGE):
+        return ("   Main was green on it when it landed, so the cause is in this branch or in something outside the "
+                "repository.\n")
+    return (f"   Main may not have run it: the step {step.name} is of the {step.rung.key} rung, so the cause may be "
+            "older than this branch.\n") if step.flows else ""
+
+
+def _report_failures(results: list[Result], placed: bool) -> None:
     for result in results:
         if result.status == EDITED:
-            print(f"\n== {result.step.name} passed, but these files changed while it ran, so the pass does not count: "
-                  f"{_some(result.edited)}. If you edited them, run bkf check again; if the step writes them, have git "
+            print(f"\n== {result.step.label} passed, but these files changed while it ran, so the pass does not count: "
+                  f"{_some(result.edited)}. If you edited them, run the same command again; if the step writes them, have git "
                   "ignore them.")
             continue
         status, final, gone = result.status, "", ""
@@ -659,25 +802,52 @@ def _report_failures(results: list[Result]) -> None:
                 status = f"{status}, on {result.machine} {ago(result.remembered)}, not run again"
             final = _final_there(result)
             gone = "" if result.log.is_file() else " (already gone)"
-        print(f"\n== {result.step.name}: {status}\n   command: {shown_command(result.step)}\n{final}"
+        whose = _whose(result.step) if placed else ""
+        print(f"\n== {result.step.label}: {status}\n   command: {shown_command(result.step)}\n{whose}{final}"
               f"   whole log: {result.log}{gone}\n")
         if not gone:
             print(tail_of(result.log, FAILURE_LINES))
 
 
+def run_for_test(root: Path, declaration: Declaration, names: list[str], store: Store,
+                 asked: str | None = None) -> tuple[bool, list[Result]]:
+    args = build_parser().parse_args(["--fast", *names])
+    if refresh_prepared(root, args) is not None:
+        return False, []
+    declaration = dataclasses.replace(declaration, steps=(*declaration.steps, *own_steps()))
+    plan = check_plan.build(root, declaration, None, True, store)
+    chosen, notes, _, known = choose(plan, store, args, {})
+    for note in notes:
+        print(note)
+    ran = Schedule(plan, chosen, store, default_jobs(), store.new_run(), TEST_MODE,
+                   asked_entry(asked)).run() if chosen else []
+    red = [result for result in (*known, *ran) if result.status != PASSED]
+    _report_failures(red, declaration.placed)
+    return not red, ran
+
+
 def check(root: Path, declaration: Declaration, args: argparse.Namespace, landing_on: str | None = None) -> int:
-    store = _open_store(root)
+    if not (args.commit or args.steps):
+        check_plan.require_placed_suites(root, declaration)
+    store = open_store(root)
     plan = check_plan.build(root, declaration, landing_on, args.fast, store, forced=args.again or args.all)
-    chosen, notes, skipped, known = choose(plan, store, args, merge_passes.passed_at_a_merge(root) if args.ci else {})
+    chosen, notes, skipped, known = choose(plan, store, args, merge_passes.passed_at_a_merge(root) if args.ci or args.release else {})
     declares = any(not step.name.startswith(check_plan.OWN_PREFIX) for step in declaration.steps)
-    if declares and plan.unclaimed and not (args.commit or args.ci or args.steps):
+    if declares and plan.unclaimed and not (args.commit or args.ci or args.release or args.steps):
         print(f"No step declares these changed files, so nothing counts as unchanged: {_some(plan.unclaimed)}. Add them to the inputs "
               "of the steps that read them, or to check.ignore in bkf.json when no step does.")
     for note in notes:
         print(note)
+    if landing_on:
+        for name, paths in plan.uncovered.items():
+            print(f"For information: no flow of {name} covers these changed files it reads: {_some(paths)}.")
     if args.list:
         for step in chosen:
-            print(f"would run  {step.name}: {shown_command(step)}")
+            for flow in step.flows:
+                print(f"would run  {step.name}:{flow}, for the change in {_some(plan.flows[step.name][flow].changed)}: "
+                      f"{shown_command(step)}")
+            if not step.flows:
+                print(f"would run  {step.name}: {shown_command(step)}")
         return EXIT_OK
     if landing_on and skipped:
         print(f"Nothing lands with a step it needs left out: {', '.join(skipped)}. Install what is missing.")
@@ -686,13 +856,13 @@ def check(root: Path, declaration: Declaration, args: argparse.Namespace, landin
         print("Nothing to run.")
         return EXIT_OK
     started = time.monotonic()
-    ran = run_steps(plan, chosen, store, default_jobs(), mode_of(args)) if chosen else []
+    ran = run_steps(plan, chosen, store, default_jobs(), mode_of(args), args.asked) if chosen else []
     results = [*known, *ran]
     red = [result for result in results if result.status != PASSED]
-    _report_failures(red)
+    _report_failures(red, declaration.placed)
     total = time.monotonic() - started
     if red:
-        print(f"{len(red)} of {len(results)} steps failed in {total:.0f}s: {', '.join(result.step.name for result in red)}")
+        print(f"{len(red)} of {len(results)} steps failed in {total:.0f}s: {', '.join(result.step.label for result in red)}")
         return EXIT_RED
     print(f"{len(results)} steps passed in {total:.0f}s.")
     return EXIT_OK
@@ -713,7 +883,7 @@ def refresh_prepared(root: Path, args: argparse.Namespace) -> int | None:
     red = unit_checkout.run_prepare(root, folder, prepare, inputs, session_prepare.prepare_timeout())
     if red:
         print(f"bkf check: worktree.prepare failed, so no check ran (see {folder}/prepare/gate.md): fix the cause, "
-              "then run bkf prepare or bkf check again", file=sys.stderr)
+              "then run bkf prepare or the same command again", file=sys.stderr)
         return EXIT_REFUSED
     print("worktree.prepare passed.")
     return None
@@ -755,9 +925,11 @@ def _show_budgets(budgets: Budgets, steps: tuple[Step, ...], by_mode: dict[str, 
         beside = "" if budget is None else f"  {budget:5g}s"
         print(f"{mode:<6}  {len(entries):4}  {_median(entries, 'run_seconds', 's'):>6}{beside}")
     for step in steps:
-        if step.ci:
+        if not check_plan.runs_at(step, Rung.MERGE):
             continue
-        level, lower = ("full", "ci") if step.slow else ("fast", "slow, ci")
+        level = "fast" if check_plan.runs_at(step, Rung.PIECE) else "full"
+        later = " or ".join(f'"{rung.key}"' for rung in (Rung.MERGE, Rung.MAIN)
+                            if rung > max(step.rung, Rung.PIECE))
         judged = [entry["seconds"] for entry in by_step.get(step.name, []) if entry.get("mode") == level]
         if not judged:
             continue
@@ -765,14 +937,14 @@ def _show_budgets(budgets: Budgets, steps: tuple[Step, ...], by_mode: dict[str, 
         median = statistics.median(judged)
         if median > budget:
             print(f"Over budget: {step.name} takes {median:g}s at the median of its {level} runs, above "
-                  f"budgets.{level} ({budget:g}s): split it, make it faster, or move it down a level ({lower}).")
+                  f"budgets.{level} ({budget:g}s): split it, make it faster, or give it \"rung\": {later}.")
 
 
 def _interrupted(signum: int, frame: object) -> None:
     raise SystemExit(128 + signum)
 
 
-def _open_store(root: Path) -> Store:
+def open_store(root: Path) -> Store:
     repo = bkf_store.repo_identity(root)
     store = Store(repo)
     try:
@@ -792,14 +964,15 @@ def main(argv: list[str] | None = None, directory: str | Path | None = None, lan
     if refusal:
         print(f"{refusal} Single steps are `.plan-porteiro/ponte bkf check STEP...`.", file=sys.stderr)
         return EXIT_REFUSED
-    if args.steps and (args.fast or args.commit or args.ci or args.all):
-        print("bkf check: name steps, or pass --fast, --commit, --ci or --all, not both", file=sys.stderr)
+    if args.steps and (args.fast or args.commit or args.ci or args.release or args.all):
+        print("bkf check: name steps, or pass --fast, --commit, --ci, --release or --all, not both", file=sys.stderr)
         return EXIT_REFUSED
     if args.again and not args.steps:
         print("bkf check: --again runs named steps once more, so name the steps, or pass --all for every step", file=sys.stderr)
         return EXIT_REFUSED
-    if args.fast and (args.commit or args.ci or args.all):
-        print("bkf check: --fast runs some steps with less work, so it cannot be combined with --commit, --ci or --all", file=sys.stderr)
+    if args.fast and (args.commit or args.ci or args.release or args.all):
+        print("bkf check: --fast runs some steps with less work, so it cannot be combined with --commit, --ci, "
+              "--release or --all", file=sys.stderr)
         return EXIT_REFUSED
     for name in [name for name in os.environ if name.startswith("GIT_")]:
         del os.environ[name]
@@ -812,10 +985,9 @@ def main(argv: list[str] | None = None, directory: str | Path | None = None, lan
     try:
         declaration = check_plan.declared(root) or Declaration(())
         declaration = dataclasses.replace(declaration, steps=(*declaration.steps, *own_steps()))
-        unknown = [name for name in args.steps if name not in {step.name for step in declaration.steps}]
-        if unknown:
-            print(f"bkf check: no step named {', '.join(unknown)}; the steps are "
-                  f"{', '.join(step.name for step in declaration.steps)}", file=sys.stderr)
+        unknown = _unknown_names(declaration, args.steps)
+        if unknown is not None:
+            print(f"bkf check: {unknown}", file=sys.stderr)
             return EXIT_REFUSED
         if args.times:
             return show_times(Store(bkf_store.repo_identity(root)), declaration)

@@ -32,6 +32,7 @@ bkf = "bkf_cli:main"
 [tool.setuptools]
 py-modules = [
     "publish_hint",
+    "nearest_tests",
     "git_path",
     "agent_models",
     "bkf_models",
@@ -82,8 +83,10 @@ py-modules = [
     "context_hook",
     "credential_stores",
     "check_broker",
+    "check_ladder",
     "check_plan",
     "check_store",
+    "command_folders",
     "comments_fix",
     "file_sweeps",
     "generate_inventory",

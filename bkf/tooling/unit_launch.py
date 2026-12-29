@@ -232,7 +232,15 @@ def _gate_section() -> str:
     )
 
 
-def _bridge_section(declaration: check_plan.Declaration) -> str:
+def _bridge_menu(declaration: check_plan.Declaration) -> str:
+    if declaration.placed:
+        return (
+            "`.plan-porteiro/ponte bkf check STEP...` or `STEP:FLOW...` repeats what was red the last time it ran here, "
+            "and only that. The same holds for a `KIND:CASE` of a suite above the piece rung, and for a test file of one "
+            "that your work did not add or change.\n"
+            "A run the user has to ask for is not yours to start: if the brief cannot hold without it, end with a "
+            "`BLOCKED:` line.\n"
+        )
     cases = "".join(
         f"`.plan-porteiro/ponte {form}` runs named cases of a suite, in place of files; {check_plan.CASE_FORM}.\n"
         for form in check_plan.case_forms(declaration.tests)
@@ -242,17 +250,23 @@ def _bridge_section(declaration: check_plan.Declaration) -> str:
         "`.plan-porteiro/ponte bkf check STEP...` runs single steps of the check while you work, and the gate does not "
         f"repeat what passed: {names}.\n"
     ) if names else ""
+    return cases + steps
+
+
+def _bridge_section(declaration: check_plan.Declaration) -> str:
     return (
         "\n## Command bridge\n\n"
         "The bridge runs outside your sandbox, where local databases and the network are, and returns output and "
         "exit code. It runs only these requests:\n\n"
         "`.plan-porteiro/ponte gate` runs the whole gate.\n"
-        "`.plan-porteiro/ponte bkf test FILE...` runs the test files you are writing. "
+        "`.plan-porteiro/ponte bkf test` runs the tests nearest to what you changed; "
+        "`.plan-porteiro/ponte bkf test FILE...` the ones you name. "
         "Give paths from the repository root, and quote one with spaces or parentheses.\n"
-        f"{cases}{steps}\n"
+        f"{_bridge_menu(declaration)}\n"
         "A test runner or a step's own command run by hand is refused, and nothing else in that call runs, edits "
         "included. `bkf.json` holds the command of each step.\n"
-        "The bridge refuses `bkf test` once you change `check.tests` in `bkf.json`, and a step once you change that step.\n"
+        "The bridge refuses `bkf test` once you change `check.tests` in `bkf.json`, and a step once you change that step: "
+        "the gate runs the changed declaration.\n"
     )
 
 

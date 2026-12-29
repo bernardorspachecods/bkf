@@ -70,12 +70,12 @@ COMMANDS = {
     ),
     "check": (
         "bkf_check",
-        "run the tests and checks the finished work needs (--fast midway)",
+        "check a piece that is done: 'bkf check --fast'",
         "after editing code",
     ),
     "test": (
         "bkf_test_files",
-        "run the test files or named cases you are writing: 'bkf test FILE...' or 'bkf test KIND:CASE...', never a whole suite",
+        "while you write, run the tests nearest to what changed: 'bkf test'",
         "after editing code",
     ),
     "ci": (

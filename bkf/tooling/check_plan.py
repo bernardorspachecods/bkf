@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import enum
 import functools
 import hashlib
 import json
@@ -22,6 +23,7 @@ import bkf_common
 import check_store
 from bkf_common import DECLARATION_NAME, DIAGRAM_NAME
 from unit_diffbase import snapshot_tree
+from unit_errors import RunError
 
 SECTION = "check"
 SECTION_VERSION = 2
@@ -34,11 +36,12 @@ GLOB_ONLY_GIT_READS = re.compile(r"[\[\\]")
 WHOLE_REPOSITORY = "."
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 FAST = "fast"
-SECTION_KEYS = {"version", "tools", "ignore", "steps", "budgets", "tests"}
+SECTION_KEYS = {"version", "tools", "ignore", "steps", "budgets", "tests", "suites"}
 STEP_KEYS = {"run", "inputs", "slow", "commit", "requires", "timeout", "cores", "memory_gib", "lock",
-             "lock_places", "changed", "ci", "kind"}
+             "lock_places", "changed", "ci", "kind", "rung", "suites", "covers"}
 FILES_PLACEHOLDER = "{files}"
 CASES_PLACEHOLDER = "{cases}"
+WHOLE_STEP_FLOW = "*"
 CASE_KIND_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 CASE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*")
 CASE_FORM = "a case name starts with a letter or digit and holds only letters, digits and . _ : -"
@@ -50,13 +53,28 @@ class CheckError(Exception):
     pass
 
 
+class Rung(enum.IntEnum):
+    COMMIT = 0
+    PIECE = 1
+    MERGE = 2
+    MAIN = 3
+    RELEASE = 4
+
+    @property
+    def key(self) -> str:
+        return self.name.lower()
+
+
+RUNG_NAMES = ", ".join(f'"{rung.key}"' for rung in Rung)
+OLD_RUNG_KEYS = {"commit": Rung.COMMIT, "slow": Rung.MERGE, "ci": Rung.MAIN}
+
+
 @dataclasses.dataclass(frozen=True)
 class Step:
     name: str
     run: str
     inputs: tuple[str, ...]
-    slow: bool = False
-    commit: bool = False
+    rung: Rung = Rung.PIECE
     requires: str | None = None
     timeout: float = DEFAULT_TIMEOUT
     cores: tuple[int, int] = (1, 1)
@@ -64,9 +82,23 @@ class Step:
     lock: str | None = None
     lock_places: int | None = None
     changed: bool = False
-    ci: bool = False
     kind: str | None = None
     dir: str = WHOLE_REPOSITORY
+    suites: tuple[str, ...] = dataclasses.field(default=(), compare=False)
+    covers: tuple[tuple[str, tuple[str, ...]], ...] = dataclasses.field(default=(), compare=False)
+    flows: tuple[str, ...] = ()
+
+    @property
+    def label(self) -> str:
+        return flow_name(self, ",".join(self.flows)) if self.flows else self.name
+
+
+def flow_name(step: Step, flow: str) -> str:
+    return f"{step.name}:{flow}"
+
+
+def runs_at(step: Step, rung: Rung) -> bool:
+    return step.rung <= rung
 
 
 @dataclasses.dataclass(frozen=True)
@@ -81,6 +113,7 @@ class Kind:
     files: tuple[str, ...]
     run: str
     dir: str
+    list: str | None = None
 
     @property
     def cases(self) -> bool:
@@ -100,6 +133,8 @@ class Declaration:
     tools: tuple[str, ...] = ()
     budgets: Budgets | None = None
     tests: Tests | None = None
+    suites: str | None = None
+    placed: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -107,6 +142,14 @@ class Changes:
     paths: tuple[str, ...]
     read: check_store.Start | None
     since: check_store.Start | None
+
+
+@dataclasses.dataclass(frozen=True)
+class Flow:
+    paths: tuple[str, ...]
+    own: tuple[str, ...]
+    key: str
+    changed: tuple[str, ...]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -122,6 +165,8 @@ class Plan:
     fast: bool = False
     changes: dict[str, Changes] = dataclasses.field(default_factory=dict)
     files: dict[str, tuple[str, ...]] = dataclasses.field(default_factory=dict)
+    flows: dict[str, dict[str, Flow]] = dataclasses.field(default_factory=dict)
+    uncovered: dict[str, tuple[str, ...]] = dataclasses.field(default_factory=dict)
 
 
 def _git(root: Path, *arguments: str, environ: dict[str, str] | None = None) -> str:
@@ -199,7 +244,7 @@ def _folder(value: Any, where: str) -> str:
 
 def _kind(name: str, value: Any) -> Kind:
     where = f"{SECTION}.tests.kinds.{name}"
-    entry = _object(value, where, {"files", "cases", "run", "dir"})
+    entry = _object(value, where, {"files", "cases", "run", "dir", "list"})
     if "files" in entry and "cases" in entry:
         raise CheckError(f'{DECLARATION_NAME}: {where} has both files and cases: keep "files": [GLOB, ...] with '
                          f'{FILES_PLACEHOLDER} in run for test files, or "cases": true with {CASES_PLACEHOLDER} in run '
@@ -225,7 +270,11 @@ def _kind(name: str, value: Any) -> Kind:
     if not isinstance(run, str) or run.count(placeholder) != 1 or other in run:
         raise CheckError(f"{DECLARATION_NAME}: {where}.run must be a command with {placeholder} exactly once "
                          f"and no {other}")
-    return Kind(name, files, run, _folder(entry.get("dir", WHOLE_REPOSITORY), f"{where}.dir"))
+    listed = entry.get("list")
+    if "list" in entry and (files or not isinstance(listed, str) or not listed.strip()):
+        raise CheckError(f"{DECLARATION_NAME}: {where}.list must be a command that prints the cases of a kind of cases, "
+                         "one per line; a kind of test files has none")
+    return Kind(name, files, run, _folder(entry.get("dir", WHOLE_REPOSITORY), f"{where}.dir"), listed)
 
 
 def _tests(value: Any) -> Tests:
@@ -263,6 +312,15 @@ def case_of(tests: Tests, argument: str) -> tuple[Kind, str] | None:
     name, colon, case = argument.partition(":")
     kind = next((kind for kind in tests.kinds if colon and kind.cases and kind.name == name), None)
     return None if kind is None else (kind, case)
+
+
+def step_and_flow(declaration: Declaration, name: str) -> tuple[Step, str | None] | None:
+    exact = next((step for step in declaration.steps if step.name == name), None)
+    if exact is not None:
+        return exact, None
+    holding = [step for step in declaration.steps if name.startswith(flow_name(step, ""))]
+    step = max(holding, key=lambda step: len(step.name), default=None)
+    return None if step is None else (step, name.removeprefix(flow_name(step, "")))
 
 
 def case_forms(tests: Tests) -> tuple[str, ...]:
@@ -315,6 +373,42 @@ def _lock(entry: dict[str, Any], where: str) -> tuple[str | None, int | None]:
     return lock, places
 
 
+def _rung(entry: dict[str, Any], where: str) -> Rung:
+    old = [key for key in OLD_RUNG_KEYS if key in entry]
+    if "rung" in entry:
+        if old:
+            raise CheckError(f"{DECLARATION_NAME}: {where} has both rung and {', '.join(old)}: keep rung, the one key "
+                             "that says where a step runs, and remove the others")
+        named = next((rung for rung in Rung if rung.key == entry["rung"]), None)
+        if named is None:
+            raise CheckError(f"{DECLARATION_NAME}: {where}.rung must be one of {RUNG_NAMES}")
+        return named
+    rungs = [OLD_RUNG_KEYS[key] for key in old if _flag(entry, key, where)]
+    if Rung.MERGE in rungs and Rung.MAIN in rungs:
+        raise CheckError(f"{DECLARATION_NAME}: {where}.ci and {where}.slow cannot both be true: write one "
+                         f'"rung" instead, "{Rung.MAIN.key}" for a step only CI runs, or "{Rung.MERGE.key}" for one '
+                         "a full bkf check runs")
+    return max(rungs, default=Rung.PIECE)
+
+
+def _covers(value: Any, kind: str | None, tests: Tests, where: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    if not isinstance(value, dict) or not value:
+        raise CheckError(f"{DECLARATION_NAME}: {where} must be an object from a flow to the paths whose change runs it")
+    of_cases = any(each.name == kind and each.cases for each in tests.kinds)
+    found = []
+    for flow, paths in value.items():
+        if kind is None and flow != WHOLE_STEP_FLOW:
+            raise CheckError(f'{DECLARATION_NAME}: {where} has the flow {flow!r}, but a step with run has no parts: its '
+                             f'only flow is "{WHOLE_STEP_FLOW}", the step itself')
+        if of_cases and not CASE_NAME.fullmatch(flow):
+            raise CheckError(f"{DECLARATION_NAME}: {where}: {flow!r} is not a case name: {CASE_FORM}")
+        covered = _paths(paths, f"{where}[{flow!r}]", whole=False)
+        if not covered:
+            raise CheckError(f"{DECLARATION_NAME}: {where}[{flow!r}] names no path, so a change would never run it")
+        found.append((flow, covered))
+    return tuple(found)
+
+
 def _step(name: str, entry: Any, tests: Tests) -> Step:
     where = f"{SECTION}.steps.{name}"
     if not isinstance(entry, dict):
@@ -337,13 +431,11 @@ def _step(name: str, entry: Any, tests: Tests) -> Step:
     if not _whole(memory_gib) or memory_gib < 0:
         raise CheckError(f"{DECLARATION_NAME}: {where}.memory_gib must be a whole number at or above 0")
     lock, lock_places = _lock(entry, where)
-    slow, ci = _flag(entry, "slow", where), _flag(entry, "ci", where)
-    if slow and ci:
-        raise CheckError(f"{DECLARATION_NAME}: {where}.ci and {where}.slow cannot both be true: keep ci for a step only "
-                         "CI runs, or slow for one a full bkf check runs")
-    return Step(name, run, inputs, slow, _flag(entry, "commit", where), requires, timeout,
+    return Step(name, run, inputs, _rung(entry, where), requires, timeout,
                 cores=cores, memory_gib=memory_gib, lock=lock, lock_places=lock_places,
-                changed=_flag(entry, "changed", where), ci=ci, kind=kind, dir=folder)
+                changed=_flag(entry, "changed", where), kind=kind, dir=folder,
+                suites=_strings(entry.get("suites", []), f"{where}.suites"),
+                covers=_covers(entry["covers"], kind, tests, f"{where}.covers") if "covers" in entry else ())
 
 
 def _every_kind_run(tests: Tests, steps: tuple[Step, ...]) -> None:
@@ -380,12 +472,18 @@ def parse(text: str) -> Declaration | None:
     tests = _tests(section.get("tests"))
     parsed = tuple(_step(name, entry, tests) for name, entry in steps.items())
     _every_kind_run(tests, parsed)
+    suites = section.get("suites")
+    if suites is not None and (not isinstance(suites, str) or not suites.strip()):
+        raise CheckError(f"{DECLARATION_NAME}: {SECTION}.suites must be a command that prints the name of every suite "
+                         "of the repository, one per line")
     return Declaration(
         parsed,
         _paths(section.get("ignore", []), f"{SECTION}.ignore", whole=False),
         _strings(section.get("tools", []), f"{SECTION}.tools"),
         budgets,
         tests,
+        suites,
+        any("rung" in entry for entry in steps.values()),
     )
 
 
@@ -463,10 +561,10 @@ def _matched(root: Path, tree: str, spec: str) -> frozenset[int]:
     return frozenset(found)
 
 
-def _read_by(step: Step, files: tuple[str, ...]) -> Select:
+def _named(specs: Iterable[str], files: Iterable[str] = ()) -> Select:
     def select(root: Path, tree: str) -> set[int]:
         paths = _listing(root, tree).paths
-        return set().union(*(_matched(root, tree, spec) for spec in step.inputs),
+        return set().union(*(_matched(root, tree, spec) for spec in specs),
                            *(_at_or_below(paths, name) for name in files))
     return select
 
@@ -524,8 +622,54 @@ def fingerprints(root: Path, tree: str, steps: tuple[Step, ...], files: dict[str
                         "fix the path, or remove it if the step no longer reads it"
                     )
         of_kind = files.get(step.name, ())
-        found[step.name] = _hashed("\0".join((*of_kind, _listed(root, tree, _read_by(step, of_kind)))))
+        found[step.name] = _hashed("\0".join((*of_kind, _listed(root, tree, _named(step.inputs, of_kind)))))
     return found
+
+
+def _require_flows(root: Path, tree: str, step: Step, tests: Tests, files: dict[str, tuple[str, ...]]) -> None:
+    where = f"{DECLARATION_NAME}: {SECTION}.steps.{step.name}.covers"
+    for flow, paths in step.covers:
+        for path in paths:
+            if not _matched(root, tree, path):
+                raise CheckError(f"{where}[{flow!r}] names {path}, which holds no file: fix the path, or remove it")
+    if step.kind is None:
+        return
+    kind = next(kind for kind in tests.kinds if kind.name == step.kind)
+    if not kind.cases:
+        known, say = files[step.name], f"is not a file of the kind {kind.name}: write it from the repository root"
+    elif kind.list is None:
+        return
+    else:
+        printed = _printed(root / kind.dir, f"tests.kinds.{kind.name}.list", kind.list)
+        known, say = tuple(map(str.strip, printed.splitlines())), f"is not a case that {SECTION}.tests.kinds.{kind.name}.list prints"
+    for flow, _ in step.covers:
+        if flow not in known:
+            raise CheckError(f"{where} names the flow {flow!r}, which {say}")
+
+
+def flow_command(tests: Tests, step: Step, flows: tuple[str, ...]) -> str:
+    if step.kind is None:
+        return step.run
+    kind = next(kind for kind in tests.kinds if kind.name == step.kind)
+    return kind_command(kind.run, flows if kind.cases else [posixpath.relpath(path, step.dir) for path in flows])
+
+
+def _flows_of(root: Path, tree: str, base: str, step: Step, tests: Tests, tools: str) -> dict[str, Flow]:
+    of_files = any(kind.name == step.kind and not kind.cases for kind in tests.kinds)
+    found = {}
+    for name, paths in step.covers:
+        own = (name,) if of_files else ()
+        content = _hashed(_listed(root, tree, _named(paths, own)))
+        key = _hashed("\0".join(("flow", step.name, flow_command(tests, step, (name,)), step.dir, name, content, tools)))
+        found[name] = Flow(paths, own, key, changed_files(root, base or EMPTY_TREE, tree, _named(paths, own)))
+    return found
+
+
+def _uncovered(root: Path, tree: str, base: str, step: Step, files: tuple[str, ...],
+               flows: dict[str, Flow]) -> tuple[str, ...]:
+    read = changed_files(root, base or EMPTY_TREE, tree, _named(step.inputs, files))
+    covered = {path for flow in flows.values() for path in flow.changed}
+    return tuple(path for path in read if path not in covered)
 
 
 def _target_tip(root: Path, target: str | None) -> tuple[str, str, str] | None:
@@ -574,20 +718,74 @@ def changed_files(root: Path, before: str, after: str, select: Select) -> tuple[
     return tuple(os.fsdecode(path) for path in sorted({path for path, _ in contents[0] ^ contents[1]}))
 
 
+def tracked_files(root: Path, tree: str) -> tuple[str, ...]:
+    return tuple(map(os.fsdecode, _listing(root, tree).paths))
+
+
+def all_changes(root: Path, before: str, after: str) -> tuple[str, ...]:
+    return changed_files(root, before, after, _everything)
+
+
+def step_changes(root: Path, before: str, after: str, step: Step) -> tuple[str, ...]:
+    return changed_files(root, before, after, _named(step.inputs))
+
+
+def since_merge_base(root: Path) -> str:
+    return _baseline(root, None)[0] or merge_git.head_of(root) or EMPTY_TREE
+
+
+def touched_by_work(root: Path, base: str | None = None) -> Callable[[str], bool]:
+    @functools.cache
+    def touched() -> frozenset[str]:
+        try:
+            before = base or _baseline(root, None)[0]
+            if not before:
+                return frozenset()
+            tree = snapshot_tree(root)
+            return frozenset(all_changes(root, before, tree)) & frozenset(tracked_files(root, tree))
+        except (CheckError, merge_git.GitError, RunError, OSError):
+            return frozenset()
+
+    return lambda path: path in touched()
+
+
+def _printed(root: Path, key: str, command: str) -> str:
+    try:
+        result = subprocess.run(
+            ["bash", "-c", command], cwd=root, capture_output=True, text=True, check=False,
+            stdin=subprocess.DEVNULL, timeout=TOOLS_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        raise CheckError(f"{DECLARATION_NAME}: the {SECTION}.{key} command took over {TOOLS_TIMEOUT} seconds: "
+                         f"{command}") from None
+    if result.returncode != 0:
+        raise CheckError(f"{DECLARATION_NAME}: the {SECTION}.{key} command failed: {command}: {result.stderr.strip()}")
+    return result.stdout
+
+
+def require_placed_suites(root: Path, declaration: Declaration) -> None:
+    if declaration.suites is None:
+        return
+    printed = dict.fromkeys(filter(None, map(str.strip, _printed(root, "suites", declaration.suites).splitlines())))
+    owned = {name for step in declaration.steps for name in step.suites}
+    problems = []
+    unplaced = [name for name in printed if name not in owned]
+    if unplaced:
+        problems.append(f"no step owns these suites that {SECTION}.suites prints: {', '.join(unplaced)}. Give each a "
+                        f'step with a "rung" ({RUNG_NAMES}) and name it in that step\'s "suites": [NAME, ...]')
+    for step in declaration.steps:
+        unknown = [name for name in step.suites if name not in printed]
+        if unknown:
+            problems.append(f"{SECTION}.steps.{step.name}.suites names {', '.join(unknown)}, which {SECTION}.suites "
+                            "does not print: write each name as the command prints it, or remove it")
+    if problems:
+        raise CheckError(f"{DECLARATION_NAME}: " + "; ".join(problems))
+
+
 def _tool_versions(root: Path, commands: tuple[str, ...]) -> str:
     lines = [platform.platform()]
     for command in commands:
-        try:
-            result = subprocess.run(
-                ["bash", "-c", command], cwd=root, capture_output=True, text=True, check=False,
-                stdin=subprocess.DEVNULL, timeout=TOOLS_TIMEOUT,
-            )
-        except subprocess.TimeoutExpired:
-            raise CheckError(f"{DECLARATION_NAME}: the {SECTION}.tools command took over {TOOLS_TIMEOUT} seconds: "
-                             f"{command}") from None
-        if result.returncode != 0:
-            raise CheckError(f"{DECLARATION_NAME}: the {SECTION}.tools command failed: {command}: {result.stderr.strip()}")
-        lines.append(f"{command}\n{result.stdout}")
+        lines.append(f"{command}\n{_printed(root, 'tools', command)}")
     return hashlib.sha256("\n".join(lines).encode()).hexdigest()
 
 
@@ -595,7 +793,7 @@ def start_identity(root: Path, step: Step, tools: str) -> str:
     return _hashed(json.dumps([str(root), step.name, step.run, step.kind, step.dir, step.inputs, tools]))
 
 
-def _has_tree(root: Path, tree: str) -> bool:
+def has_tree(root: Path, tree: str) -> bool:
     try:
         _listing(root, tree)
     except CheckError:
@@ -607,7 +805,7 @@ def _changes_of(plan: Plan, step: Step, base: str, store: check_store.Store | No
     read = store.start(plan.root, step.name) if store else None
     usable = (not forced and read is not None and read.identity == start_identity(plan.root, step, plan.tools)
               and check_store.age_of(read.at) is not None and store.proof_age(read.proof) is not None
-              and _has_tree(plan.root, read.tree))
+              and has_tree(plan.root, read.tree))
     since = read if usable else None
     before = since.tree if since else base or EMPTY_TREE
     return Changes(changed_files(plan.root, before, plan.tree, _everything), read, since)
@@ -634,9 +832,17 @@ def build(root: Path, declaration: Declaration, target: str | None = None, fast:
             if value == current[name] and files.get(name) != ():
                 unchanged.setdefault(name, label)
     nothing_unchanged_for = unclaimed_since[0] if unclaimed_since and all(unclaimed_since) else ()
+    tools = _tool_versions(root, declaration.tools)
+    covering = tuple(step for step in declaration.steps if step.covers)
+    for step in covering:
+        _require_flows(root, tree, step, declaration.tests, files)
+    flows = {step.name: _flows_of(root, tree, base, step, declaration.tests, tools) for step in covering}
+    uncovered = {step.name: _uncovered(root, tree, base, step, files.get(step.name, ()), flows[step.name])
+                 for step in covering if not runs_at(step, Rung.PIECE)}
     plan = Plan(root, declaration, tree, current, unchanged, nothing_unchanged_for,
-                _fingerprint_undeclared(root, tree, declaration), _tool_versions(root, declaration.tools),
-                fast=fast, files=files)
+                _fingerprint_undeclared(root, tree, declaration), tools,
+                fast=fast, files=files, flows=flows,
+                uncovered={name: paths for name, paths in uncovered.items() if paths})
     if not fast:
         return plan
     changes = {step.name: _changes_of(plan, step, base, store, forced) for step in declaration.steps if step.changed}
@@ -657,11 +863,19 @@ def key_of(plan: Plan, step: Step, fast: bool = False) -> str:
     return hashlib.sha256("\0".join(parts).encode()).hexdigest()
 
 
+def flow_red_key(plan: Plan, step: Step, flow: str) -> str:
+    return _hashed("\0".join((plan.flows[step.name][flow].key, content_key_of(plan, step))))
+
+
 def edited_since(plan: Plan, step: Step) -> tuple[str, ...]:
     tree = snapshot_tree(plan.root)
     if tree == plan.tree:
         return ()
-    read = changed_files(plan.root, plan.tree, tree, _read_by(step, plan.files.get(step.name, ())))
+    if step.flows:
+        of_step = [plan.flows[step.name][name] for name in step.flows]
+        covered = _named([path for flow in of_step for path in flow.paths], [path for flow in of_step for path in flow.own])
+        return changed_files(plan.root, plan.tree, tree, covered)
+    read = changed_files(plan.root, plan.tree, tree, _named(step.inputs, plan.files.get(step.name, ())))
     undeclared = changed_files(plan.root, plan.tree, tree, _undeclared(plan.declaration))
     return tuple(sorted({*read, *undeclared}))
 

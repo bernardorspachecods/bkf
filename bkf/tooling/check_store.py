@@ -10,14 +10,15 @@ import tempfile
 import time
 from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 import bkf_store
 
+PASSED = "passed"
 PROOF_LIFETIME_SECONDS = 24 * 60 * 60
 KEPT_RUNS = 20
 RUN_LIFETIME_SECONDS = 24 * 60 * 60
-KEPT_HISTORY = 5000
+KEPT_HISTORY = 50_000
 
 
 def age_of(moment: float) -> float | None:
@@ -73,6 +74,7 @@ class Store:
         self.proofs = self.home / "proofs"
         self.reds = self.home / "reds"
         self.starts = self.home / "starts"
+        self.lasts = self.home / "lasts"
         self.runs = self.home / "runs"
         self.history = self.home / "history.jsonl"
 
@@ -112,6 +114,39 @@ class Store:
         self.starts.mkdir(parents=True, exist_ok=True)
         bkf_store.write_atomic(self._start_path(root, step), json.dumps(dataclasses.asdict(start)))
         _drop_expired(self.starts)
+
+    def _last_path(self, root: Path) -> Path:
+        return self.lasts / hashlib.sha256(str(root).encode()).hexdigest()
+
+    def _last_record(self, root: Path) -> dict[str, Any]:
+        try:
+            return json.loads(self._last_path(root).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+
+    def last(self, root: Path, step: str) -> str | None:
+        return self._last_record(root).get("steps", {}).get(step)
+
+    def keep_last(self, root: Path, step: str, status: str) -> None:
+        with bkf_store.locked(self.home):
+            steps = {**self._last_record(root).get("steps", {}), step: status}
+            self._keep_record(root, {"steps": steps})
+
+    def tested(self, root: Path) -> str | None:
+        return self._last_record(root).get("tested")
+
+    def keep_tested(self, root: Path, tree: str) -> None:
+        with bkf_store.locked(self.home):
+            self._keep_record(root, {"tested": tree})
+
+    def _keep_record(self, root: Path, change: dict[str, Any]) -> None:
+        record = {"steps": {}, **self._last_record(root), **change, "root": str(root)}
+        self.lasts.mkdir(parents=True, exist_ok=True)
+        bkf_store.write_atomic(self._last_path(root), json.dumps(record))
+        for path in self.lasts.iterdir():
+            with contextlib.suppress(OSError, ValueError, KeyError):
+                if not Path(json.loads(path.read_text(encoding="utf-8"))["root"]).is_dir():
+                    path.unlink()
 
     def forget_start(self, root: Path, step: str) -> None:
         with bkf_store.locked(self.home):
@@ -218,3 +253,9 @@ class Store:
     def free_slots(self, handles: Iterable[int]) -> None:
         for handle in handles:
             self.free_slot(handle)
+
+
+def last_results(root: Path) -> Callable[[str], str | None]:
+    def last(name: str) -> str | None:
+        return Store(bkf_store.repo_identity(root)).last(root, name)
+    return last

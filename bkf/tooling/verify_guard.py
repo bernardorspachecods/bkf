@@ -1,15 +1,24 @@
 from __future__ import annotations
 
+import dataclasses
+import functools
 import os
 import posixpath
 import re
+import shlex
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import check_broker
 from agent_modes import expansions
+from command_folders import NOT_LITERAL, calls_with_folders, without_redirections
 from launch_guard import _deny, command_segments, program_inside_timeout, shell_strings, top_segments
+
+if TYPE_CHECKING:
+    from check_ladder import Where
+    from check_plan import Declaration, Step
 
 SLEEP_LIMIT = 30
 UNITS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
@@ -55,6 +64,7 @@ WAIT_REASON = (
 )
 
 Command = tuple[str, list[str]]
+Script = tuple[str, str, list[str]]
 
 
 def _scripts(command: str) -> Iterator[str]:
@@ -160,19 +170,24 @@ def _loop_reads_load(script: str) -> bool:
 
 
 def _manager_script(name: str, args: list[str]) -> str | None:
+    found = _manager_call(name, args)
+    return None if found is None else found[0]
+
+
+def _manager_call(name: str, args: list[str]) -> Command | None:
     if name not in MANAGER_VALUE_OPTIONS:
         return None
     rest = _manager_words(name, args)
     if rest[:1] in (["run"], ["run-script"]):
         rest = _after_options(rest[1:], MANAGER_VALUE_OPTIONS[name])
-        return rest[0] if rest else None
+    elif rest[:1] in (["t"], ["tst"]):
+        rest = ["test", *rest[1:]]
+    elif rest and (rest[0] not in ("test", "start") if name == "npm" else rest[0] in MANAGER_COMMANDS):
+        return None
     if not rest:
         return None
-    if rest[0] in ("t", "tst"):
-        return "test"
-    if name == "npm":
-        return rest[0] if rest[0] in ("test", "start") else None
-    return None if rest[0] in MANAGER_COMMANDS else rest[0]
+    script, *given = rest
+    return script, given[1:] if given[:1] == ["--"] else given
 
 
 def _node_file(args: list[str]) -> int:
@@ -245,50 +260,48 @@ def _file_position(name: str, args: list[str]) -> int | None:
     return position if position < len(args) else None
 
 
-def _script_of(commands: list[Command], root: str = "", base: str = "") -> tuple[str, str, list[str]] | None:
+def _run_directly(words: list[str], command: Command) -> Command | None:
+    name, args = command
+    position = len(words) - len(args) - 1
+    path = words[position].lstrip("({") if position >= 0 else ""
+    return (path, args) if "/" in path and os.path.basename(path) == name else None
+
+
+def _script_of(commands: list[Command], where: Where, direct: Command | None = None) -> Script | None:
     for name, args in reversed(commands):
-        script = _manager_script(name, args)
+        script = _manager_call(name, args)
         if script:
-            return "script", script, []
+            return "script", *script
         if (position := _file_position(name, args)) is not None:
-            path = args[position]
-            if posixpath.isabs(path):
-                path = path.removeprefix(f"{root}/") if root else path
-            else:
-                path = posixpath.normpath(posixpath.join(base, path))
-            return ("node" if name == "node" else "file"), path, args[position + 1:]
-    return None
+            return ("node" if name == "node" else "file"), where.path(args[position]), args[position + 1:]
+    return None if direct is None else ("file", where.path(direct[0]), direct[1])
 
 
-def _same_script(given: tuple[str, str, list[str]] | None, declared: tuple[str, str, list[str]] | None) -> bool:
+def _same_script(given: Script | None, declared: Script | None) -> bool:
     if given is None or declared is None or given[:2] != declared[:2]:
         return False
-    if given[0] != "file":
+    if given[0] == "node":
         return True
     fixed = []
-    for word in declared[2]:
+    for word in without_redirections(declared[2]):
         if any(placeholder in word for placeholder in PLACEHOLDERS_WITHOUT_THEIR_CLOSING_BRACE):
             break
         fixed.append(word)
     return given[2][:len(fixed)] == fixed
 
 
-def _every_command(script: str) -> Iterator[tuple[list[Command], bool]]:
-    for words, _ in top_segments(script):
-        commands = _commands_unless_passing(words)
-        if commands is None:
-            continue
-        codes = list(shell_strings(words))
-        if commands:
-            wraps_shell_code = bool(codes)
-            yield commands, wraps_shell_code
-        for code in codes:
-            yield from _every_command(code)
+def _every_call(script: str, folder: Path | None) -> Iterator[tuple[list[str], Path | None]]:
+    calls = calls_with_folders(script, folder)
+    for words, at in calls:
+        yield words, at
+        for code in shell_strings(words) if _commands_unless_passing(words) is not None else ():
+            yield from _every_call(code, at)
+    around = {at for words, at in calls if any("$(" in word or "`" in word for word in words)}
     for inner in expansions(script):
-        yield from _every_command(inner)
+        yield from _every_call(inner, next(iter(around)) if len(around) == 1 else None)
 
 
-def _last_commands(script: str) -> list[Command]:
+def _last_call(script: str) -> tuple[list[Command], Command | None]:
     last: list[str] = []
     starts = True
     for words, separator in top_segments(script):
@@ -296,16 +309,38 @@ def _last_commands(script: str) -> list[Command]:
             last, starts = words, False
         starts = starts or separator in CHAIN_SEPARATORS
     commands = _commands_unless_passing(last)
-    if commands is None:
-        return []
+    if not commands:
+        return [], None
     codes = list(shell_strings(last))
-    return _last_commands(codes[-1]) if codes else commands
+    return _last_call(codes[-1]) if codes else (commands, _run_directly(last, commands[-1]))
 
 
-def _version_2(cwd: object) -> tuple | None:
-    if not isinstance(cwd, str):
-        return None
-    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True,
+@dataclasses.dataclass(frozen=True)
+class Repository:
+    root: str
+    declaration: Declaration
+
+    @functools.cached_property
+    def runs(self) -> list[tuple[Step, list[Command], Script | None]]:
+        from check_ladder import Where
+
+        templates = {kind.name: kind.run for kind in self.declaration.tests.kinds}
+        found = []
+        for step in self.declaration.steps:
+            commands, direct = _last_call(templates.get(step.kind, step.run))
+            where = Where("", "" if step.dir == "." else step.dir)
+            found.append((step, commands, _script_of(commands, where, direct if self.declaration.placed else None)))
+        return found
+
+    def where(self, folder: str) -> Where:
+        from check_ladder import Where
+
+        base = posixpath.relpath(os.path.realpath(folder), self.root)
+        return Where(self.root, "" if base == "." or base.startswith("..") else base)
+
+
+def _repository(folder: str) -> Repository | None:
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=folder, capture_output=True, text=True,
                          check=False, timeout=1)
     if top.returncode != 0:
         return None
@@ -316,7 +351,7 @@ def _version_2(cwd: object) -> tuple | None:
         declaration = check_plan.declared(Path(root))
     except check_plan.CheckError:
         return None
-    return None if declaration is None else (root, declaration)
+    return None if declaration is None else Repository(root, declaration)
 
 
 def _tests_reason(tests) -> str:
@@ -332,40 +367,117 @@ def _tests_reason(tests) -> str:
     ) + (f" Named cases of a suite: {forms}." if forms else "")
 
 
-def _owners(given: Command, same: list[tuple[str, list[Command]]]) -> list[str]:
-    exact = [label for label, last in same if last[-1] == given]
+def _owners(given: Command, same: list[tuple[Step, list[Command]]]) -> list[Step]:
+    exact = [step for step, last in same if last[-1:] == [given]]
     if exact or not same:
         return exact
-    words = {label: set(last[-1][1]) for label, last in same}
-    shared_by_all = set.intersection(*words.values())
-    holding = [label for label, held in words.items() if held & set(given[1]) - shared_by_all]
-    return holding or list(words)
+    words = [(step, set(last[-1][1])) for step, last in same]
+    shared_by_all = set.intersection(*(held for _, held in words))
+    holding = [step for step, held in words if held & set(given[1]) - shared_by_all]
+    return holding or [step for step, _ in words]
 
 
-def _tests_by_hand(command: str, cwd: object) -> str | None:
-    suspects = [
-        (commands, wraps) for commands, wraps in _every_command(command)
-        if any(_runs_tests(*each) for each in commands) or not wraps and _script_of(commands)
-    ]
-    found = _version_2(cwd) if suspects else None
-    if found is None:
+def _suite_owners(script: Script | None, steps: tuple[Step, ...]) -> list[Step]:
+    if script is None:
+        return []
+    kind, target, args = script
+    given = [target, *args] if kind == "script" else [target]
+    return [step for step in steps
+            if any(not NOT_LITERAL.intersection(name) and given[:len(name.split())] == name.split()
+                   for name in step.suites)]
+
+
+def _started(words: list[str], commands: list[Command], repository: Repository,
+             where: Where) -> tuple[Script | None, list[Step]]:
+    declaration = repository.declaration
+    scripts: list[Script | None] = []
+    if not any(shell_strings(words)):
+        direct = _run_directly(words, commands[-1]) if declaration.placed else None
+        scripts = [_script_of(commands, each, direct) for each in (where, dataclasses.replace(where, folder=""))]
+    same = [(step, last) for step, last, theirs in repository.runs
+            if any(_same_script(script, theirs) for script in scripts)]
+    script = scripts[0] if scripts else None
+    named = _suite_owners(script, declaration.steps) if declaration.placed else []
+    return script, _owners(commands[-1], same) or named
+
+
+def owners_by_hand(argv: list[str], repository: Repository) -> list[Step]:
+    for words, at in _every_call(shlex.join(argv), Path(repository.root)):
+        commands = _commands_unless_passing(words)
+        if commands:
+            owners = _started(words, commands, repository, repository.where(str(at or repository.root)))[1]
+            if owners:
+                return owners
+    return []
+
+
+def _may_be_a_test(words: list[str], commands: list[Command]) -> bool:
+    if any(_runs_tests(*each) for each in commands):
+        return True
+    return not any(shell_strings(words)) and (_run_directly(words, commands[-1]) is not None or any(
+        _manager_script(*each) or _file_position(*each) is not None for each in commands))
+
+
+def _in_unit() -> bool:
+    import unit_gate
+
+    return bool(os.environ.get(unit_gate.UNIT_SANDBOX_VARIABLE))
+
+
+def _too_high(args: list[str], repository: Repository, folder: str) -> str | None:
+    import check_ladder
+    import check_plan
+    import check_store
+
+    root = Path(repository.root)
+    return check_ladder.refusal(repository.declaration, args, check_store.last_results(root), repository.where(folder),
+                                check_plan.touched_by_work(root), _in_unit())
+
+
+def _by_hand(words: list[str], commands: list[Command], repository: Repository, folder: str) -> str | None:
+    import check_ladder
+    import check_plan
+
+    declaration = repository.declaration
+    where = repository.where(folder)
+    name, args = commands[-1]
+    if declaration.placed and name in SHELLS and args[:1] == ["-n"]:
         return None
-    root, declaration = found
-    templates = {kind.name: kind.run for kind in declaration.tests.kinds}
-    runs = [(f"step `{step.name}`", templates.get(step.kind, step.run), "" if step.dir == "." else step.dir)
-            for step in declaration.steps]
-    declared = [(label, _last_commands(run), _script_of(_last_commands(run), base=folder))
-                for label, run, folder in runs]
-    base = posixpath.relpath(os.path.realpath(cwd), root) if isinstance(cwd, str) else "."
-    base = "" if base == "." or base.startswith("..") else base
-    for commands, wraps in suspects:
-        scripts = [] if wraps else [_script_of(commands, root, base), _script_of(commands, root)]
-        same = [(label, last) for label, last, theirs in declared
-                if any(_same_script(script, theirs) for script in scripts)]
-        if same or any(_runs_tests(*each) for each in commands):
-            labels = _owners(commands[-1], same)
-            belongs = f" This command belongs to {', '.join(labels)}." if labels else ""
-            return f"{_tests_reason(declaration.tests)}{belongs}"
+    runs_tests = any(_runs_tests(*each) for each in commands)
+    script, owners = _started(words, commands, repository, where)
+    is_a_test = (declaration.placed and script is not None and script[0] != "script"
+                 and check_ladder.part_of(declaration, script[1], check_ladder.Where(repository.root)) is not None)
+    if not (owners or runs_tests or is_a_test):
+        return None
+    if declaration.placed:
+        given = args if script is None or script[0] == "script" else [
+            f"{repository.root}/{script[1]}", *script[2]]
+        touched = check_plan.touched_by_work(Path(repository.root))
+        return check_ladder.by_hand(declaration, owners, given, where, touched, _in_unit())
+    belongs = f" This command belongs to {', '.join(f'step `{step.name}`' for step in owners)}." if owners else ""
+    return f"{_tests_reason(declaration.tests)}{belongs}"
+
+
+def _refused_call(command: str, session: object) -> str | None:
+    if not isinstance(session, str):
+        return None
+    repository = functools.cache(_repository)
+    for words, at in _every_call(command, Path(session)):
+        folder = session if at is None else str(at)
+        found = _unwrapped(words)
+        if found is not None and found[0] == "bkf":
+            from check_ladder import JUDGED
+
+            here = repository(folder) if JUDGED.intersection(found[1][:1]) else None
+            reason = None if here is None else _too_high(without_redirections(found[1]), here, folder)
+            if reason:
+                return reason
+            continue
+        commands = _commands_unless_passing(words)
+        here = repository(folder) if commands and _may_be_a_test(words, commands) else None
+        reason = None if here is None else _by_hand(words, commands, here, folder)
+        if reason:
+            return reason
     return None
 
 
@@ -379,5 +491,5 @@ def check(data: dict) -> dict | None:
     for script in _scripts(command):
         if _loop_reads_load(script) or any(_sleeps_too_long(words) for words, _ in command_segments(script)):
             return _deny(WAIT_REASON, False)
-    reason = _tests_by_hand(command, data.get("cwd"))
+    reason = _refused_call(command, data.get("cwd"))
     return _deny(reason, False) if reason else None

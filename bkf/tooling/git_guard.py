@@ -8,16 +8,10 @@ from pathlib import Path
 import git_trash
 import merge_git
 from agent_modes import _without_heredoc_bodies, expansions
-from launch_guard import _ask, _expand_shell_strings, _segments, agy_tool_call, is_agy, program_inside_timeout
+from command_folders import REDIRECTION, Call, calls_with_folders, path_from
+from launch_guard import _ask, _segments, agy_tool_call, is_agy, program_inside_timeout, shell_strings
 
 WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
-REDIRECTION = re.compile(r"\d*(?:>>?|<)")
-NOT_LITERAL = set("$`*?[{")
-ASSIGNMENT = re.compile(r"([A-Za-z_]\w*)=(.*)", re.DOTALL)
-VARIABLE = re.compile(r"\$([A-Za-z_]\w*)")
-DIRECTORY_CHANGES = {"cd", "pushd", "popd"}
-SEQUENTIAL = {"&&", ";", "\n", ""}
-SUBSHELL = re.compile(r"(^|;|&&|\n)([ \t]*)\(((?:[^()]|\$\([^()]*\))*)\)")
 REASON = (
     "This push overwrites the branch on the remote, and no copy on this machine can restore it. "
     "Approve it only if the user asked for it."
@@ -79,16 +73,6 @@ def _command_segments(command):
     return segments
 
 
-def _literal(word: str) -> bool:
-    return bool(word) and not (set(word) & NOT_LITERAL)
-
-
-def _path(cwd: Path, word: str) -> Path | None:
-    if not _literal(word):
-        return None
-    return Path(cwd, os.path.expanduser(word)).resolve()
-
-
 def _operands(args: list[str]) -> list[str] | None:
     operands: list[str] = []
     skip = False
@@ -108,7 +92,7 @@ def _git_directory(cwd: Path, args: list[str]) -> Path | None:
         if rest[0] not in ("-C", "-c") or len(rest) < 2:
             return None
         if rest[0] == "-C":
-            found = _path(cwd, rest[1])
+            found = path_from(cwd, rest[1])
             if found is None:
                 return None
             cwd = found
@@ -127,7 +111,7 @@ def _trees(name: str, args: list[str], directory: Path, top: str) -> list[Path]:
         return []
     every = _every_tree(top)
     operands = _operands(args[1:])
-    target = _path(directory, operands[0]) if operands and len(operands) == 1 else None
+    target = path_from(directory, operands[0]) if operands and len(operands) == 1 else None
     return [target] if target in every else every
 
 
@@ -153,51 +137,12 @@ def _save(discards: list[tuple[list[str], Path | None]], session: Path | None) -
         print(f"bkf: no full copy was saved before a git command that discards work: {error}", file=sys.stderr)
 
 
-def _expanded(word: str, variables: dict[str, str]) -> str:
-    return VARIABLE.sub(lambda match: variables.get(match[1], match[0]), word)
-
-
-def _without_subshells(command: str) -> str:
-    def replace(match: re.Match) -> str:
-        return match[0] if re.search(r"\bgit\b", match[3]) else f"{match[1]}{match[2]}true"
-
-    return SUBSHELL.sub(replace, command)
-
-
-def _after_directory_change(words: list[str], separator: str, cwd: Path | None) -> Path | None:
-    if cwd is None or words[:1] != ["cd"] or len(words) != 2 or separator not in SEQUENTIAL:
-        return None
-    found = _path(cwd, words[1])
-    return found if found is not None and found.is_dir() else None
-
-
-def _calls(command: str, cwd: Path | None) -> list[tuple[list[str], Path | None]]:
-    top: list[tuple[list[str], str]] = []
-    for line in _without_subshells(_without_heredoc_bodies(command).replace("\\\n", " ")).split("\n"):
-        top.extend(_segments(line))
-    inner = _expand_shell_strings(top)[len(top):]
+def _calls(command: str, cwd: Path | None) -> list[Call]:
+    calls = calls_with_folders(command, cwd)
+    inner = [words for outer, _ in calls for code in shell_strings(outer) for words, _ in _segments(code)]
     for expanded in expansions(command):
-        inner.extend(_command_segments(expanded))
-    calls: list[tuple[list[str], Path | None]] = [(words, None) for words, _ in inner]
-    variables = {"HOME": os.path.expanduser("~")}
-    for words, separator in top:
-        assigned = [ASSIGNMENT.fullmatch(word) for word in words]
-        if words and all(assigned):
-            for match in assigned:
-                value = _expanded(match[2], variables)
-                if separator in SEQUENTIAL and _literal(value):
-                    variables[match[1]] = value
-                else:
-                    variables.pop(match[1], None)
-            continue
-        words = [_expanded(word, variables) for word in words]
-        found = program_inside_timeout(words)
-        grouped = bool(words) and words[0].startswith(("(", "{"))
-        redirected = any(word.startswith("GIT_") and "=" in word for word in words)
-        calls.append((words, None if grouped or redirected else cwd))
-        if grouped or found is not None and found[0] in DIRECTORY_CHANGES:
-            cwd = _after_directory_change(words, separator, cwd)
-    return calls
+        inner.extend(words for words, _ in _command_segments(expanded))
+    return [(words, None) for words in inner] + calls
 
 
 def check(data: dict) -> dict | None:

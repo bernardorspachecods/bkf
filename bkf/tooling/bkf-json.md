@@ -12,14 +12,24 @@ What the code of bkf does not say. The keys and their rules are in the readers a
 
 - `worktree.prepare`: each command is safe to run again.
 - `worktree.close`: each command succeeds when there is nothing to delete.
+- `check.suites`: it changes nothing, and it takes under a second with nothing installed, on Linux too, because the stop
+  hook runs it as well, also in a worktree that was never prepared. It prints every suite of the repository, by name and
+  not by file, because several suites can share one file.
 - A kind of `check.tests`: its `run` line runs every file it is given.
 - A kind of cases: with no case its `run` line runs the whole suite, the suite's runner refuses a name it does not know,
   and it limits its own workers.
+- The `list` of a kind of cases: it changes nothing, prints each name as the runner takes it, one per line, and is
+  quick, because every check of a repository whose `covers` names a case of it runs it.
 - A step with `changed`: the list in `BKF_CHANGED` starts at the step's last green, so its command runs every test it
   cannot rule out for a listed file, and everything when it cannot tell.
 - A step with `lock_places` uses only the copy that `BKF_LOCK_PLACE` names.
 - `open`: a server's command picks its own port for each checkout and prints the URL in its ready line, so that two
   checkouts never share a fixed port.
+
+## Rungs and flows
+
+- A step's `rung` is the lowest where it can still change the outcome.
+- A flow's `covers` names all the code it tests: a change to a path left out waits for the step's rung.
 
 ## Vault section
 

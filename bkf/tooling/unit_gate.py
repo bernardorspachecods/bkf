@@ -10,6 +10,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+import check_ladder
 import check_plan
 import unit_role
 import unit_wave
@@ -21,6 +22,7 @@ _TERM_GRACE_SECONDS = 2.0
 _POLL_SECONDS = 0.05
 
 _BKF_CHECK_CEILING = 4 * 3600.0
+_QUOTED_RE = re.compile(r"'[^']*'")
 _SHELL_METACHAR_RE = re.compile(r'[|&;()<>`${}!\\\'"\n\r]')
 
 
@@ -67,11 +69,11 @@ def gate_blocks(brief_paths):
     return "".join(blocks)
 
 
-DECLARED_CHECK_GATE = "bkf check --fast"
+DECLARED_CHECK_GATE = check_ladder.PIECE
 
 
 def is_bkf_check_command(command):
-    if _SHELL_METACHAR_RE.search(command):
+    if _SHELL_METACHAR_RE.search(_QUOTED_RE.sub("", command)):
         return False
     parts = command.split()
     return len(parts) >= 2 and parts[0] == "bkf" and parts[1] == "check"
@@ -99,7 +101,8 @@ def is_bkf_test(words):
 
 
 def single_steps(declaration):
-    return {step.name: step for step in declaration.steps if not (step.slow or step.ci or step.kind)}
+    return {step.name: step for step in declaration.steps
+            if check_plan.runs_at(step, check_plan.Rung.PIECE) and not step.kind}
 
 
 def _gate_argument(word, tests):
@@ -107,7 +110,7 @@ def _gate_argument(word, tests):
     return not os.path.isabs(word) if case is None else bool(check_plan.CASE_NAME.fullmatch(case[1]))
 
 
-def _menu_command(line, steps, tests):
+def _plain_words(line):
     lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = ""
@@ -115,7 +118,12 @@ def _menu_command(line, steps, tests):
         words = list(lexer)
     except ValueError:
         return None
-    if any(not word.strip(lexer.punctuation_chars) for word in words):
+    return None if any(not word.strip(lexer.punctuation_chars) for word in words) else words
+
+
+def _menu_command(line, steps, tests):
+    words = _plain_words(line)
+    if words is None:
         return None
     named = words[2:]
     check = words[:2] == ["bkf", "check"] and (named == ["--fast"] or bool(named) and set(named) <= steps)
@@ -143,7 +151,7 @@ def _refuse_whole_suite(line, steps, brief_path, unit_dir):
         return
     raise RunError(
         "gate line refused: {0}\n"
-        "{1}: a whole slow or ci step, and whole suites run once, at the end.{2} Name the test files or cases the "
+        "{1}: a whole step of a rung above piece, and whole suites run once, at the end.{2} Name the test files or cases the "
         "unit touches with bkf test FILE... (paths from the repository root). Only if the step itself is needed, add "
         "inside the same ```gate fence, on a line of its own, `{3}` (the brief's result is that the step passes) or "
         "`{4}` (only the step shows the fault being fixed). Fix the gate block of {5}.".format(
@@ -151,24 +159,50 @@ def _refuse_whole_suite(line, steps, brief_path, unit_dir):
     )
 
 
-def _menu_commands(lines, declaration, brief_path, unit_dir):
-    slow = [step.name for step in declaration.steps if step.slow]
-    ci = [step.name for step in declaration.steps if step.ci]
+def _placed_commands(lines, declaration, brief_path, checkout):
+    commands = []
+    for line, _ in lines:
+        words = _plain_words(line)
+        names = None if words is None else words[2:]
+        checks = bool(names) and words[:2] == ["bkf", "check"] and (
+            names == ["--fast"] or not any(name.startswith("-") for name in names))
+        tests = bool(names) and is_bkf_test(words) and all(_gate_argument(name, declaration.tests) for name in names)
+        if checks or tests:
+            why = check_ladder.gate_refusal(declaration, words[1:], check_ladder.Where(os.fspath(checkout)))
+        else:
+            why = ("Besides `{0}`, name only what the unit touches: `bkf test FILE...`, with paths from the repository "
+                   "root, or a flow, `bkf check STEP:FLOW`. Quote a name with spaces or parentheses.".format(
+                       DECLARED_CHECK_GATE))
+        if why is not None:
+            raise RunError("gate line refused: {0}\n{1} Fix the gate block of {2}.".format(line, why, brief_path))
+        command = shlex.join(words)
+        if command not in commands:
+            commands.append(command)
+    return commands
+
+
+def _menu_commands(lines, declaration, brief_path, unit_dir, checkout):
+    if declaration.placed:
+        return _placed_commands(lines, declaration, brief_path, checkout)
+    above = [step for step in declaration.steps if not check_plan.runs_at(step, check_plan.Rung.PIECE)]
+    whole_steps = {step.name for step in above}
+    by_rung = "; ".join(
+        "{0}: {1}".format(rung.key, ", ".join(step.name for step in above if step.rung == rung) or "none")
+        for rung in check_plan.Rung if rung > check_plan.Rung.PIECE)
     forms = check_plan.case_forms(declaration.tests)
     cases = "For named cases, {0}: {1}. ".format(" or ".join(forms), check_plan.CASE_FORM) if forms else ""
     commands = []
     for line, reason in lines:
-        command = _menu_command(line, {*slow, *ci}, declaration.tests)
+        command = _menu_command(line, whole_steps, declaration.tests)
         if command is None:
             raise RunError(
                 "gate line refused: {0}\n"
                 "Besides {1}, name only what the unit touches: bkf test FILE... (paths from the repository root; quote "
-                "a path with spaces or parentheses). {4}bkf check STEP... takes a whole slow or ci step (slow: {2}; "
-                "ci: {3}), only with one of the `# suite:` lines of its fence or in the last wave's brief. "
-                "Fix the gate block of {5}.".format(
-                    line, DECLARED_CHECK_GATE, ", ".join(slow) or "none", ", ".join(ci) or "none", cases, brief_path)
+                "a path with spaces or parentheses). {3}bkf check STEP... takes a whole step of a rung above piece "
+                "({2}), only with one of the `# suite:` lines of its fence or in the last wave's brief. "
+                "Fix the gate block of {4}.".format(line, DECLARED_CHECK_GATE, by_rung, cases, brief_path)
             )
-        whole = _whole_steps(command, {*slow, *ci})
+        whole = _whole_steps(command, whole_steps)
         if whole and reason is None:
             _refuse_whole_suite(line, whole, brief_path, unit_dir)
         if command not in commands:
@@ -190,7 +224,7 @@ def gate_commands_at_tree(brief_path, checkout, tree, unit_dir=None):
     declaration = declared_at_tree(checkout, tree)
     if declaration is None:
         return gate_commands([str(brief_path)])
-    commands = _menu_commands(_gate_lines(brief_path), declaration, brief_path, unit_dir)
+    commands = _menu_commands(_gate_lines(brief_path), declaration, brief_path, unit_dir, checkout)
     if DECLARED_CHECK_GATE not in commands:
         commands.insert(0, DECLARED_CHECK_GATE)
     return commands

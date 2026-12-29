@@ -241,7 +241,9 @@ class Validator:
 
     def _validate_check(self, content: dict) -> None:
         try:
-            check_plan.parse(json.dumps({check_plan.SECTION: content[check_plan.SECTION]}))
+            declaration = check_plan.parse(json.dumps({check_plan.SECTION: content[check_plan.SECTION]}))
+            if declaration is not None:
+                check_plan.require_placed_suites(self.root, declaration)
         except check_plan.CheckError as exc:
             self.error("BKF_JSON_SECTION_INVALID", self.root, str(exc))
 
@@ -676,7 +678,7 @@ class Validator:
         )
         self._warn_artifact_references(
             path, "MAP_ARTIFACT_TEST", tests,
-            "to a test file. Remove it: a test is found next to what it covers, or by running the suite.",
+            "to a test file. Remove it: a test is found next to what it covers.",
         )
 
     def _warn_artifact_references(self, path: Path, code: str, destinations: list[str], problem: str) -> None:
