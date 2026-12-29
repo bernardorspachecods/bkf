@@ -1,3 +1,6 @@
+# ext: Claude Code leaves the standard input of a command that holds a heredoc open, and a program that reads it hangs
+exec </dev/null
+
 if [ -n "${ZSH_VERSION-}" ]; then
   setopt NO_NOMATCH
 fi

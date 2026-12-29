@@ -1,0 +1,5 @@
+interface:
+  display_name: "Away"
+  short_description: "Turn on away mode when the user leaves"
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,5 @@
+interface:
+  display_name: "Back"
+  short_description: "Turn off away mode when the user returns"
+policy:
+  allow_implicit_invocation: false

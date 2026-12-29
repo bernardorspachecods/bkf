@@ -289,6 +289,11 @@ def _log_context(data: dict, state_dir: Path | None) -> str | None:
 
 def log(data: dict, state_dir: Path | None = None) -> dict | None:
     prompt = _prompt(data)
+    import away
+
+    switched = None if is_agy(data) else away.command(prompt)
+    if switched is not None:
+        return {"continue": False, "stopReason": "", "systemMessage": away.switch(switched, Path.home())}
     kind = _prompt_kind(prompt)
     if kind is None:
         return None
@@ -639,6 +644,14 @@ def main(argv: list[str]) -> int:
             pass
         if is_agy(data):
             print("{}")
+            return 0
+        try:
+            hint = merge_hook.hint(data)
+        except Exception as exc:
+            report_failure(event, exc)
+            return 0
+        if hint is not None:
+            print(json.dumps(hint, ensure_ascii=False))
         return 0
 
     kind = _prompt_kind(_prompt(data)) if event == "log" else None

@@ -31,6 +31,7 @@ bkf = "bkf_cli:main"
 
 [tool.setuptools]
 py-modules = [
+    "away",
     "publish_hint",
     "nearest_tests",
     "git_path",

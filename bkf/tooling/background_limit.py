@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 
-from launch_guard import _deny, agy_tool_call, command_segments, is_agy, program
+from launch_guard import _deny, agy_tool_call, command_segments, is_agy, program, program_inside_timeout
 
 STARTED = re.compile(r"^Command (?:running in background with ID: |was manually backgrounded by user with ID: |did not complete within its \S+ timeout and was moved to the background \(ID: )([A-Za-z0-9]+)")
 FINISHED = re.compile(r"<task-id>([A-Za-z0-9]+)</task-id>")
@@ -36,6 +36,18 @@ AGY_BY_HAND_REASON = (
 )
 
 
+AWAKE_REASON = (
+    "This Mac never sleeps: the user's app Agentic keeps it awake all the time. Run the work without caffeinate."
+)
+
+
+def keeps_awake(command: str) -> bool:
+    if "caffeinate" not in command:
+        return False
+    programs = [program_inside_timeout(words) for words, _ in command_segments(command)]
+    return any(found is not None and found[0].rstrip(")}") == "caffeinate" for found in programs)
+
+
 def backgrounded_by_hand(command: str) -> bool:
     segments = command_segments(command)
     if not any(separator == "&" for _, separator in segments):
@@ -54,6 +66,8 @@ def guard(data: dict) -> dict | None:
         if call is None or call[0] != "run_command":
             return None
         command = call[1].get("CommandLine")
+        if isinstance(command, str) and keeps_awake(command):
+            return _deny(AWAKE_REASON, True)
         if isinstance(command, str) and backgrounded_by_hand(command):
             return _deny(AGY_BY_HAND_REASON, True)
         return None
@@ -63,6 +77,8 @@ def guard(data: dict) -> dict | None:
     if not isinstance(tool_input, dict) or not isinstance(tool_input.get("command"), str):
         return None
     command = tool_input["command"]
+    if keeps_awake(command):
+        return _deny(AWAKE_REASON, False)
     if backgrounded_by_hand(command):
         return _deny(BY_HAND_REASON, False)
     if tool_input.get("run_in_background") is not True or bounded(command):

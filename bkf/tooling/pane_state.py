@@ -64,6 +64,10 @@ def _alive(pid: int) -> bool:
     return True
 
 
+def running(pid: object) -> bool:
+    return _valid_pid(pid) and _alive(pid)
+
+
 def _load(key: str, state_dir: Path | None = None) -> tuple[str, int] | None:
     path = _path(key, state_dir)
     try:

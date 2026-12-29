@@ -6,6 +6,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+import away
 import claude_harness
 import hook_events
 import mission_hook
@@ -117,10 +118,12 @@ def handle(data: dict, home: Path | None = None) -> dict | None:
         return _hold_decision(data, home)
 
     if event == "SessionStart":
+        gone = away.notice(session_id, home, starting=True)
         if data.get("source") != "compact":
-            return None
+            return None if gone is None else {
+                "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": gone}}
         restored = _restore_continuation(home, session_id)
-        texts = [text for text in (restored, mission_hook.reminder(mission_hook.CLAUDE_SKILLS) if mission.exists() else None) if text]
+        texts = [text for text in (restored, mission_hook.reminder(mission_hook.CLAUDE_SKILLS) if mission.exists() else None, gone) if text]
         output: dict = {}
         if texts:
             output["hookSpecificOutput"] = {
@@ -137,11 +140,16 @@ def handle(data: dict, home: Path | None = None) -> dict | None:
     if event not in {"PostToolUse", "UserPromptSubmit"}:
         return None
     if event == "UserPromptSubmit":
+        if away.command(data.get("prompt")):
+            return None
         mission_hook.mark(data.get("prompt"), mission)
-    warning = _context_warning(data, home)
-    if warning is None:
-        return None
-    return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": warning}}
+    output = {}
+    texts = [text for text in (away.notice(session_id, home), _context_warning(data, home)) if text]
+    if texts:
+        output["hookSpecificOutput"] = {"hookEventName": event, "additionalContext": "\n\n".join(texts)}
+    if event == "UserPromptSubmit" and away.since(home) is not None:
+        output["systemMessage"] = away.REMINDER
+    return output or None
 
 
 def _restore_continuation(home: Path, session_id: str) -> str | None:
