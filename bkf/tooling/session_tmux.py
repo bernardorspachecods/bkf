@@ -17,6 +17,7 @@ import pane_state
 
 TMUX_MISSING = 127
 AGENT_ENV = "CLAUDECODE"
+ENTRYPOINT_ENV = "CLAUDE_CODE_ENTRYPOINT"
 CALLER_CLOSE_DELAY = 3
 
 
@@ -107,7 +108,8 @@ end run
 
 def default_runner(args: Sequence[str], stdin: str | None = None) -> Result:
     # ext: a tmux server keeps the environment of the call that started it, for every later pane.
-    environment = {name: value for name, value in os.environ.items() if name != claude_harness.SESSION_ENV}
+    environment = {name: value for name, value in os.environ.items()
+                   if name not in (AGENT_ENV, ENTRYPOINT_ENV, claude_harness.SESSION_ENV)}
     try:
         done = subprocess.run(list(args), input=stdin, capture_output=True, text=True, check=False, env=environment)
     except FileNotFoundError:

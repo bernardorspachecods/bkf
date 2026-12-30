@@ -68,7 +68,7 @@ def running(pid: object) -> bool:
     return _valid_pid(pid) and _alive(pid)
 
 
-def _load(key: str, state_dir: Path | None = None) -> tuple[str, int] | None:
+def load(key: str, state_dir: Path | None = None) -> tuple[str, int] | None:
     path = _path(key, state_dir)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -86,7 +86,7 @@ def _load(key: str, state_dir: Path | None = None) -> tuple[str, int] | None:
 
 
 def read(key: str, state_dir: Path | None = None) -> str | None:
-    loaded = _load(key, state_dir)
+    loaded = load(key, state_dir)
     return loaded[0] if loaded else None
 
 
@@ -162,7 +162,7 @@ def handle(data: dict) -> None:
         return
     pid = None
     if event != "SessionStart":
-        loaded = _load(key)
+        loaded = load(key)
         if loaded is not None:
             pid = loaded[1]
     if pid is None:

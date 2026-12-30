@@ -414,9 +414,10 @@ class ClaudeBackend(Backend):
             "--model", request.model,
             "--effort", request.effort,
             "--permission-mode", "dontAsk",
-            "--allowedTools", ",".join(claude_harness.TOOLS),
+            "--allowedTools", ",".join(claude_harness.UNIT_TOOLS),
         ])
-        argv.extend(claude_harness.arguments(request.directory, extra_settings=claude_sandbox(request.directory)))
+        argv.extend(claude_harness.arguments(
+            request.directory, extra_settings=claude_sandbox(request.directory), unit=True))
         return argv, True
 
     def environment(self, base) -> dict:

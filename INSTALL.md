@@ -40,6 +40,12 @@ Link the `bkfhand` launcher from the repository root:
 ln -s "$PWD/bkfhand/bkfhand" ~/.local/bin/bkfhand
 ```
 
+For plain `claude` to reopen a bkfhand session as bkfhand (zsh, with the hooks below):
+
+```sh
+echo "source '$PWD/bkfhand/reopen.zsh'" >> ~/.zshrc
+```
+
 ## Optional: hooks
 
 4. Preview hook installation:

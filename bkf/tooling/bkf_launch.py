@@ -15,6 +15,7 @@ from typing import Any
 
 import agent_models
 import bkf_models
+import bkf_send
 import bkf_settings
 import bkf_store
 import claude_harness
@@ -35,7 +36,6 @@ TITLE_LIMIT = 80
 FALLBACK_TITLE = "session"
 STATE_DIR_ENV = "BKF_STATE_DIR"
 DELEGATED_ENV = "BKF_DELEGATED"
-AGENT_PID_ENV = "CLAUDE_PID"
 AGY_COMPACT_ENV = "AGY_CLI_AUTO_COMPACT_OVERRIDE"
 SIZE = re.compile(r"([1-9][0-9]*)x([1-9][0-9]*)")
 LAUNCH_ONLY = (
@@ -83,7 +83,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--handoff", action="store_true",
                         help="the new session continues this one's task: close the calling agent session")
     parser.add_argument("--reply-to-caller", dest="reply_to_caller", action="store_true",
-                        help="end the prompt with how to answer this pane with bkf send; only when the user "
+                        help="end the prompt with how to answer this session; only when the user "
                              "asked the two sessions to talk, since otherwise the new session talks to the user")
     parser.add_argument("--session-name", dest="session_name", action="store_true",
                         help="print the tmux session of --dir's repository and launch nothing")
@@ -173,9 +173,11 @@ def _launch(args: argparse.Namespace) -> int:
         args.remote_control = True
     pane = pane_state.current_pane(os.environ)
     prompt = composed if composed is not None else prompt_text
-    reply = args.reply_to_caller and pane is not None and prompt is not None
+    reply = None
+    if args.reply_to_caller and prompt is not None:
+        reply = bkf_send.how_to_reply(os.environ, pane[2] if pane else None, to_claude=args.agent == "claude")
     if reply:
-        prompt = _with_reply_line(prompt, pane[2])
+        prompt = _with_reply_line(prompt, reply[0])
     store = bkf_store.store_dir()
 
     worktree: dict[str, Any] | None = None
@@ -183,7 +185,7 @@ def _launch(args: argparse.Namespace) -> int:
         worktree = _worktree(directory, _title(args, prompt_text))
     session_dir = worktree["path"] if worktree else directory
 
-    prompt_path = _prompt_path(args, prompt, reply=reply)
+    prompt_path = _prompt_path(args, prompt, reply=reply is not None)
     prepare = session_prepare.declared(session_dir)
     notice = str(session_prepare.notice_path(store, session_dir)) if prepare else None
     command = _command(args, prompt_path, notice=notice)
@@ -237,14 +239,8 @@ def _launch(args: argparse.Namespace) -> int:
 
 
 def _caller_has_remote_control() -> bool:
-    pid = os.environ.get(AGENT_PID_ENV)
-    if not pid:
-        return False
-    try:
-        record = json.loads((session_number.SESSIONS_DIR / f"{pid}.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    return isinstance(record, dict) and bool(record.get("bridgeSessionId"))
+    record = session_number.session_record(os.environ.get(session_number.PID_ENV))
+    return record is not None and bool(record.get("bridgeSessionId"))
 
 
 def handoff_line(closes: bool) -> str:
@@ -334,8 +330,8 @@ def _role_line(args: argparse.Namespace) -> str:
     return f"Reviewer: {args.other}, independent of this session."
 
 
-def _with_reply_line(text: str, pane: str) -> str:
-    line = f"Reply to the session that opened this one with: bkf send --to {pane} - (the text on standard input)"
+def _with_reply_line(text: str, how: str) -> str:
+    line = f"Reply to the session that opened this one with: {how}"
     return text.rstrip("\n") + "\n\n" + line + "\n"
 
 

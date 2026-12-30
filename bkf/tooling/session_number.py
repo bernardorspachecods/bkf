@@ -7,11 +7,15 @@ import os
 import re
 import subprocess
 import time
+from collections.abc import Mapping
 from pathlib import Path
+
+import claude_harness
 
 SESSIONS_DIR = Path.home() / ".claude" / "sessions"
 STATE_DIR = Path.home() / ".agent-hooks" / "state"
 CLAIM_SECONDS = 60
+PID_ENV = "CLAUDE_PID"
 
 
 def repo_name(cwd: Path) -> str | None:
@@ -49,6 +53,23 @@ def _registry(sessions_dir: Path) -> list[dict]:
         if isinstance(entry, dict):
             entries.append(entry)
     return entries
+
+
+def session_record(pid: object) -> dict | None:
+    try:
+        record = json.loads((SESSIONS_DIR / f"{pid}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def caller_name(environ: Mapping[str, str]) -> str | None:
+    record = session_record(environ.get(PID_ENV))
+    # ext: a tmux server passes its environment to every pane, so another agent can inherit CLAUDE_PID
+    if record is None or record.get("sessionId") != environ.get(claude_harness.SESSION_ENV):
+        return None
+    name = record.get("name")
+    return name if isinstance(name, str) and name else None
 
 
 def _taken(entries: list[dict], claims: dict, own_session: str, own_pid: object, now: float) -> set[str]:

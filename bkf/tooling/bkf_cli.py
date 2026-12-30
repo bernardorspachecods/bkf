@@ -195,7 +195,7 @@ COMMANDS = {
     ),
     "send": (
         "bkf_send",
-        "send a message to another agent session, to tell or ask it something",
+        "type a message into another agent session as the user's own words (--as-user)",
         "talk to other sessions",
     ),
     "unit": (

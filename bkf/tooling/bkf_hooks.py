@@ -31,6 +31,7 @@ HOOK_GROUPS = {
     "merge": "keeps the session's turn in the merge queue while it works; points a merge of the target by hand to bkf merge",
     "pane": "records the pane state that bkf send checks",
     "prod": "warns when a login or token that an agent could use is open on this Mac",
+    "reopen": "brings back as bkfhand a bkfhand session that plain claude resumes",
 }
 HOOK_NAMES = tuple(HOOK_GROUPS)
 HELP_NOTES = """to remove the hooks, delete their entries by hand; there is no uninstall.
@@ -175,6 +176,9 @@ def registrations(home: Path, only: str | None) -> list[Registration]:
     pane_owner = re.compile(r"(^|/)bkf hooks run pane$")
     for event in ("SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "Notification", "SessionEnd"):
         wanted.append(Registration("pane", event, None, pane, pane_owner, claude_only=True))
+
+    wanted.append(Registration("reopen", "SessionStart", "resume", f"{bkf_command(home)} hooks run reopen",
+                               re.compile(r"(^|/)bkf hooks run reopen$"), claude_only=True))
 
     bkf = bkf_command(home)
     wanted += [
@@ -473,7 +477,7 @@ def _probe_command(command: str, registration: Registration, home: Path) -> str 
             message = None
         return str(message or "systemMessage")
 
-    expect_probe_ok = registration.hook in {"check", "log", "guard", "tabname", "context", "pane", "prod"} or (
+    expect_probe_ok = registration.hook in {"check", "log", "guard", "tabname", "context", "pane", "prod", "reopen"} or (
         registration.hook == "orient" and not prints_maps
     )
     if expect_probe_ok:

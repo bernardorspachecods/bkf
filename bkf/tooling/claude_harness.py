@@ -4,6 +4,7 @@ import copy
 import json
 import os
 import pathlib
+import re
 import sys
 
 REPOSITORY = pathlib.Path(__file__).resolve().parents[2]
@@ -16,8 +17,18 @@ BASE_SETTINGS = {
     # ext: BASH_MAX_OUTPUT_LENGTH does not move this limit
     "bashOutputMaxChars": 50000,
 }
-TOOLS = ("Bash", "Read", "TaskStop")
+UNIT_TOOLS = ("Bash", "Read", "TaskStop")
+# ext: with ToolSearch, Claude Code loads SendMessage only when needed, about 1k tokens a session instead of 2.8k
+TOOLS = (*UNIT_TOOLS, "SendMessage", "ListAgents", "ToolSearch")
 SESSION_ENV = "CLAUDE_CODE_SESSION_ID"
+PROCESS_ENV = "BKFHAND_PID"
+# ext: transcripts on disk keep every prompt bkfhand has had
+OPENINGS = (
+    "You are an agent working with the user toward their goals",
+    "You are a coding agent. You run inside a minimal framework",
+)
+# ext: Claude Code's own prompt can open with the same words, after a newline
+TOOLS_PARAGRAPH = re.compile(r"\n\nTools?: Bash, from which you build")
 HARNESS_ENVIRONMENT = {
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
     "CLAUDE_ENV_FILE": str(SHELL_PATH),
@@ -74,6 +85,26 @@ def session_choice(environ) -> tuple[str, str | None] | None:
         if answer is not None:
             return answer["model"], answer["effort"]
     raise SessionError(f"the transcript {path} names no model")
+
+
+def _bkfhand_snapshot(line: bytes) -> bool:
+    if b'"prompt_snapshot"' not in line:
+        return False
+    try:
+        entry = json.loads(line)
+    except ValueError:
+        return False
+    attachment = entry.get("attachment") if isinstance(entry, dict) else None
+    if not isinstance(attachment, dict) or attachment.get("type") != "prompt_snapshot":
+        return False
+    blocks = attachment.get("systemPrompt")
+    first = blocks[0] if isinstance(blocks, list) and blocks else None
+    return isinstance(first, str) and first.startswith(OPENINGS) and TOOLS_PARAGRAPH.search(first) is not None
+
+
+def is_bkfhand(path: pathlib.Path) -> bool:
+    with path.open("rb") as lines:
+        return any(_bkfhand_snapshot(line) for line in lines)
 
 
 def user_plugins() -> list[str]:
@@ -136,15 +167,17 @@ def _merge(base: dict, extra: dict) -> dict:
     return base
 
 
-def arguments(cwd, extra_settings: dict | None = None) -> list[str]:
+def arguments(cwd, extra_settings: dict | None = None, *, unit: bool = False) -> list[str]:
     settings = copy.deepcopy(BASE_SETTINGS)
     plugins = user_plugins()
     if plugins:
         settings["enabledPlugins"] = {name: False for name in plugins}
+    if unit:
+        settings["crossSessionInbound"] = "refuse"
     _merge(settings, extra_settings or {})
     return [
         "--system-prompt", system_prompt(cwd),
-        "--tools", ",".join(TOOLS),
+        "--tools", ",".join(UNIT_TOOLS if unit else TOOLS),
         "--strict-mcp-config",
         "--settings", json.dumps(settings),
     ]
@@ -158,7 +191,7 @@ def main(argv: list[str] | None = None) -> int:
     extra = list(sys.argv[1:] if argv is None else argv)
     command = ["claude", *arguments(pathlib.Path.cwd()), *extra]
     try:
-        os.execvpe("claude", command, environment(os.environ))
+        os.execvpe("claude", command, {**environment(os.environ), PROCESS_ENV: str(os.getpid())})
     except FileNotFoundError:
         sys.stderr.write("bkf hand: claude is not on PATH\n")
         return 127

@@ -21,7 +21,7 @@ STATE_MAX_AGE = 14 * 24 * 3600
 REASON_LIMIT = 2500
 LOG_PREFIX = re.compile(r"^\s*([if])(-?)\s*:", re.IGNORECASE)
 PASTE_TAG = re.compile(r"^[ \t]*</?pasted_content\b[^>\n]*>[ \t]*\n?|</?pasted_content\b[^>\n]*>", re.MULTILINE)
-EVENTS = {"snapshot", "last", "log", "stop", "guard", "warnings", "tabname", "context", "merge", "orient", "pane", "prod"}
+EVENTS = {"snapshot", "last", "log", "stop", "guard", "warnings", "tabname", "context", "merge", "orient", "pane", "prod", "reopen"}
 RETIRED_EVENTS = {"record", "comments"}
 TITLE_TAIL_BYTES = 2_000_000
 TAB_NAME_LIMIT = 80
@@ -95,6 +95,8 @@ def _probe(event: str) -> None:
         importlib.import_module("pane_state")
     elif event == "prod":
         importlib.import_module("bkf_prod")
+    elif event == "reopen":
+        importlib.import_module("reopen_hook")
     elif event == "stop":
         for module in ("generate_inventory", "validate_bundle", "bkf_common", "navigation_map", "background_limit"):
             importlib.import_module(module)
@@ -669,6 +671,10 @@ def main(argv: list[str]) -> int:
             output = orient_hook(data)
         elif event == "prod":
             output = prod_hook(data)
+        elif event == "reopen":
+            import reopen_hook
+
+            output = reopen_hook.handle(data)
         elif event == "tabname":
             import session_number
 

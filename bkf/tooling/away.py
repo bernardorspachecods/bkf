@@ -19,8 +19,8 @@ LEFT = (
     "Where you would ask, take your own recommendation, note the decision and go on: visual preferences and small "
     "changes to the plan never stop the work. What changes the goal, puts data or Production at risk or cannot be "
     "undone waits for them: set that part aside and finish the rest. Finish the work they agreed and land it with "
-    "`bkf merge`; close, push or release only what they already authorized. If another session waits for this work, tell it with "
-    "`bkf send` once it landed. The report lists the decisions taken without them and what waits for them."
+    "`bkf merge`; close, push or release only what they already authorized. If another session waits for this work, send it a "
+    "message once it landed. The report lists the decisions taken without them and what waits for them."
 )
 RETURNED = "The user is back: ask again where a decision is theirs. The report still lists what you decided without them."
 
