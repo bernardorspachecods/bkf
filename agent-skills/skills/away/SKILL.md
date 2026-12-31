@@ -1,6 +1,7 @@
 ---
 name: away
 description: "Turn on away mode, when the user leaves: until /back, every session decides alone instead of asking. Only the user turns it on."
+argument-hint: "[anything to add to what sessions are told]"
 disable-model-invocation: true
 ---
 

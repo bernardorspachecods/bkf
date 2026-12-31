@@ -147,7 +147,7 @@ def handle(data: dict, home: Path | None = None) -> dict | None:
     texts = [text for text in (away.notice(session_id, home), _context_warning(data, home)) if text]
     if texts:
         output["hookSpecificOutput"] = {"hookEventName": event, "additionalContext": "\n\n".join(texts)}
-    if event == "UserPromptSubmit" and away.since(home) is not None:
+    if event == "UserPromptSubmit" and away.absence(home) is not None:
         output["systemMessage"] = away.REMINDER
     return output or None
 

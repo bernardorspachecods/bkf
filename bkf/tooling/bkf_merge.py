@@ -285,11 +285,26 @@ def _position(queue: dict[str, Any], branch: str) -> str:
     return f"Position {index + 1}, {index} ahead"
 
 
+def _plans_of(ctx: Context) -> list[Path]:
+    import bkf_plan
+
+    return bkf_plan.coordinated_plans(bkf_plan.scope_for(ctx.environ, Path(ctx.worktree)))
+
+
+def _refuse_unfinished_plans(ctx: Context) -> None:
+    import bkf_plan
+
+    refusals = [refusal for plan in _plans_of(ctx) if (refusal := bkf_plan.landing_refusal(plan)) is not None]
+    if refusals:
+        raise Stop(EXIT_REFUSED, "\n".join(refusals))
+
+
 def cmd_enter(args: argparse.Namespace, store: Path, environ: Mapping[str, str]) -> int:
     ctx = _context(args, store, environ)
     if ctx.branch == ctx.target:
         raise Stop(EXIT_REFUSED, f"branch {ctx.branch} is the target: only a session's own branch joins the queue")
     window = _window_of(environ)
+    _refuse_unfinished_plans(ctx)
 
     def action(queue: dict[str, Any], now: datetime) -> int:
         index = merge_store.find(queue, ctx.branch)
@@ -435,7 +450,10 @@ def cmd_land(args: argparse.Namespace, store: Path, environ: Mapping[str, str]) 
 
     code = _mutate(ctx, action) or EXIT_OK
     import merge_passes
+    import plan_causes
 
+    for plan in _plans_of(ctx):
+        plan_causes.landed(plan)
     merge_passes.landed(Path(ctx.worktree), ctx.target)
     publish_hint.say_if_publishable(merge_git.main_checkout(Path(ctx.worktree)) or ctx.worktree)
     return code

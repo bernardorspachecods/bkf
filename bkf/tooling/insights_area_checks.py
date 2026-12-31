@@ -10,6 +10,7 @@ from typing import NamedTuple
 
 import bkf_check
 import insights_sessions
+from check_store import INTERMITTENT_DAYS
 from insights_area import (Area, Measure, Number, Scope, Unit, Window, clip, median, p90, pair, section, share,
                            short_names, shown, table, tally, total)
 
@@ -51,6 +52,7 @@ class StepRun(NamedTuple):
     load: float | None
     machine: str | None
     whole: bool | None
+    intermittent: str | None
 
     @property
     def flow(self) -> bool:
@@ -107,7 +109,7 @@ class History:
     def runs(self) -> tuple[StepRun, ...]:
         # ext: flows run by one command each have a line with that command's time and result
         return tuple({(run.project, run.ts, run.suite, run.mode, run.seconds, run.status, run.waited, run.cores,
-                       run.load, run.machine) if run.flow else number: run
+                       run.load, run.machine, run.intermittent) if run.flow else number: run
                       for number, run in enumerate(self.lines)}.values())
 
     @property
@@ -153,7 +155,7 @@ def _read(scope: Scope, window: Window) -> History:
             window.stamps).fetchall() if not scope.excluded(row[0])]
 
     return History(
-        tuple(StepRun(*row) for row in rows("step, seconds, status, waited, mode, cores, load, machine, whole", "step")),
+        tuple(StepRun(*row) for row in rows("step, seconds, status, waited, mode, cores, load, machine, whole, intermittent", "step")),
         tuple(CheckRun(*row) for row in rows("check_mode, run_seconds, steps, asked", "check_mode")))
 
 
@@ -331,6 +333,24 @@ def _most_time(scope: Scope, names, now: History, before: History) -> str:
         ("repository", "step", "runs", "median", "spent", "slowest"), rows))
 
 
+def _intermittent(scope: Scope, names, now: History, before: History) -> str:
+    def found(history: History) -> dict[tuple[str, str], list[StepRun]]:
+        groups = defaultdict(list)
+        for run in history.runs:
+            if run.intermittent is not None:
+                groups[run.project, run.suite].append(run)
+        return groups
+
+    current, earlier = found(now), found(before)
+    most = sorted(current.items(), key=lambda item: (-len(item[1]), item[0]))[: scope.top]
+    return section(
+        "Red, then green on the same content",
+        f"This window / the one before. The log is that of the latest red, gone {INTERMITTENT_DAYS} days after its pass.",
+        table(("repository", "step", "times", "last", "log of the red"),
+              [(names[project], step, f"{len(runs)} / {len(earlier.get((project, step), []))}", runs[-1].ts[:16],
+                runs[-1].intermittent) for (project, step), runs in most]))
+
+
 def slower_steps(runs: Iterable[StepRun], until: datetime) -> SlowerSteps:
     alike = defaultdict(list)
     for run in sorted(runs, key=lambda run: run.ts):
@@ -403,6 +423,7 @@ def detail(scope: Scope) -> str:
         _asked(scope, names, now),
         _flows_too_wide(scope, names, now),
         _flows_missing(scope, names, now),
+        _intermittent(scope, names, now, before),
         _most_time(scope, names, now, before),
         section(SLOWER_TITLE, *_slower(scope, now, before)),
         _over_budget(scope, names, now, budgets),

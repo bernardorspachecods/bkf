@@ -30,6 +30,7 @@ import bkf_models
 import bkf_settings
 import bkf_store
 import context_hook
+import plan_causes
 import unit_role
 from unit_wave import (WaveState, is_done, is_wave_unit, latest_round, open_units, step_ahead, unit_folders, unit_report,
                        unsettled_wave)
@@ -50,7 +51,8 @@ LEVEL_LINE = re.compile(rf"([A-Za-z0-9][\w.-]*): ({'|'.join(bkf_models.LEVELS)})
 MODELS_FORMAT = ("coordinator: <model> <effort>, then default: or <unit>: <model> <effort>, one per line; a unit's line "
                  f"can give a level ({', '.join(bkf_models.LEVELS)}) and a reason instead, <unit>: <level> (<reason>), "
                  "and with no coordinator line the coordinator follows bkf models too")
-TEXT_SHAPES = {"decide": '"text"', "resume": '"text"', "models": '"lines"', "close-wave": '"delivered" "resume"'}
+TEXT_SHAPES = {"decide": '"text"', "resume": '"text"', "models": '"lines"', "close-wave": '"delivered" "resume"',
+               "settle": 'KEY "what closed it"'}
 NAME_HELP = "the plan's name, or the path of its folder"
 PLAN_TEMPLATE = """# Plan: {name}
 
@@ -200,7 +202,7 @@ def _build_parsers() -> tuple[argparse.ArgumentParser, Mapping[str, argparse.Arg
                                "planned; it prints nothing, and exits 0, when there is no plan or it cannot be read")
     decide = commands.add_parser(
         "decide", help="log a decision, and set or drop a rule in force",
-        usage=f"{shape('decide')} [--rule KEY] [--drop KEY]",
+        usage=f"{shape('decide')} [--rule KEY] [--drop KEY] [--no-cause-review]",
         description="Append the decision, dated, to decisions.md. --rule KEY also sets KEY's entry in the In force "
                     "section of plan.md, replacing the old one; --drop KEY removes one. --drop is repeatable and "
                     "combines with --rule, so a rule replaces the ones it supersedes in one call. A rule's text is "
@@ -209,6 +211,8 @@ def _build_parsers() -> tuple[argparse.ArgumentParser, Mapping[str, argparse.Arg
     decide.add_argument("--rule", metavar="KEY", help="set the rule KEY in the In force section")
     decide.add_argument("--drop", metavar="KEY", action="append", default=[],
                         help="remove the rule KEY from the In force section; repeatable")
+    decide.add_argument("--no-cause-review", action="store_true",
+                        help="the plan lands without its cause review: the text is the user's words waiving it")
     resume_parser = commands.add_parser(
         "resume", help="replace the Resume section of plan.md", usage=shape("resume"),
         description="Replace the Resume section of plan.md with the text given. The call is "
@@ -230,6 +234,13 @@ def _build_parsers() -> tuple[argparse.ArgumentParser, Mapping[str, argparse.Arg
                     "bkf unit launch takes each unit's line, or default:, and bkf plan handoff the coordinator "
                     f"line. The choice is logged to decisions.md. The call is {refused_over_limit}.")
     _add_texts(models_parser, "the models")
+    settle = commands.add_parser(
+        "settle", help="say what closed a finding of the plan's cause review", usage=f"{shape('settle')} [--left]",
+        description=f"The review launched on {unit_role.CAUSE_REVIEW_BRIEF} names what the plan left unfinished and "
+                    "the causes of its weak points. bkf merge refuses the plan's branch until that review "
+                    "reported and each finding of those two kinds is settled here.")
+    _add_texts(settle, "the finding's key", "the unit or commit that closed it")
+    settle.add_argument("--left", action="store_true", help="it stays open for the user, and the text says why")
     return parser, commands.choices
 
 
@@ -378,6 +389,7 @@ def cmd_approve(scope: Scope, name: str, waiver: str | None = None) -> str:
         cmd_decide(scope, f"plan review waived by the user: {waiver}", name, None, [])
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(source), str(target))
+    (target / plan_causes.DUE_FILE).touch()
     _write_coordinator(scope, target)
     return f"{target.resolve()}\n"
 
@@ -906,6 +918,29 @@ def cmd_close_wave(scope: Scope, delivered: str, resume: str, name: str | None,
     return output
 
 
+def cmd_settle(scope: Scope, key: str, text: str, name: str | None, left: bool) -> str:
+    plan = find_plan(scope, name)[2]
+    try:
+        path = plan_causes.settle(plan, key, text, left=left)
+    except plan_causes.CauseError as error:
+        raise PlanError(str(error)) from error
+    still_open = ", ".join(finding.key for finding in plan_causes.open_findings(plan))
+    return f"{path.resolve()}\nopen: {still_open or 'none'}\n"
+
+
+def unit_left(plan: Path) -> bool:
+    reports = [unit_report(plan / "units" / name) for name in planned_units(plan)]
+    return any(not is_done(report) and not report["discarded"] for report in reports)
+
+
+def landing_refusal(plan: Path) -> str | None:
+    return plan_causes.refusal(plan, units_left=unit_left(plan))
+
+
+def coordinated_plans(scope: Scope) -> list[Path]:
+    return [path for _, state, path in plans(scope) if state == "running" and _coordinated_here(scope, path)]
+
+
 def cmd_status(scope: Scope, name: str | None, as_json: bool) -> str:
     name, state, path = find_plan(scope, name)
     plan_text_path = path / "plan.md"
@@ -936,6 +971,9 @@ def cmd_status(scope: Scope, name: str | None, as_json: bool) -> str:
     if stale is not None:
         lines.append(f"warning: plan.md is older than the last unit change ({stale}); "
                      "update it with bkf plan resume")
+    refusal = landing_refusal(path) if unsettled is None else None
+    if refusal is not None:
+        lines.append(f"before it lands: {refusal}")
     if unsettled is not None and _works_ahead(scope):
         wave, wave_found = unsettled
         lines.append(f"next: for {wave.name}, " + step_ahead(wave.resolve(), wave_found, path.resolve() / "briefs"))
@@ -1070,6 +1108,8 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
             output = cmd_list(scope)
         elif args.command == "decide":
             output = cmd_decide(scope, *texts, name, args.rule, args.drop)
+            if args.no_cause_review:
+                (find_plan(scope, name)[2] / plan_causes.DUE_FILE).unlink(missing_ok=True)
         elif args.command == "resume":
             output = cmd_resume(scope, *texts, name)
         elif args.command == "close-wave":
@@ -1078,6 +1118,8 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
             output = cmd_models(scope, *texts, name)
         elif args.command == "progress":
             output = cmd_progress(scope, name, False)
+        elif args.command == "settle":
+            output = cmd_settle(scope, *texts, name, args.left)
         else:
             output = cmd_status(scope, name, args.json)
     except SeveralPlans as error:

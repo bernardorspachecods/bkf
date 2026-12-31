@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import dataclasses
+import hashlib
 import json
 import os
 import platform
@@ -27,7 +28,7 @@ import prepare_record
 import session_prepare
 import unit_checkout
 from check_plan import Budgets, CheckError, Declaration, Plan, Rung, Step
-from check_store import KEPT_HISTORY, PASSED, HeldLock, Start, Store
+from check_store import INTERMITTENT_DAYS, KEPT_HISTORY, PASSED, HeldLock, Intermittent, Start, Store
 from unit_errors import RunError
 from unit_gate import DELEGATED_VARIABLE, stop_group, tail_of, unit_sandbox_refusal
 
@@ -39,6 +40,8 @@ EDITED = "files changed while it ran"
 EXIT_PREFIX = "exit "
 NOT_RUN_CODE = 125
 NOT_RUN = f"{EXIT_PREFIX}{NOT_RUN_CODE}"
+NO_SUCH_COMMAND = f"{EXIT_PREFIX}127"
+CAUSED_OUTSIDE = (NOT_RUN, NO_SUCH_COMMAND)
 POLL_SECONDS = 0.05
 MOST_WAITING_THERE = 4
 ANSWER_SECONDS = 5
@@ -753,13 +756,42 @@ def _keep_flows(plan: Plan, store: Store, result: Result) -> None:
                 store.remember_red(red_key, result.machine, result.status, result.log)
 
 
+def _red_then_green(plan: Plan, store: Store, result: Result) -> Intermittent | None:
+    step = result.step
+    changes = None if step.flows else plan.changes.get(step.name)
+    subset = None if changes is None else hashlib.sha256(
+        "\0".join(changes.paths).encode(errors="surrogateescape")).hexdigest()
+    keys = [check_plan.flow_red_key(plan, step, name) for name in step.flows or plan.flows.get(step.name, {})]
+    if not step.flows:
+        whole = check_plan.key_of(plan, step)
+        keys = [whole, *keys] if result.status == PASSED else [whole]
+    machine = result.machine or platform.node()
+    if result.status == PASSED:
+        return store.close_failures(step.name, keys, subset, machine, merge_git.branch_of(plan.root))
+    edited = result.machine is None and check_plan.edited_since(plan, step)
+    if result.status not in CAUSED_OUTSIDE and not edited:
+        store.keep_failure(step.name, keys, subset, machine, result.status, merge_git.branch_of(plan.root), result.log)
+    return None
+
+
+def _intermittent_line(step: Step, found: Intermittent) -> str:
+    times = "once" if found.times == 1 else f"{found.times} times"
+    others = (f", and it has records from other branches, where the cause may be fixed: "
+              f"{_some(found.other_branches)}") if found.other_branches else ""
+    return (f"INTERMITTENT {step.label}: red on this same content before this pass ({found.status} on {found.machine}, "
+            f"{ago(time.time() - found.at)}); {step.name} did this {times} in {INTERMITTENT_DAYS} days{others}. "
+            f"Find the cause instead of running it again. Red log: {found.log}")
+
+
 def _settle(plan: Plan, store: Store, mode: str, result: Result, kept: Mapping[str, str]) -> Result:
     if result.status == PASSED and result.machine is None:
         edited = check_plan.edited_since(plan, result.step)
         if edited:
             result = dataclasses.replace(result, status=EDITED, edited=edited)
+    intermittent = None
     if result.status != EDITED:
         (_keep_flows if result.step.flows else _keep_step)(plan, store, result)
+        intermittent = _red_then_green(plan, store, result)
     entry = {"at": int(time.time()), "seconds": round(result.seconds, 1),
              "status": result.status, "waited": round(result.waited, 1), "cores": result.cores, "mode": mode, **kept}
     where = ""
@@ -768,11 +800,15 @@ def _settle(plan: Plan, store: Store, mode: str, result: Result, kept: Mapping[s
     if result.machine is not None:
         entry["machine"] = result.machine
         where = f", on {result.machine}"
+    if intermittent is not None:
+        entry["intermittent"] = str(intermittent.log)
     for name in _history_names(result.step):
         store.record({**entry, "step": name, **({"whole": False} if result.step.flows else {})})
         store.keep_last(plan.root, name, result.status)
     print(f"{'ok' if result.status == PASSED else 'FAILED':<10} {result.step.label} "
           f"({result.seconds:.0f}s, waited {result.waited:.0f}s, {result.cores} cores{where})", flush=True)
+    if intermittent is not None:
+        print(_intermittent_line(result.step, intermittent), flush=True)
     return result
 
 

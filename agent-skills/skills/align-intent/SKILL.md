@@ -24,4 +24,4 @@ A direction ("improve the docs") is not an intent. State in your own words, and 
 
 Weigh a question by what a wrong guess costs to undo: ask the one that blocks, and for what is cheap to change choose, say so and continue. Work handed to other agents keeps the intent in one file that all of them read.
 
-**Once confirmed, work inside it** without status messages or small questions. Stop only for a decision that changes the intent or the scope, or for a requirement that cannot be met: say the decision, your recommendation and what it costs. Revising the intent, with its reason on record, is legitimate; drifting without saying is not.
+**Once confirmed, work inside it** without status messages or small questions. Fixing the cause of a weak point that the work left or ran into is inside it. Stop only for a decision that changes the intent or the scope, or for a requirement that cannot be met: say the decision, your recommendation and what it costs. Revising the intent, with its reason on record, is legitimate; drifting without saying is not.

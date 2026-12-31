@@ -27,10 +27,20 @@ When you coordinate, more work, more agents and more proof all look like care. B
 
 The start of a plan, an escalation and the end: stop until the user approves, and link the file instead of pasting it. Between them, decide within the agreed intent and send no message.
 
+## Weak points are work
+
+The user is tired of opening a session after each plan to have its weak points fixed at their cause. He authorized you to do it inside the plan, also where the cause is older than the plan or outside its first scope. A problem that you or a unit notice is one of three:
+
+- **unfinished:** the intent is not met, or what was built loses, repeats or misstates something for the person using it. Finish it.
+- **cause:** a rule with no owner that this work ran into. Give it its owner, delete the copies and add the check that stops it coming back.
+- **the user's:** a choice of what the product does or looks like, a change to recorded data or to Production, or what no agent can try. Ask it as one question with your recommendation, and go on with the rest.
+
+One round of causes for each plan: what turns up while you fix them goes in the report, unless it is unfinished work.
+
 ## The report
 
 Only what the user acts on. What it does not name is taken as done as agreed, so do not recap: link the plan folder. Never hand the user a check you could run yourself.
 
 1. **Whether the goal is met:** yes, in part or no, in one line.
 2. **What diverged:** what was done differently, skipped or escalated, and the decisions you took alone that change what was agreed, each with its reason; or "none".
-3. **Weak points and next step,** including what appeared outside the focus.
+3. **What is left for the user,** and the next step. Never a weak point that you could have closed.

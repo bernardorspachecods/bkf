@@ -805,6 +805,15 @@ def _own_worktree_reason(unit_dir):
     return unit_wave.own_worktree_reason(unsettled and unsettled[1], others)
 
 
+def _refuse_a_shared_checkout(unit_dir):
+    open_here = [unit["name"] for unit in unit_wave.open_units(unit_dir.parent)
+                 if not unit["worktree"] and unit["name"] != unit_dir.name]
+    if open_here:
+        raise RunError("launch refused, nothing begun: {0} still open in this checkout, and {1} would mix its work with "
+                       "it. Record its verdict first, or give {1} its own with bkf unit worktree and launch again"
+                       .format(", ".join(open_here), unit_dir.name))
+
+
 def _begin_alone_ahead(brief, unit_dir, checkout):
     with _integration_lock(checkout):
         reason = _own_worktree_reason(unit_dir)
@@ -887,6 +896,8 @@ def launch(args):
         elif _works_ahead() and not plan_review:
             _begin_alone_ahead(brief, unit_dir, checkout)
         else:
+            if not plan_review:
+                _refuse_a_shared_checkout(unit_dir)
             begin_in_checkout(brief, unit_dir)
     units = [(brief, unit_dir, _unit_checkout(unit_dir), _Notes(unit_dir / "status.log")) for brief, unit_dir in units]
     if asked:
@@ -912,7 +923,10 @@ def launch(args):
         except (OSError, RunError) as error:
             errored.add(unit_dir)
             print("{0}: error: {1}".format(unit_dir.name, error))
-    if plan_review:
+    if plan_review and Path(args.brief[0]).name == unit_role.CAUSE_REVIEW_BRIEF:
+        _next("close each unfinished and cause finding in this plan, with a brief where it deserves a unit, and "
+              "bkf plan settle it; the user findings go in the report")
+    elif plan_review:
         _next("correct the briefs from the report, ask the user to approve the start checkpoint, then bkf plan "
               "approve {0}".format(units[0][1].parent.name))
     else:

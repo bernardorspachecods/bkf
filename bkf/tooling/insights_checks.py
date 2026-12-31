@@ -12,7 +12,7 @@ import check_plan
 from check_store import Store
 
 FIELDS = ("line_sha256", "occurrence", "ts", "step", "seconds", "status", "waited", "cores", "mode",
-          "check_mode", "run_seconds", "steps", "load", "machine", "whole", "asked")
+          "check_mode", "run_seconds", "steps", "load", "machine", "whole", "asked", "intermittent")
 
 
 def histories(check_dir, projects):
@@ -34,11 +34,12 @@ def read_history(path):
             ts = datetime.fromtimestamp(entry["at"], timezone.utc).strftime(bkf_store.STAMP_FORMAT)
             if "check" in entry:
                 shape = (None, None, None, None, None, None, entry["check"], entry["run_seconds"], entry.get("steps"),
-                         None, None, None, entry.get("asked"))
+                         None, None, None, entry.get("asked"), None)
             else:
                 shape = (entry["step"], entry["seconds"], entry.get("status"), entry.get("waited"),
                          entry.get("cores"), entry.get("mode"), None, None, None,
-                         entry.get("load"), entry.get("machine"), entry.get("whole"), entry.get("asked"))
+                         entry.get("load"), entry.get("machine"), entry.get("whole"), entry.get("asked"),
+                         entry.get("intermittent"))
         except (json.JSONDecodeError, KeyError, TypeError, ValueError, OverflowError, OSError):
             bad += 1
             continue

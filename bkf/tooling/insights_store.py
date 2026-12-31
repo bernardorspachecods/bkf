@@ -99,6 +99,7 @@ COLUMNS = {
         ("cores", "INTEGER"), ("mode", "VARCHAR"),
         ("check_mode", "VARCHAR"), ("run_seconds", "DOUBLE"), ("steps", "VARCHAR[]"),
         ("load", "DOUBLE"), ("machine", "VARCHAR"), ("whole", "BOOLEAN"), ("asked", "VARCHAR"),
+        ("intermittent", "VARCHAR"),
     ],
     "check_budgets": [
         ("project", "VARCHAR"), ("mode", "VARCHAR"), ("seconds", "DOUBLE"),

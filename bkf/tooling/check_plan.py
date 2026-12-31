@@ -864,7 +864,8 @@ def key_of(plan: Plan, step: Step, fast: bool = False) -> str:
 
 
 def flow_red_key(plan: Plan, step: Step, flow: str) -> str:
-    return _hashed("\0".join((plan.flows[step.name][flow].key, content_key_of(plan, step))))
+    declared = next(each for each in plan.declaration.steps if each.name == step.name)
+    return _hashed("\0".join((plan.flows[step.name][flow].key, content_key_of(plan, declared))))
 
 
 def edited_since(plan: Plan, step: Step) -> tuple[str, ...]:

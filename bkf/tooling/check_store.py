@@ -19,24 +19,37 @@ PROOF_LIFETIME_SECONDS = 24 * 60 * 60
 KEPT_RUNS = 20
 RUN_LIFETIME_SECONDS = 24 * 60 * 60
 KEPT_HISTORY = 50_000
+FAILURE_LIFETIME_SECONDS = 7 * 24 * 60 * 60
+INTERMITTENT_DAYS = 30
+INTERMITTENT_LIFETIME_SECONDS = INTERMITTENT_DAYS * 24 * 60 * 60
+KEPT_LOG_BYTES = 200_000
 
 
-def age_of(moment: float) -> float | None:
+def age_of(moment: float, lifetime: float = PROOF_LIFETIME_SECONDS) -> float | None:
     age = time.time() - moment
-    return age if 0 <= age < PROOF_LIFETIME_SECONDS else None
+    return age if 0 <= age < lifetime else None
 
 
-def _age(path: Path) -> float | None:
+def _age(path: Path, lifetime: float = PROOF_LIFETIME_SECONDS) -> float | None:
     try:
-        return age_of(path.stat().st_mtime)
+        return age_of(path.stat().st_mtime, lifetime)
     except OSError:
         return None
 
 
-def _drop_expired(folder: Path) -> None:
+def _drop_expired(folder: Path, lifetime: float = PROOF_LIFETIME_SECONDS) -> None:
     for path in folder.iterdir():
-        if _age(path) is None:
+        if _age(path, lifetime) is None:
             path.unlink(missing_ok=True)
+
+
+def _keep_tail(source: Path, target: Path) -> None:
+    try:
+        with open(source, "rb") as log:
+            log.seek(max(0, log.seek(0, os.SEEK_END) - KEPT_LOG_BYTES))
+            target.write_bytes(log.read())
+    except FileNotFoundError:
+        target.write_bytes(b"")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -45,6 +58,16 @@ class Red:
     status: str
     log: Path
     age: float
+
+
+@dataclasses.dataclass(frozen=True)
+class Intermittent:
+    status: str
+    machine: str
+    at: float
+    log: Path
+    times: int
+    other_branches: tuple[str, ...]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -76,6 +99,8 @@ class Store:
         self.starts = self.home / "starts"
         self.lasts = self.home / "lasts"
         self.runs = self.home / "runs"
+        self.failures = self.home / "failures"
+        self.intermittent = self.home / "intermittent"
         self.history = self.home / "history.jsonl"
 
     def proof_age(self, key: str) -> float | None:
@@ -166,6 +191,55 @@ class Store:
 
     def forget_red(self, key: str) -> None:
         (self.reds / key).unlink(missing_ok=True)
+
+    def keep_failure(self, step: str, keys: Iterable[str], subset: str | None, machine: str, status: str,
+                     branch: str | None, log: Path) -> None:
+        with bkf_store.locked(self.home):
+            self.failures.mkdir(parents=True, exist_ok=True)
+            _drop_expired(self.failures, FAILURE_LIFETIME_SECONDS)
+            name = f"{time.time_ns()}-{os.getpid()}"
+            _keep_tail(log, self.failures / f"{name}.log")
+            red = {"step": step, "left": sorted(keys), "subset": subset, "machine": machine, "status": status,
+                   "branch": branch, "at": time.time(), "log": f"{name}.log"}
+            bkf_store.write_atomic(self.failures / f"{name}.json", json.dumps(red))
+
+    def close_failures(self, step: str, keys: Iterable[str], subset: str | None, machine: str,
+                       branch: str | None) -> Intermittent | None:
+        if not self.failures.is_dir():
+            return None
+        passed = set(keys)
+        with bkf_store.locked(self.home):
+            _drop_expired(self.failures, FAILURE_LIFETIME_SECONDS)
+            closed = []
+            for path in sorted(self.failures.glob("*.json")):
+                red = json.loads(path.read_text(encoding="utf-8"))
+                left = set(red["left"]) - passed
+                if red["step"] != step or subset not in (None, red["subset"]) or len(left) == len(red["left"]):
+                    continue
+                if left:
+                    bkf_store.write_atomic(path, json.dumps({**red, "left": sorted(left)}), modified=red["at"])
+                else:
+                    closed.append((path, red))
+            if not closed:
+                return None
+            self.intermittent.mkdir(parents=True, exist_ok=True)
+            _drop_expired(self.intermittent, INTERMITTENT_LIFETIME_SECONDS)
+            earlier = [record for record in self._intermittents() if record["step"] == step]
+            reds = [{name: red[name] for name in ("at", "machine", "status", "branch", "log")} for _, red in closed]
+            for red in reds:
+                os.replace(self.failures / red["log"], self.intermittent / red["log"])
+                os.utime(self.intermittent / red["log"])
+            record = {"step": step, "at": time.time(), "machine": machine, "branch": branch, "reds": reds}
+            bkf_store.write_atomic(self.intermittent / closed[-1][0].name, json.dumps(record))
+            for path, _ in closed:
+                path.unlink()
+        branches = {one["branch"] for past in earlier for one in (past, *past["reds"])}
+        last = reds[-1]
+        return Intermittent(last["status"], last["machine"], last["at"], self.intermittent / last["log"],
+                            len(earlier) + 1, tuple(sorted(branches - {branch, None})))
+
+    def _intermittents(self) -> list[dict[str, Any]]:
+        return [json.loads(path.read_text(encoding="utf-8")) for path in self.intermittent.glob("*.json")]
 
     def new_run(self) -> Path:
         self.runs.mkdir(parents=True, exist_ok=True)

@@ -295,7 +295,7 @@ def log(data: dict, state_dir: Path | None = None) -> dict | None:
 
     switched = None if is_agy(data) else away.command(prompt)
     if switched is not None:
-        return {"continue": False, "stopReason": "", "systemMessage": away.switch(switched, Path.home())}
+        return {"continue": False, "stopReason": "", "systemMessage": away.switch(*switched, Path.home())}
     kind = _prompt_kind(prompt)
     if kind is None:
         return None
