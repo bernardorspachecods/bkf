@@ -1,15 +1,11 @@
 from __future__ import annotations
 
-import json
 import os
 import re
 import shlex
-import time
 from collections.abc import Iterator
-from pathlib import Path
 
 from agent_modes import _without_heredoc_bodies, expansions
-from hook_events import _prune, _state
 
 WRAPPERS = {"bash", "sh", "zsh", "env", "nohup", "time", "exec", "command", "setsid", "uvx"}
 UV_VALUE_OPTIONS = {"--from", "--with", "--python", "-p", "--project", "--directory", "--env-file"}
@@ -25,23 +21,16 @@ REASON = (
     "Launch it with run_in_background: true so the state is visible in the session. "
     "A call that starts `bkf unit launch` or `codex exec` must not run in the foreground, "
     "must not be backgrounded by hand (nohup, a trailing &, a subshell), must not sit in a loop, "
-    "xargs or parallel, and must start one launcher only: put every brief of a wave in that one "
-    "`bkf unit launch` call, which runs them in parallel, never one call per brief."
+    "xargs or parallel, and must start one launcher only: give each brief of a wave a call of its own, "
+    "with --wave, so that each unit wakes you when it ends."
 )
 AGY_REASON = (
     "Launch it with WaitMsBeforeAsync: 500 (not IsDaemon: true) so the state is visible in the session. "
     "A call that starts `bkf unit launch` or `codex exec` must not wait in the foreground, "
     "must not use IsDaemon: true, must not be backgrounded by hand (nohup, a trailing &, a subshell), "
-    "must not sit in a loop, xargs or parallel, and must start one launcher only: put every brief of a wave "
-    "in that one `bkf unit launch` call, which runs them in parallel, never one call per brief."
+    "must not sit in a loop, xargs or parallel, and must start one launcher only: give each brief of a wave "
+    "a call of its own, with --wave, so that each unit wakes you when it ends."
 )
-LAUNCH_WINDOW = 3.0
-SPLIT_REASON = (
-    "Another `bkf unit launch` with the same agent, model and effort started seconds ago and is already running. "
-    "Put the briefs not in that call together in one new call, or launch with another model or effort."
-)
-LAUNCH_VALUE_OPTIONS = {"--level", "--model", "--effort", "--dir", "--unit", "--review"}
-LAUNCH_FLAGS = {"--fresh"}
 
 
 def is_agy(data: dict) -> bool:
@@ -220,33 +209,6 @@ def _launch(words: list[str]) -> str | None:
     return None
 
 
-def _launch_words(words: list[str]) -> list[str]:
-    return program(words)[1][2:]
-
-
-def _launch_signature(words: list[str]) -> list[str | None]:
-    values: dict[str, str | None] = {"--level": None, "--model": None, "--effort": None}
-    positional: list[str] = []
-    rest = _launch_words(words)
-    index = 0
-    while index < len(rest):
-        word = rest[index]
-        index += 1
-        name, equals, inline = word.partition("=")
-        if name in LAUNCH_VALUE_OPTIONS:
-            if equals:
-                value = inline
-            else:
-                value = rest[index] if index < len(rest) else None
-                index += 1
-            if name in values:
-                values[name] = value
-        elif word not in LAUNCH_FLAGS:
-            positional.append(word)
-    agent = positional[0] if positional else None
-    return [agent, values["--level"] or values["--model"], values["--effort"]]
-
-
 def _deny(reason: str, agy: bool) -> dict:
     if agy:
         return {"decision": "deny", "reason": reason}
@@ -267,46 +229,7 @@ def _ask(reason: str, agy: bool) -> dict:
     }}
 
 
-def _previous_launch(state_path: Path) -> tuple[float, list | None] | None:
-    try:
-        if not state_path.exists():
-            return None
-        value = json.loads(state_path.read_text(encoding="utf-8"))
-        if type(value) in (int, float):
-            return float(value), None
-        if isinstance(value, dict):
-            when, signature = value.get("time"), value.get("signature")
-            if type(when) in (int, float) and isinstance(signature, list) and len(signature) == 3:
-                return float(when), signature
-    except (OSError, UnicodeError, ValueError, OverflowError):
-        return None
-    return None
-
-
-def _check_window(data: dict, agy: bool, state_dir: Path | None, signature: list) -> dict | None:
-    session_id = data.get("conversationId" if agy else "session_id", "")
-    if not isinstance(session_id, str) or not session_id.strip():
-        return None
-    state_path = _state(session_id, "launch", state_dir)
-    now = time.time()
-    previous = _previous_launch(state_path)
-    try:
-        state_path.parent.mkdir(parents=True, exist_ok=True)
-        state_path.write_text(json.dumps({"time": now, "signature": signature}), encoding="utf-8")
-        _prune(state_path.parent)
-    except OSError:
-        return None
-    if (
-        previous is not None
-        and previous[1] is not None
-        and previous[1] == signature
-        and now - previous[0] < LAUNCH_WINDOW
-    ):
-        return _deny(SPLIT_REASON, agy)
-    return None
-
-
-def check(data: dict, state_dir: Path | None = None) -> dict | None:
+def check(data: dict) -> dict | None:
     agy = is_agy(data)
     if agy:
         call = agy_tool_call(data)
@@ -324,11 +247,11 @@ def check(data: dict, state_dir: Path | None = None) -> dict | None:
     if not isinstance(command, str) or not command.strip():
         return None
     segments = command_segments(command)
-    launches = [(index, kind) for index, (words, _) in enumerate(segments) if (kind := _launch(words)) is not None]
+    launches = [index for index, (words, _) in enumerate(segments) if _launch(words) is not None]
     if not launches:
         return None
     by_hand = len(launches) > 1
-    for index, _ in launches:
+    for index in launches:
         words, separator = segments[index]
         if "nohup" in [os.path.basename(word) for word in words[:3]] or separator == "&":
             by_hand = True
@@ -345,7 +268,4 @@ def check(data: dict, state_dir: Path | None = None) -> dict | None:
     else:
         if not (tool_input.get("run_in_background") is True and not by_hand):
             return _deny(REASON, False)
-    if launches[0][1] != "bkf":
-        return None
-    signature = _launch_signature(segments[launches[0][0]][0])
-    return _check_window(data, agy, state_dir, signature)
+    return None

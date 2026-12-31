@@ -25,7 +25,7 @@ When you coordinate, more work, more agents and more proof all look like care. B
 
 ## Checkpoints
 
-The start of a plan, an escalation and the end: stop until the user approves, and link the file instead of pasting it. Between them, decide within the agreed intent and send no message.
+The start of a plan, an escalation and the end: stop until the user approves, and link the file instead of pasting it. Between them, decide within the agreed intent and send no message. When the plan needs a slow suite in the fast checks, that is one of the things to approve at the start; found later, it goes in the report and the work goes on without it.
 
 ## Weak points are work
 

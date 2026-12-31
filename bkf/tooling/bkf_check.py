@@ -22,6 +22,7 @@ import bkf_ci
 import bkf_store
 import check_broker
 import check_plan
+import gate_lock
 import merge_git
 import merge_passes
 import prepare_record
@@ -690,10 +691,25 @@ def asked_entry(asked: str | None) -> dict[str, str]:
     return {} if asked is None else {"asked": asked}
 
 
-def run_steps(plan: Plan, steps: list[Step], store: Store, jobs: int, mode: str, asked: str | None = None) -> list[Result]:
-    results = Schedule(plan, steps, store, jobs, store.new_run(), mode).run()
+def _in_turns(plan: Plan, steps: list[Step], store: Store) -> list[list[Step]]:
+    history = store.past()
+    turns: list[list[Step]] = [[], [], []]
+    for step in steps:
+        soon = (is_quick(history, step, plan.fast)
+                or any(store.last(plan.root, name) not in (None, PASSED) for name in _history_names(step)))
+        turns[0 if soon else 2 if step.flows else 1].append(step)
+    return turns
+
+
+def run_steps(plan: Plan, steps: list[Step], store: Store, jobs: int, mode: str, asked: str | None = None,
+              already_red: bool = False) -> tuple[list[Result], list[Step]]:
+    logs = store.new_run()
+    turns = _in_turns(plan, steps, store) if mode == "fast" else [steps]
+    results = Schedule(plan, turns.pop(0), store, jobs, logs, mode).run()
+    while turns and not already_red and all(result.status == PASSED for result in results):
+        results += Schedule(plan, turns.pop(0), store, jobs, logs, mode).run()
     record_run(store, mode, results, asked=asked)
-    return results
+    return results, [step for turn in turns for step in turn]
 
 
 def record_run(store: Store, mode: str, results: Iterable[Result],
@@ -892,6 +908,11 @@ def check(root: Path, declaration: Declaration, args: argparse.Namespace, landin
     if landing_on:
         for name, paths in plan.uncovered.items():
             print(f"For information: no flow of {name} covers these changed files it reads: {_some(paths)}.")
+    heavier = [] if args.commit or args.steps else gate_lock.unapproved(root, declaration, store.past(), landing_on)
+    if heavier:
+        print(gate_lock.message(heavier))
+        if landing_on:
+            return EXIT_RED
     if args.list:
         for step in chosen:
             for flow in step.flows:
@@ -907,11 +928,15 @@ def check(root: Path, declaration: Declaration, args: argparse.Namespace, landin
         print("Nothing to run.")
         return EXIT_OK
     started = time.monotonic()
-    ran = run_steps(plan, chosen, store, default_jobs(), mode_of(args), args.asked) if chosen else []
+    ran, held = (run_steps(plan, chosen, store, default_jobs(), mode_of(args), args.asked, already_red=bool(known))
+                 if chosen else ([], []))
     results = [*known, *ran]
     red = [result for result in results if result.status != PASSED]
     _report_failures(red, declaration.placed)
     total = time.monotonic() - started
+    if held:
+        print(f"Not run, because of what failed above: {', '.join(step.label for step in held)}. Fix it and run the same "
+              "command again: they run once it passes.")
     if red:
         print(f"{len(red)} of {len(results)} steps failed in {total:.0f}s: {', '.join(result.step.label for result in red)}")
         return EXIT_RED

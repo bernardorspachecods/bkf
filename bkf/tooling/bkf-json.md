@@ -30,6 +30,7 @@ What the code of bkf does not say. The keys and their rules are in the readers a
 
 - A step's `rung` is the lowest where it can still change the outcome.
 - A flow's `covers` names all the code it tests: a change to a path left out waits for the step's rung.
+- A suite that visits every page has no `covers`: any change would bring it into every fast check.
 
 ## Operations
 

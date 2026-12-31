@@ -4,7 +4,7 @@ To pick up a plan, read `plan.md` and the files its `Resume` lists, nothing more
 
 ## Launch
 
-`bkf unit launch`, in a background call, with every brief of the wave, or every unit sent back, in one call.
+`bkf unit launch AGENT BRIEF`, in a background call for each brief, with `--wave` when the wave has more than one, so that each unit wakes you when it ends. Review it then, and relaunch at once one that goes back, while the others work.
 
 - **Make your own edits first:** one made while an agent works lands in its checkout or misses its worktree.
 - **Never poll.** The end of the call wakes you. Until then, once nothing is left to review or launch, end your turn with no message.

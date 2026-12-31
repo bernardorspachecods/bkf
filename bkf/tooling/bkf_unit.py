@@ -810,7 +810,7 @@ def _refuse_a_shared_checkout(unit_dir):
                  if not unit["worktree"] and unit["name"] != unit_dir.name]
     if open_here:
         raise RunError("launch refused, nothing begun: {0} still open in this checkout, and {1} would mix its work with "
-                       "it. Record its verdict first, or give {1} its own with bkf unit worktree and launch again"
+                       "it. Record its verdict first, or launch {1} with --wave, in a worktree of its own"
                        .format(", ".join(open_here), unit_dir.name))
 
 
@@ -839,9 +839,9 @@ def launch(args):
     if args.unit and len(args.brief) > 1:
         raise RunError("--unit names one unit: give it with one brief")
     plan_review = any(unit_role.is_plan_review(brief) for brief in args.brief)
-    if plan_review and (len(args.brief) > 1 or args.dir or args.unit):
+    if plan_review and (len(args.brief) > 1 or args.dir or args.unit or args.wave):
         raise RunError("a plan review is launched alone and keeps its folder in the plan: give its brief only, "
-                       "with no --dir and no --unit")
+                       "with no --dir, no --unit and no --wave")
     import agent_models
     import bkf_models
     import bkf_plan
@@ -891,7 +891,10 @@ def launch(args):
             except (OSError, RunError) as error:
                 raise RunError("{0}: {1}".format(unit_dir.name, error)) from error
     for brief, unit_dir in unbegun:
-        if len(units) > 1:
+        if args.wave:
+            with _integration_lock(checkout):
+                begin_in_worktree(brief, unit_dir)
+        elif len(units) > 1:
             begin_in_worktree(brief, unit_dir)
         elif _works_ahead() and not plan_review:
             _begin_alone_ahead(brief, unit_dir, checkout)
@@ -930,8 +933,8 @@ def launch(args):
         _next("correct the briefs from the report, ask the user to approve the start checkpoint, then bkf plan "
               "approve {0}".format(units[0][1].parent.name))
     else:
-        _next("review each unit above under the review guide and record bkf unit verdict for it; relaunch together "
-              "the units that went back")
+        _next("review each unit above under the review guide and record bkf unit verdict for it; relaunch at "
+              "once a unit that went back, without waiting for the others")
     if errored:
         return ERROR
     return PASS if passed else BACK
@@ -1110,6 +1113,7 @@ def _parser(prog):
         "verdict": "record the coordinator's verdict on the unit's latest round",
         "launch": "launch an implementation agent for the unit, beginning it first when it is not begun: in this "
                   "checkout for one brief, in a worktree of its own for each brief of a wave; then check each unit. "
+                  "Give each brief of a wave a call of its own, with --wave, so that each unit wakes you when it ends. "
                   "At the fast pace, one brief also gets a worktree while another unit is open or the last wave's "
                   "check is not over, except to fix a red wave",
         "wave": "integrate a passed wave of units into this checkout, once the wave before it is green. At the fast "
@@ -1150,6 +1154,8 @@ def _parser(prog):
             sub.add_argument("--review", metavar="WORDS",
                              help="the user's words asking for a reviewer: without them, a brief that reviews another "
                                   "unit's work is refused")
+            sub.add_argument("--wave", action="store_true",
+                             help="this brief is one of a wave: begin it in a worktree of its own")
             sub.add_argument("--fresh", action="store_true",
                              help="start a new agent session even on a back round")
         elif name == "check":

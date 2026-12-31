@@ -730,6 +730,10 @@ def step_changes(root: Path, before: str, after: str, step: Step) -> tuple[str, 
     return changed_files(root, before, after, _named(step.inputs))
 
 
+def merge_base(root: Path, target: str | None = None) -> str:
+    return _baseline(root, target)[0]
+
+
 def since_merge_base(root: Path) -> str:
     return _baseline(root, None)[0] or merge_git.head_of(root) or EMPTY_TREE
 
