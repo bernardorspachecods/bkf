@@ -60,6 +60,11 @@ def checkout_root(path: str | os.PathLike[str]) -> str | None:
     return str(Path(result.stdout.strip()).resolve())
 
 
+def is_main_checkout(path: str | os.PathLike[str]) -> bool:
+    main = git_repo(path)
+    return main is not None and main == checkout_root(path)
+
+
 def checkout_layout(path: str | os.PathLike[str]) -> tuple[str, str] | None:
     start = Path(path).resolve()
     for folder in (start, *start.parents):

@@ -890,6 +890,9 @@ def launch(args):
                 gate_commands_at_tree(brief, checkout, tree, unit_dir)
             except (OSError, RunError) as error:
                 raise RunError("{0}: {1}".format(unit_dir.name, error)) from error
+    for folder in {unit_dir.parent if unit_role.is_plan_review(brief) else unit_dir.parent.parent
+                   for brief, unit_dir in units}:
+        bkf_plan.coordinate_from(os.environ, Path(checkout), folder)
     for brief, unit_dir in unbegun:
         if args.wave:
             with _integration_lock(checkout):

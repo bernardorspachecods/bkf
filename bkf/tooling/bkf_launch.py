@@ -288,8 +288,7 @@ def _worktree_mode(args: argparse.Namespace, directory: str) -> str:
     mode = args.worktree or ("auto" if args.handoff else "none")
     if mode != "auto":
         return mode
-    main = bkf_store.git_repo(directory)
-    return "new" if main is not None and main == bkf_store.checkout_root(directory) else "none"
+    return "new" if bkf_store.is_main_checkout(directory) else "none"
 
 
 def _worktree(directory: str, title: str) -> dict[str, Any]:

@@ -9,11 +9,13 @@ in force in the In force section of plan.md; `resume` writes the Resume section 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -31,6 +33,7 @@ import bkf_settings
 import bkf_store
 import context_hook
 import plan_causes
+import session_worktree
 import unit_role
 from unit_wave import (WaveState, is_done, is_wave_unit, latest_round, open_units, step_ahead, unit_folders, unit_report,
                        unsettled_wave)
@@ -159,8 +162,8 @@ def _build_parsers() -> tuple[argparse.ArgumentParser, Mapping[str, argparse.Arg
     approve = commands.add_parser(
         "approve", help="move a pending plan to running and hand it to a new coordinator session",
         usage=f"{shape('approve')} [--model M] [--effort E] [--stay | --here] [--no-review WORDS]",
-        description="Move the plan to the running root and open its coordinator in a new session, whose first "
-                    "message says the plan is approved and to start with bkf plan status. Refused while the plan has "
+        description="Move the plan to the running root and open its coordinator in a new session, in a worktree of its own "
+                    "when run from the main checkout. Its first message says the plan is approved and to start with bkf plan status. Refused while the plan has "
                     f"no brief, or no report of a review launched on its {unit_role.PLAN_REVIEW_BRIEF}. "
                     "This session closes unless --stay, which leaves the plan to the new one all the same. "
                     "With --here no session opens: this session coordinates the plan, for a "
@@ -336,8 +339,16 @@ def plan_and_texts(scope: Scope, command: str, words: list[str], count: int,
     return name, [sys.stdin.read() if text == "-" else text for text in texts]
 
 
-def _write_coordinator(scope: Scope, plan: Path) -> None:
-    (plan / COORDINATOR_FILE).write_text(f"{scope.checkout}\n", encoding="utf-8")
+def _write_coordinator(checkout: Path, plan: Path) -> None:
+    (plan / COORDINATOR_FILE).write_text(f"{checkout}\n", encoding="utf-8")
+
+
+def coordinate_from(environ: Mapping[str, str], cwd: Path, plan: Path) -> None:
+    scope = scope_for(environ, cwd)
+    plan = plan.resolve()
+    roots = [scope.folder(state, "").resolve() for state in ("pending", "running")]
+    if plan.parent in roots and not scope.checkout.is_relative_to(plan):
+        _write_coordinator(scope.checkout, plan)
 
 
 def cmd_new(scope: Scope, name: str) -> str:
@@ -352,7 +363,7 @@ def cmd_new(scope: Scope, name: str) -> str:
     template = PLAN_TEMPLATE.format(name=name, rule_limit=RULE_LIMIT, limits=limits,
                                     models_format=MODELS_FORMAT)
     (path / "plan.md").write_text(template, encoding="utf-8")
-    _write_coordinator(scope, path)
+    _write_coordinator(scope.checkout, path)
     return (f"{path.resolve()}\n"
             f"next: write plan.md and the briefs, record each unit's level or model as bkf models says with "
             f'bkf plan models {name} "lines", have the plan reviewed by writing what to look at first in '
@@ -374,7 +385,7 @@ def cmd_approve(scope: Scope, name: str, waiver: str | None = None) -> str:
     target = scope.folder("running", name)
     if not source.is_dir():
         if target.is_dir():
-            _write_coordinator(scope, target)
+            _write_coordinator(scope.checkout, target)
             return f"{target.resolve()}\n"
         raise PlanError(f"no pending plan {name} for {scope.repo}")
     if target.exists() or target.is_symlink():
@@ -390,7 +401,7 @@ def cmd_approve(scope: Scope, name: str, waiver: str | None = None) -> str:
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(source), str(target))
     (target / plan_causes.DUE_FILE).touch()
-    _write_coordinator(scope, target)
+    _write_coordinator(scope.checkout, target)
     return f"{target.resolve()}\n"
 
 
@@ -416,16 +427,35 @@ def check_briefed(scope: Scope, name: str) -> None:
                         "to a new session, which has none of what you learned here")
 
 
-def coordinator_prompt(name: str) -> str:
+def coordinator_prompt(name: str, left_behind: str) -> str:
     return (f"Coordinate plan {name} with the agentic-work skill: the user already approved it. "
-            f"Start with `bkf plan status {name}`, then launch the next wave.\n")
+            f"Start with `bkf plan status {name}`, then launch the next wave.\n{left_behind}")
+
+
+def coordinator_checkout(scope: Scope, name: str) -> tuple[Path, str]:
+    if not bkf_store.is_main_checkout(scope.checkout):
+        return scope.checkout, ""
+    title = f"plan {name}"
+    key = hashlib.sha256(name.encode()).hexdigest()
+    try:
+        tree = Path(session_worktree.prepare(str(scope.checkout), title, key=key).path)
+    except bkf_store.StoreError as error:
+        raise PlanError(f"no worktree for the coordinator of plan {name}: {error}") from error
+    changes = subprocess.run(["git", "-C", str(scope.checkout), "status", "--short"],
+                             capture_output=True, text=True, check=True).stdout
+    if not changes:
+        return tree, ""
+    return tree, (f"\nThis worktree starts from the last commit. The main checkout {scope.checkout} has changes that are "
+                  f"not committed, so they are not here; find out first whether the plan needs them:\n\n{changes}")
 
 
 def hand_off(scope: Scope, name: str, model: str, effort: str | None, *, stay: bool, retry: str) -> int:
+    checkout, left_behind = coordinator_checkout(scope, name)
+    _write_coordinator(checkout, scope.folder("running", name))
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", prefix="bkf-plan-", suffix=".md",
                                      delete=False) as handle:
-        handle.write(coordinator_prompt(name))
-    arguments = ["claude", "--dir", str(scope.checkout), "--prompt-file", handle.name,
+        handle.write(coordinator_prompt(name, left_behind))
+    arguments = ["claude", "--dir", str(checkout), "--prompt-file", handle.name,
                  "--title", f"plan {name}", "--model", model, "--worktree", "none"]
     if effort is not None:
         arguments += ["--effort", effort]
